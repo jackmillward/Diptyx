@@ -43,6 +43,12 @@
 #include "noteEditor.h"
 #include "esp_app_desc.h"
 #include "cJSON.h"
+#include "esp_heap_trace.h"
+#include "esp_heap_caps.h"
+#ifdef CONFIG_HEAP_TASK_TRACKING
+#include "esp_heap_task_info.h"
+#endif
+#include "esp_memory_utils.h"
 
 static const int64_t WEB_IDLE_US = 15 * 60 * 1000000LL; // the web server stops after this long without a request
 static const int64_t FONT_QUIET_US = 3 * 1000000LL; // fonts sent over Wi-Fi are indexed after this long without a request
@@ -1172,6 +1178,13 @@ static void printStatus(void *param)
            mainLoopRunning ? "running" : "starting", states[(int)device.state], usb[(int)device.usb_state],
            WebServer::running() ? "on" : "off", Calibre::running() ? "on" : "off",
            esp_app_get_description()->version);
+    // Internal RAM, which Wi-Fi needs about 50 KB of (its receive buffers DMA-capable), and
+    // the lowest it has been since boot
+    printf("memory: internal %u free, largest %u, DMA largest %u, lowest %u; PSRAM %u free, largest %u\n",
+           (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL), (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL),
+           (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA),
+           (unsigned)heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL),
+           (unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM), (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM));
     vTaskDelete(NULL);
 }
 // Handle lines the host sends on the console port. "press NAME" queues a press, with NAME
@@ -1182,6 +1195,122 @@ static void printStatus(void *param)
 // "wifi scan" for a list of the networks in range ("wifi examples on" shows example networks
 // in the menus instead, for pictures of them). "panels off" stops driving the panels,
 // so tests run without waiting for them, and "panels on" drives them again.
+
+// Heap debugging from the console. "heap map" lays out PSRAM as runs of used blocks and
+// the free gaps of 16 KB or more between them, which is what decides the largest block a
+// picture or font can have. With heap tracing configured (CONFIG_HEAP_TRACING_STANDALONE,
+// off in release builds), "heap start" begins a leak trace and "heap dump" lists the PSRAM
+// allocations made since that are still held, each with its callers' addresses (decode
+// them with addr2line against the ELF).
+#ifdef CONFIG_HEAP_TRACING
+static const size_t HEAP_TRACE_RECORDS = 3000;
+static heap_trace_record_t *heapTraceRecords;
+#endif
+
+// The walk holds the heap's lock, so it only records; printing (which may allocate) waits
+struct HeapRun { intptr_t start, end; size_t blocks, bytes; bool free; };
+// In PSRAM, and only while the map is made: static, it took 12 KB of internal RAM for good
+static const size_t HEAP_RUNS = 600;
+static HeapRun *heapRuns;
+static size_t heapRunCount;
+
+static bool heapMapBlock(walker_heap_into_t heap, walker_block_info_t block, void *data)
+{
+    intptr_t at = (intptr_t)block.ptr;
+    bool gap = !block.used && block.size >= 16384;
+    HeapRun *run = heapRunCount ? &heapRuns[heapRunCount - 1] : nullptr;
+    if(gap || !run || run->free)
+    {
+        if(heapRunCount == HEAP_RUNS) return false;
+        run = &heapRuns[heapRunCount++];
+        *run = {at, at, 0, 0, gap};
+    }
+    run->end = at + block.size;
+    run->blocks++;
+    if(block.used || gap) run->bytes += block.size;
+    return true;
+}
+
+static void heapCommand(void *param)
+{
+    const char *what = (const char *)param;
+    if(strcmp(what, "map") == 0)
+    {
+        // Allocated before the walk, which may not allocate
+        heapRuns = (HeapRun *)heap_caps_malloc(HEAP_RUNS * sizeof *heapRuns, MALLOC_CAP_SPIRAM);
+        heapRunCount = 0;
+        if(heapRuns) heap_caps_walk(MALLOC_CAP_SPIRAM, heapMapBlock, nullptr);
+        for(size_t i = 0; i < heapRunCount; i++)
+            printf("heap map: %s %08x-%08x %u blocks %u bytes\n", heapRuns[i].free ? "free" : "used",
+                   (unsigned)heapRuns[i].start, (unsigned)heapRuns[i].end, (unsigned)heapRuns[i].blocks, (unsigned)heapRuns[i].bytes);
+        printf("heap map: end, %u free, largest %u\n", (unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM), (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM));
+        heap_caps_free(heapRuns);
+        heapRuns = nullptr;
+    }
+#ifdef CONFIG_HEAP_TASK_TRACKING
+    else if(strcmp(what, "tasks") == 0)
+    {
+        // Each task's allocations, internal and PSRAM, to find what holds internal RAM. A task
+        // that has ended is named by its handle, as looking up its name would be unsafe.
+        static heap_task_totals_t totals[40];
+        size_t count = 0;
+        heap_task_info_params_t params = {};
+        params.caps[0] = MALLOC_CAP_INTERNAL; params.mask[0] = MALLOC_CAP_INTERNAL;
+        params.caps[1] = MALLOC_CAP_SPIRAM; params.mask[1] = MALLOC_CAP_SPIRAM;
+        params.totals = totals;
+        params.num_totals = &count;
+        params.max_totals = sizeof totals / sizeof totals[0];
+        heap_caps_get_per_task_info(&params);
+#if configUSE_TRACE_FACILITY
+        static TaskStatus_t live[40];
+        UBaseType_t running = uxTaskGetSystemState(live, sizeof live / sizeof live[0], nullptr);
+#else
+        // Without FreeRTOS's trace facility, the live tasks cannot be listed; all are handles
+        struct { TaskHandle_t xHandle; const char *pcTaskName; } *live = nullptr;
+        UBaseType_t running = 0;
+#endif
+        for(size_t i = 0; i < count; i++)
+        {
+            const char *name = totals[i].task ? nullptr : "(before the scheduler)";
+            for(UBaseType_t t = 0; t < running && !name; t++)
+                if(live[t].xHandle == totals[i].task) name = live[t].pcTaskName;
+            char ended[24];
+            if(!name) { snprintf(ended, sizeof ended, "(ended %p)", totals[i].task); name = ended; }
+            printf("heap: task %-16s internal %6u in %4u blocks, PSRAM %8u in %5u\n", name,
+                   (unsigned)totals[i].size[0], (unsigned)totals[i].count[0], (unsigned)totals[i].size[1], (unsigned)totals[i].count[1]);
+        }
+        printf("heap: tasks end, internal %u free, largest %u\n", (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
+               (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL));
+    }
+#endif
+#ifdef CONFIG_HEAP_TRACING
+    else if(strcmp(what, "start") == 0)
+    {
+        heap_trace_start(HEAP_TRACE_LEAKS);
+        printf("heap: tracing leaks\n");
+    }
+    else if(strcmp(what, "dump") == 0)
+    {
+        // heap_trace_dump() prints through the ROM's UART, which goes nowhere here
+        heap_trace_stop();
+        size_t count = heap_trace_get_count();
+        for(size_t i = 0; i < count; i++)
+        {
+            heap_trace_record_t r;
+            if(heap_trace_get(i, &r) != ESP_OK || !r.address || r.freed || !esp_ptr_external_ram(r.address)) continue;
+            printf("heap trace: %08x %u", (unsigned)(intptr_t)r.address, (unsigned)r.size);
+            for(int d = 0; d < CONFIG_HEAP_TRACING_STACK_DEPTH && r.alloced_by[d]; d++)
+                printf(" %08x", (unsigned)(intptr_t)r.alloced_by[d]);
+            printf("\n");
+        }
+        heap_trace_resume();
+        printf("heap: dump end, %u records\n", (unsigned)count);
+    }
+#endif
+    else printf("heap: unknown command %s\n", what);
+    vTaskDelete(NULL);
+}
+
 static void cdcReceived(int itf, cdcacm_event_t *event)
 {
     static char line[288]; // room for "fetch " and a long address
@@ -1240,6 +1369,13 @@ static void cdcReceived(int itf, cdcacm_event_t *event)
             {
                 if(mainLoopRunning && Device::getInstance().usb_state != Device::usbState::Query) screenRequested = true;
                 else xTaskCreate(printEarlyScreen, "printScreen", 3072, NULL, 5, NULL);
+                continue;
+            }
+            if(strncmp(line, "heap ", 5) == 0)
+            {
+                static char what[16];
+                strlcpy(what, line + 5, sizeof what);
+                xTaskCreate(heapCommand, "heapCommand", 6144, what, 5, NULL);
                 continue;
             }
             if(strcmp(line, "status") == 0)
@@ -1352,6 +1488,11 @@ void buttonPoller(void *param) //the buttonpoller runs on a different core from 
 
 extern "C" void app_main(void)
 {
+#ifdef CONFIG_HEAP_TRACING
+    // The trace's records first, at the bottom of PSRAM, so they don't split the heap they measure
+    heapTraceRecords = (heap_trace_record_t *)heap_caps_calloc(HEAP_TRACE_RECORDS, sizeof(heap_trace_record_t), MALLOC_CAP_SPIRAM);
+    if(heapTraceRecords) heap_trace_init_standalone(heapTraceRecords, HEAP_TRACE_RECORDS);
+#endif
     Bluetooth::setKeyHandler(bluetoothKey);
     // While a note is open, the editor takes every key; while the keyboard panel is open, the
     // main loop types them into it; otherwise keys stand for the buttons.
