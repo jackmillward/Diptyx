@@ -484,10 +484,30 @@ static const char *sortTitle(const Book *book)
     return t;
 }
 
+// Returns a name as it sorts, without a leading article.
+static const char *withoutArticle(const char *t)
+{
+    for (const char *article : {"The ", "An ", "A "}) {
+        size_t n = strlen(article);
+        if (strncasecmp(t, article, n) == 0 && t[n]) return t + n;
+    }
+    return t;
+}
+
+// Books sort by title; but unless the library is sorted by title, a series' books sort
+// together where the series' name falls, in their order in it.
 std::vector<Book*> sortedByTitle(std::vector<Book*> books)
 {
-    std::stable_sort(books.begin(), books.end(), [](const Book *a, const Book *b) {
+    bool bySeries = Device::getInstance().deviceSettings.bookSortingMethod != BookSortingMethod::Alphabetical;
+    std::stable_sort(books.begin(), books.end(), [bySeries](const Book *a, const Book *b) {
         if (!a || !b) return a != nullptr && b == nullptr;
+        bool aSeries = bySeries && !a->series.empty(), bSeries = bySeries && !b->series.empty();
+        const char *ak = aSeries ? withoutArticle(a->series.c_str()) : sortTitle(a);
+        const char *bk = bSeries ? withoutArticle(b->series.c_str()) : sortTitle(b);
+        int order = strcasecmp(ak, bk);
+        if (order != 0) return order < 0;
+        if (aSeries != bSeries) return bSeries;   // a book titled as a series comes before it
+        if (aSeries && a->seriesIndex != b->seriesIndex) return a->seriesIndex < b->seriesIndex;
         return strcasecmp(sortTitle(a), sortTitle(b)) < 0;
     });
     return books;

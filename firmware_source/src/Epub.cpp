@@ -240,6 +240,35 @@ bool EpubParser::parse_content_opf(std::string &content_opf_file)
     }
   }
   
+  // The book's series and its place in it: Calibre's series metas, else EPUB 3's
+  // belongs-to-collection, when refined as a series (or not refined at all) and given a
+  // group-position.
+  m_series.clear();
+  m_seriesIndex = 0;
+  for (auto meta = metadata->FirstChildElementIgnoreNamespace("meta"); meta; meta = meta->NextSiblingElementIgnoreNamespace("meta"))
+  {
+    const char *name = meta->Attribute("name"), *content = meta->Attribute("content");
+    if (name && content && strcmp(name, "calibre:series") == 0) m_series = content;
+    else if (name && content && strcmp(name, "calibre:series_index") == 0) m_seriesIndex = strtof(content, nullptr);
+  }
+  for (auto meta = metadata->FirstChildElementIgnoreNamespace("meta"); meta && m_series.empty(); meta = meta->NextSiblingElementIgnoreNamespace("meta"))
+  {
+    const char *property = meta->Attribute("property"), *id = meta->Attribute("id");
+    if (!property || strcmp(property, "belongs-to-collection") != 0 || !meta->GetText()) continue;
+    std::string kind;
+    float position = 0;
+    for (auto refine = metadata->FirstChildElementIgnoreNamespace("meta"); refine && id; refine = refine->NextSiblingElementIgnoreNamespace("meta"))
+    {
+      const char *refines = refine->Attribute("refines"), *what = refine->Attribute("property");
+      if (!refines || refines[0] != '#' || strcmp(refines + 1, id) != 0 || !what || !refine->GetText()) continue;
+      if (strcmp(what, "collection-type") == 0) kind = refine->GetText();
+      else if (strcmp(what, "group-position") == 0) position = strtof(refine->GetText(), nullptr);
+    }
+    if (!kind.empty() && kind != "series") continue;
+    m_series = meta->GetText();
+    m_seriesIndex = position;
+  }
+
   // The book's language, for hyphenation; its first dc:language.
   auto languages = dublinCore(package, "language");
   m_language = !languages.empty() && languages[0]->GetText() ? Hyphenator::languageId(languages[0]->GetText()) : -1;
@@ -786,6 +815,9 @@ bool EpubParser::load(Book *activeBook)
   activeBook->sortTitle = m_sortTitle;
   activeBook->sortAuthor = m_sortAuthor;
   activeBook->sortTitleRead = true;
+  activeBook->series = m_series;
+  activeBook->seriesIndex = m_seriesIndex;
+  activeBook->seriesRead = true;
   activeBook->metadataVersion = Book::METADATA_VERSION;
   activeBook->path = get_path();
 

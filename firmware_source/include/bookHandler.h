@@ -65,6 +65,9 @@ public:
     std::string sortTitle;      // the title as the book says it sorts, or empty
     std::string sortAuthor;     // the author as the book says it sorts, or empty
     bool sortTitleRead = false; // the metadata was read by firmware that looks for both
+    std::string series;         // the series the book belongs to, or empty
+    float seriesIndex = 0;      // its place in the series
+    bool seriesRead = false;    // the metadata was read by firmware that looks for a series
     // How the metadata was read, raised when the firmware reads sort names differently, so
     // that books without one are read again: 1 resolves the OPF namespace's prefix.
     int metadataVersion = 0;

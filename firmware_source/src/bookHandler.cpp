@@ -123,6 +123,9 @@ Book::Book(const Book& other)
     this->sortTitle = other.sortTitle;
     this->sortAuthor = other.sortAuthor;
     this->sortTitleRead = other.sortTitleRead;
+    this->series = other.series;
+    this->seriesIndex = other.seriesIndex;
+    this->seriesRead = other.seriesRead;
     this->metadataVersion = other.metadataVersion;
     this->totalPageCount = other.totalPageCount;
     this->chapterCount = other.chapterCount;
@@ -192,6 +195,8 @@ std::string Book::toJSON() const {
     cJSON_AddStringToObject(root, "title", title.c_str());
     if (sortTitleRead) cJSON_AddStringToObject(root, "sortTitle", sortTitle.c_str());
     if (sortTitleRead) cJSON_AddStringToObject(root, "sortAuthor", sortAuthor.c_str());
+    if (seriesRead) cJSON_AddStringToObject(root, "series", series.c_str());
+    if (seriesRead && !series.empty()) cJSON_AddNumberToObject(root, "seriesIndex", seriesIndex);
     if (metadataVersion) cJSON_AddNumberToObject(root, "metadataVersion", metadataVersion);
     cJSON_AddStringToObject(root, "author", author.c_str());
     cJSON_AddNumberToObject(root, "totalPageCount", totalPageCount);
@@ -301,6 +306,13 @@ Book *Book::fromJSON(const std::string &json) {
         book->sortTitle = jsortTitle->valuestring;
         book->sortAuthor = jsortAuthor->valuestring;
         book->sortTitleRead = true;
+    }
+    cJSON *jseries = cJSON_GetObjectItem(root, "series");
+    if (cJSON_IsString(jseries)) {
+        book->series = jseries->valuestring;
+        cJSON *jseriesIndex = cJSON_GetObjectItem(root, "seriesIndex");
+        book->seriesIndex = cJSON_IsNumber(jseriesIndex) ? (float)jseriesIndex->valuedouble : 0;
+        book->seriesRead = true;
     }
     cJSON *jmetadataVersion = cJSON_GetObjectItem(root, "metadataVersion");
     book->metadataVersion = cJSON_IsNumber(jmetadataVersion) ? jmetadataVersion->valueint : 0;
@@ -970,6 +982,9 @@ static void refreshMetadata(Book *book, const std::string &path)
             book->sortTitle = fresh.sortTitle;
             book->sortAuthor = fresh.sortAuthor;
             book->sortTitleRead = fresh.sortTitleRead;
+            book->series = fresh.series;
+            book->seriesIndex = fresh.seriesIndex;
+            book->seriesRead = fresh.seriesRead;
             book->metadataVersion = fresh.metadataVersion;
         }
         rtc_clearCurrentlyParsing();
@@ -1118,10 +1133,11 @@ void BookHandler::listBooks(void)
                     saveBook(book);
                 }
                 // Incomplete metadata is read again under different firmware, and metadata
-                // cached before sort titles were read is read again, once, as is a book
-                // without a sort name read by earlier firmware.
+                // cached before sort titles or series were read is read again, once, as is a
+                // book without a sort name read by earlier firmware.
                 else if ((incompleteMetadata(book) && book->parseFingerprint != parseFingerprint(fullPath)) ||
                          (!book->sortTitleRead && !book->badParse) ||
+                         (!book->seriesRead && !book->badParse) ||
                          ((book->sortAuthor.empty() || book->sortTitle.empty()) && !book->badParse &&
                           book->metadataVersion < Book::METADATA_VERSION))
                 {

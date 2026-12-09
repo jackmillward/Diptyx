@@ -56,6 +56,7 @@ bool CbzParser::load(Book *activeBook)
     // A comic has no sort names to read; without these, the library would read it again
     // at every boot.
     activeBook->sortTitleRead = true;
+    activeBook->seriesRead = true;
     activeBook->metadataVersion = Book::METADATA_VERSION;
 
     activeBook->chapterPageCounts.clear();

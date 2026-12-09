@@ -34,6 +34,8 @@ private:
   std::vector<std::pair<std::string, std::string>> m_obfuscated; // files encryption.xml lists, and their algorithms
   std::string m_sortTitle; // empty when the book gives none
   std::string m_sortAuthor; // likewise
+  std::string m_series;     // the series the book belongs to, or empty
+  float m_seriesIndex = 0;  // its place in the series
   // the author
   std::string m_author;
   int m_language = -1; // dc:language, as a Hyphenator::languageId, which its chapters' text takes
