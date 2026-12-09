@@ -1055,8 +1055,9 @@ void Ninep::start()
         ESP_LOGE(TAG, "no memory for the 9P server");
         return;
     }
-    xTaskCreatePinnedToCore(cardWorker, "9p-card", 6144, nullptr, 4, nullptr, 1);
-    xTaskCreatePinnedToCore(serve, "9p", 8192, nullptr, 4, nullptr, 0);
+    // Stacks are internal RAM: these used at most 1.6 KB and 2.8 KB walking and reading the card.
+    xTaskCreatePinnedToCore(cardWorker, "9p-card", 3072, nullptr, 4, nullptr, 1);
+    xTaskCreatePinnedToCore(serve, "9p", 4608, nullptr, 4, nullptr, 0);
     ESP_LOGI(TAG, "serving the card on the second USB serial port");
 }
 

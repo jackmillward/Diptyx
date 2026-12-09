@@ -1812,6 +1812,9 @@ extern "C" void app_main(void)
 
     //start the app tasks
     memoryCheckpoint("before main task");
-    xTaskCreatePinnedToCore(main_task, "main_task", 70000, NULL, 5, NULL, 1);
-    xTaskCreatePinnedToCore(buttonPoller, "buttonPoller", 5000, NULL, 5, NULL, 0);
+    // Stacks are internal RAM, which Wi-Fi needs. Laying out a book used at most 38.7 KB of
+    // main_task's (the same in every book tried, however deeply nested), and buttonPoller 1.4 KB;
+    // "status" lists each task's least free.
+    xTaskCreatePinnedToCore(main_task, "main_task", 54000, NULL, 5, NULL, 1);
+    xTaskCreatePinnedToCore(buttonPoller, "buttonPoller", 3072, NULL, 5, NULL, 0);
 }
