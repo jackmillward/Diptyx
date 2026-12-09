@@ -112,6 +112,15 @@ static void serveRebootNotice();
 // menus; before the main loop runs, the console task answers itself.
 static volatile bool screenRequested = false;
 static void printScreen();
+// How the main loop has slept since boot, which the console's "status" reports: light sleeps
+// taken and refused (ESP-IDF refuses one when a wake source is already active), the time
+// asleep, what woke it, and the passes that did not try because USB, a key repeat, Wi-Fi, or
+// Bluetooth kept it awake.
+static struct {
+    uint32_t taken, refused, byTimer, byGpio, byOther, keptByUsb, keptByRepeat, keptByWifi, keptByBluetooth;
+    int64_t asleepUs;
+    esp_err_t lastRefusal;
+} sleepRecord;
 // Keys of a Bluetooth keyboard typed into the keyboard panel, which the main loop owns.
 static QueueHandle_t textKeys;
 // A key of a Bluetooth keyboard or remote, queued as a press of the button it stands for.
@@ -592,10 +601,31 @@ void main_task(void *param) {
         }
         // Light sleep would drop the Wi-Fi connection while a feature has the radio up, and a
         // Bluetooth keyboard's connection, whose keys would not wake the loop either.
-        if(!gpio_get_level(GPIO_NUM_16) && !device.repeatUnfinished() && !Wifi::connected() && !Bluetooth::running()) // if USB is not connected we go into light sleep, unless a repeat's end is yet to be seen
+        bool usbPowered = gpio_get_level(GPIO_NUM_16), repeating = device.repeatUnfinished();
+        bool wifiUp = Wifi::connected(), bluetoothUp = Bluetooth::running();
+        if(!usbPowered && !repeating && !wifiUp && !bluetoothUp) // if USB is not connected we go into light sleep, unless a repeat's end is yet to be seen
         {
-            esp_light_sleep_start();
+            int64_t before = esp_timer_get_time();
+            esp_err_t slept = esp_light_sleep_start();
+            if(slept == ESP_OK)
+            {
+                sleepRecord.taken++;
+                sleepRecord.asleepUs += esp_timer_get_time() - before;
+                esp_sleep_wakeup_cause_t cause = esp_sleep_get_wakeup_cause();
+                if(cause == ESP_SLEEP_WAKEUP_TIMER) sleepRecord.byTimer++;
+                else if(cause == ESP_SLEEP_WAKEUP_GPIO) sleepRecord.byGpio++;
+                else sleepRecord.byOther++;
+            }
+            else
+            {
+                sleepRecord.refused++;
+                sleepRecord.lastRefusal = slept;
+            }
         }
+        else if(usbPowered) sleepRecord.keptByUsb++;
+        else if(repeating) sleepRecord.keptByRepeat++;
+        else if(wifiUp) sleepRecord.keptByWifi++;
+        else sleepRecord.keptByBluetooth++;
         esp_sleep_disable_wakeup_source(ESP_SLEEP_WAKEUP_TIMER);  
         esp_sleep_enable_timer_wakeup(device.deviceSettings.standbyTimeout*60000000 + 100000); //reset the timers
 
@@ -1288,6 +1318,15 @@ static void printStatus(void *param)
            mainLoopRunning ? "running" : "starting", states[(int)device.state], usb[(int)device.usb_state],
            WebServer::running() ? "on" : "off", Calibre::running() ? "on" : "off",
            esp_app_get_description()->version);
+    int64_t up = esp_timer_get_time();
+    printf("sleep: up %lld s, asleep %lld s (%d%%), %u light sleeps (woken by timer %u, gpio %u, other %u), "
+           "%u refused (last %s), passes kept awake by usb %u, repeat %u, wifi %u, bluetooth %u\n",
+           (long long)(up / 1000000), (long long)(sleepRecord.asleepUs / 1000000),
+           up > 0 ? (int)(100 * sleepRecord.asleepUs / up) : 0, (unsigned)sleepRecord.taken,
+           (unsigned)sleepRecord.byTimer, (unsigned)sleepRecord.byGpio, (unsigned)sleepRecord.byOther,
+           (unsigned)sleepRecord.refused, sleepRecord.refused ? esp_err_to_name(sleepRecord.lastRefusal) : "none",
+           (unsigned)sleepRecord.keptByUsb, (unsigned)sleepRecord.keptByRepeat, (unsigned)sleepRecord.keptByWifi,
+           (unsigned)sleepRecord.keptByBluetooth);
     // Internal RAM, which Wi-Fi needs about 50 KB of (its receive buffers DMA-capable), and
     // the lowest it has been since boot
     printf("memory: internal %u free, largest %u, DMA largest %u, lowest %u; PSRAM %u free, largest %u\n",
