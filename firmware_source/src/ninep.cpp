@@ -109,6 +109,7 @@ static bool fontsChanged = false;
 static std::string protectedPath;
 static volatile int64_t lastRequestTime = 0;
 static volatile bool isAttached = false;
+static volatile bool holdsFiles = false;     // whether the session has any fid open
 
 static bool isProtected(const std::string &path)
 {
@@ -337,6 +338,7 @@ static void resetSession()
     finishCardWork();
     for (auto &[id, f] : fids) release(f);
     fids.clear();
+    holdsFiles = false;
 }
 
 // --- Transport ---
@@ -371,6 +373,7 @@ static void driverReset(uint8_t)
 {
     epOut = epIn = 0;
     isAttached = false;     // TinyUSB resets the drivers when the cable is pulled, and at a bus reset
+    holdsFiles = false;
     generation++;
     if (received) xSemaphoreGive(received);
     if (sentSem) xSemaphoreGive(sentSem);
@@ -1003,6 +1006,7 @@ static void serve(void *)
         uint16_t tag = inBuf[5] | inBuf[6] << 8;
         Out out{outBuf, 0, MAX_MSIZE};
         handle(in, out, type, tag);
+        holdsFiles = !fids.empty();
         consumeMessage(size);
         if (!out.ok) error(out, tag, L_EIO);
         uint32_t n = out.pos;
@@ -1036,6 +1040,7 @@ void Ninep::start()
 }
 
 bool Ninep::attached() { return isAttached; }
+bool Ninep::inUse() { return holdsFiles; }
 
 int64_t Ninep::lastRequest() { return lastRequestTime; }
 
