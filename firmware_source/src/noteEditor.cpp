@@ -1119,9 +1119,10 @@ static uint16_t usageFor(int c, bool &shift)
 
 void NoteEditor::console(const char *line)
 {
-    auto send = [this](uint16_t usage, uint8_t modifiers) {
-        queueKey({7, usage, modifiers, true});
-        queueKey({7, usage, modifiers, false});
+    // Wherever a keyboard's keys would go: an open note, else an open text box.
+    auto send = [](uint16_t usage, uint8_t modifiers) {
+        Bluetooth::deliver({7, usage, modifiers, true});
+        Bluetooth::deliver({7, usage, modifiers, false});
     };
     if (strncmp(line, "type ", 5) == 0) {
         for (const char *c = line + 5; *c; c++) {

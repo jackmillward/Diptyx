@@ -46,6 +46,9 @@ namespace Bluetooth {
     // Called, from Bluetooth's task, for every key that goes down or up, before the key is
     // taken as a button; it returns true when it takes the key itself.
     void setEventHandler(bool (*handler)(const KeyEvent &event));
+    // Hand a key to that handler as if a keyboard had sent it (the console's "type" and
+    // "key"); this returns whether something took it.
+    bool deliver(const KeyEvent &event);
     // The character a key types on a US keyboard, given the modifiers, or 0.
     int character(const KeyEvent &event);
     // Start the radio and the host, or stop them, releasing their memory.

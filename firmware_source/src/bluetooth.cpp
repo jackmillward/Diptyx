@@ -263,6 +263,11 @@ void Bluetooth::setEventHandler(bool (*handler)(const KeyEvent &event))
     eventHandler = handler;
 }
 
+bool Bluetooth::deliver(const KeyEvent &event)
+{
+    return eventHandler && eventHandler(event);
+}
+
 int Bluetooth::character(const KeyEvent &e)
 {
     if (e.page != 7 || (e.modifiers & (CTRL | ALT | GUI))) return 0;

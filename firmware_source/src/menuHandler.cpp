@@ -2337,7 +2337,8 @@ void MenuHandler::drawValuePartial()
 // The menu shown, for a host navigating it without looking: {"mode":"menu","title":...,
 // "selected":N,"shown":[first,end],"items":[{"kind":..., "name":..., "description":...,
 // "extra":..., "value":..., "open":true}, ...]}. Kinds are menu, value, book, folder, action,
-// and choice (a row of choices, such as the library's Sort by, listed as "choices").
+// and choice (a row of choices, such as the library's Sort by, listed as "choices"). An open
+// text box over the menu adds "entry":{"title":...,"prompt":...,"text":...}.
 std::string MenuHandler::screenJson()
 {
     static const char *const kinds[] = {"menu", "value", "book", "folder", "action", "choice", "action", "choice", "other"};
@@ -2356,6 +2357,12 @@ std::string MenuHandler::screenJson()
     cJSON *shown = cJSON_AddArrayToObject(root, "shown");
     cJSON_AddItemToArray(shown, cJSON_CreateNumber(menu->pageStart));
     cJSON_AddItemToArray(shown, cJSON_CreateNumber(menu->pageEnd));
+    if (textEntry) {
+        cJSON *entry = cJSON_AddObjectToObject(root, "entry");
+        cJSON_AddStringToObject(entry, "title", textEntry->heading().c_str());
+        cJSON_AddStringToObject(entry, "prompt", textEntry->question().c_str());
+        cJSON_AddStringToObject(entry, "text", textEntry->text().c_str());
+    }
     cJSON *items = cJSON_AddArrayToObject(root, "items");
     for (auto &child : menu->children) {
         cJSON *item = cJSON_CreateObject();

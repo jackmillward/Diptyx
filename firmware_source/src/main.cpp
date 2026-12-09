@@ -1589,6 +1589,7 @@ static void cdcReceived(int itf, cdcacm_event_t *event)
             }
             if(strncmp(line, "type ", 5) == 0 || strncmp(line, "key ", 4) == 0)
             {
+                // Typed as a keyboard types: into an open note, else an open text box.
                 NoteEditor::instance().console(line);
                 continue;
             }

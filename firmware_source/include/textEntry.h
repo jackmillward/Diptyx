@@ -52,6 +52,8 @@ public:
     void erase();
     void moveInsertion(int step);
     const std::string &text() const { return typed; }
+    const std::string &heading() const { return title; }
+    const std::string &question() const { return prompt; }
     // Redraw after a held button's repeats end.
     void cleanup();
     bool spread() const { return keyboard.spread(); }
