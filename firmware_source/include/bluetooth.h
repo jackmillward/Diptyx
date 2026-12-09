@@ -51,6 +51,9 @@ namespace Bluetooth {
     bool deliver(const KeyEvent &event);
     // When a key last went down (esp_timer time), or Bluetooth last started.
     int64_t lastKey();
+    // Called from the main loop: wait for the bonded device again if nothing is connected
+    // and nothing is waiting.
+    void maintain();
     // The character a key types on a US keyboard, given the modifiers, or 0.
     int character(const KeyEvent &event);
     // Start the radio and the host, or stop them, releasing their memory.

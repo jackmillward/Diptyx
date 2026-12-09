@@ -72,6 +72,7 @@ static volatile uint32_t changeCount = 0;
 // When a key last went down, or Bluetooth started: the main loop stops Bluetooth once it has
 // been idle for the reader's chosen time.
 static volatile int64_t lastKeyAt = 0;
+static void reconnectLater();
 static volatile bool passkeyPending = false;
 static volatile uint32_t passkeyShown = 0;
 static const char *NVS_NAMES = "bluetooth";  // each paired device's name, by its address
@@ -275,6 +276,20 @@ bool Bluetooth::deliver(const KeyEvent &event)
 int64_t Bluetooth::lastKey()
 {
     return lastKeyAt;
+}
+
+void Bluetooth::maintain()
+{
+    // Nothing connected and nothing waiting (an attempt that ended without an event, or
+    // the host reset): wait for the bonded device again, at most every few seconds.
+    static int64_t checkedAt = 0;
+    int64_t now = esp_timer_get_time();
+    if (!running() || now - checkedAt < 3000000) return;
+    checkedAt = now;
+    if (peer.conn == BLE_HS_CONN_HANDLE_NONE && !ble_gap_conn_active() && !ble_gap_disc_active()) {
+        ESP_LOGI(TAG, "not waiting for a device: waiting again");
+        reconnectLater();
+    }
 }
 
 int Bluetooth::character(const KeyEvent &e)
@@ -574,8 +589,14 @@ static int connectionEvent(struct ble_gap_event *event, void *)
     switch (event->type) {
     case BLE_GAP_EVENT_CONNECT:
         if (event->connect.status != 0) {
-            if (event->connect.status != BLE_HS_EAPP) ESP_LOGW(TAG, "connection failed: %d", event->connect.status);
-            return 0;  // cancelled, as a scan or a chosen device takes the controller
+            // Cancelled (BLE_HS_EAPP) when a scan or a chosen device takes the controller,
+            // which starts what follows itself; otherwise the attempt failed, and the wait
+            // for the device starts again.
+            if (event->connect.status != BLE_HS_EAPP) {
+                ESP_LOGW(TAG, "connection failed: %d", event->connect.status);
+                reconnectLater();
+            }
+            return 0;
         }
         peer = Peer();
         peer.conn = event->connect.conn_handle;

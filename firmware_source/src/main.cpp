@@ -648,9 +648,13 @@ void main_task(void *param) {
             }
         }
         // Light sleep would drop the Wi-Fi connection while a feature has the radio up, and a
-        // Bluetooth keyboard's connection, whose keys would not wake the loop either.
+        // Bluetooth keyboard's connection, whose keys would not wake the loop either (light
+        // sleep with Bluetooth needs ESP-IDF's power management, with its tickless idle; done
+        // by hand, it hung the chip as a keyboard connected). Bluetooth's idle timeout limits
+        // how long it keeps the loop awake.
         bool usbPowered = gpio_get_level(GPIO_NUM_16), repeating = device.repeatUnfinished();
         bool wifiUp = Wifi::connected(), bluetoothUp = Bluetooth::running();
+        if(bluetoothUp) Bluetooth::maintain();
         if(!usbPowered && !repeating && !wifiUp && !bluetoothUp) // if USB is not connected we go into light sleep, unless a repeat's end is yet to be seen
         {
             int64_t before = esp_timer_get_time();
