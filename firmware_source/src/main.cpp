@@ -1514,6 +1514,13 @@ static void cdcReceived(int itf, cdcacm_event_t *event)
                 chapterRequested = atoi(line + 8);
                 continue;
             }
+            // Answered at once, from here, to show the console is listening (the first line a
+            // host sends after connecting is sometimes lost)
+            if(strncmp(line, "ping", 4) == 0 && (line[4] == 0 || line[4] == ' '))
+            {
+                printf("pong%s\n", line + 4);
+                continue;
+            }
             if(strcmp(line, "screen") == 0)
             {
                 if(mainLoopRunning && Device::getInstance().usb_state != Device::usbState::Query) screenRequested = true;

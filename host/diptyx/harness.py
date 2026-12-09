@@ -125,6 +125,21 @@ class Device:
         self.lost = False
         self.thread = threading.Thread(target=self._read, daemon=True)
         self.thread.start()
+        self.ping()
+
+    def ping(self, tries=3):
+        """Make sure the console is listening ("ping", answered "pong" at once), as the first
+        line sent after connecting is sometimes lost; True if it answered. Firmware before
+        the command does not answer, which costs a second a try."""
+        for _ in range(tries):
+            since = self.mark()
+            try:
+                self._send("ping")
+                self.wait_for(r"^pong", since=since, timeout=1)
+                return True
+            except (TimeoutError, OSError, serial.SerialException):
+                pass
+        return False
 
     def close(self):
         self.stopping = True
