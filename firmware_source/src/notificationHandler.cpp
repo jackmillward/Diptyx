@@ -97,7 +97,7 @@ void NotificationHandler::drawIndexingNotification(std::string bookTitle)
 // partially and without waiting for the panel.
 void NotificationHandler::drawIndexingNotification(std::string bookTitle, int percent)
 {
-    Device::startupProgress(); // a book reopened at boot may be paginated again
+    Device::startupProgress("paginating"); // a book reopened at boot may be paginated again
     int barHeight = std::max(8, renderer->uiPixels() * 2 / 3);
     if(percent > 0 && bookTitle == indexingTitle && indexingBarY >= 0)
     {
@@ -379,7 +379,7 @@ void NotificationHandler::drawFileTransferNotification(bool cabled)
 
 void NotificationHandler::drawSplashProgress(int percent)
 {
-    Device::startupProgress(); // shown or not (it is not when USB was plugged in at boot)
+    Device::startupProgress("loading"); // fonts and the library; shown or not (it is not when USB was plugged in at boot)
     if (!splashShown || esp_timer_get_time() - splashBarAt < 1000000) return;
     splashBarAt = esp_timer_get_time();
     renderer->framebuffer = Device::getInstance().reader->leftPageFrameBuffer;

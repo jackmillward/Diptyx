@@ -303,16 +303,21 @@ class Device:
         m = re.search(r"\((\d+)\)", line)
         return int(m.group(1)) if m else None
 
-    def wait_running(self, timeout=300):
-        """Wait until startup is over and the main loop runs (status' phase=running): the
-        first boot after a new firmware rebuilds the library index and may repaginate the
-        open book, which can take minutes."""
-        deadline = time.monotonic() + timeout
+    def wait_running(self, stall=60):
+        """Wait until startup is over and the main loop runs (status' phase=running), for as
+        long as startup makes progress (status' startup=STEP:COUNT changes): the first boot
+        after a new firmware rebuilds the library index and may repaginate the open book,
+        which can take minutes. Startup making no progress for stall seconds is an error."""
+        last, moved = None, time.monotonic()
         while True:
-            if self.status()["status"].get("phase") == "running":
+            fields = self.status()["status"]
+            if fields.get("phase") == "running":
                 return
-            if time.monotonic() > deadline:
-                raise TimeoutError(f"startup still running after {timeout} s")
+            progress = fields.get("startup")
+            if progress != last:
+                last, moved = progress, time.monotonic()
+            elif time.monotonic() - moved > stall:
+                raise TimeoutError(f"startup made no progress for {stall} s, at {progress}")
             time.sleep(2)
 
     def status(self, timeout=10):

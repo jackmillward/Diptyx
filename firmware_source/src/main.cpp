@@ -124,14 +124,18 @@ static void printScreen();
 #define STARTUP_STALL_US 120000000
 static esp_timer_handle_t startupDeadline;
 static const char *startupStep = "app_main";
+static volatile uint32_t startupCount;   // progress made, for "status", so a host can tell slow from stuck
 static void startupStuck(void *)
 {
     ESP_LOGE("EPD_MAIN", "Startup made no progress for %d s after %s", STARTUP_STALL_US / 1000000, startupStep);
     abort();
 }
-void Device::startupProgress()
+void Device::startupProgress(const char *step)
 {
-    if (startupDeadline && !mainLoopRunning) esp_timer_restart(startupDeadline, STARTUP_STALL_US);
+    if (mainLoopRunning) return;
+    if (step) startupStep = step;
+    startupCount++;
+    if (startupDeadline) esp_timer_restart(startupDeadline, STARTUP_STALL_US);
 }
 static void pauseStartupDeadline()
 {
@@ -1483,12 +1487,16 @@ static void printStatus(void *param)
                                          "wdt", "deepsleep", "brownout", "sdio", "usb", "jtag", "efuse",
                                          "pwr_glitch", "cpu_lockup"};
     int reason = (int)esp_reset_reason();
-    printf("status: phase=%s state=%s usb=%s web=%s calibre=%s clock=%s reset=%s crashes=%u boot=%u version=%s\n",
+    // The step's spaces as hyphens, so the field is one word.
+    char step[32];
+    snprintf(step, sizeof step, "%s", startupStep);
+    for (char *c = step; *c; c++) if (*c == ' ') *c = '-';
+    printf("status: phase=%s state=%s usb=%s web=%s calibre=%s clock=%s reset=%s crashes=%u boot=%u startup=%s:%u version=%s\n",
            mainLoopRunning ? "running" : "starting", states[(int)device.state], usb[(int)device.usb_state],
            WebServer::running() ? "on" : "off", Calibre::running() ? "on" : "off",
            Wifi::clockKnown() ? "known" : "unknown",
            reason >= 0 && reason < (int)(sizeof resets / sizeof resets[0]) ? resets[reason] : "other",
-           (unsigned)crashBoots, (unsigned)(appMainAt / 1000), esp_app_get_description()->version);
+           (unsigned)crashBoots, (unsigned)(appMainAt / 1000), step, (unsigned)startupCount, esp_app_get_description()->version);
     int64_t up = esp_timer_get_time();
     printf("sleep: up %lld s, asleep %lld s (%d%%), %u light sleeps (woken by timer %u, gpio %u, other %u), "
            "%u refused (last %s), passes kept awake by usb %u, repeat %u, wifi %u, bluetooth %u\n",

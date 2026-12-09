@@ -194,7 +194,9 @@ public:
     // void resetSettings() { settings = Settings(); }
     // Startup is still making progress (main.cpp's stall deadline starts over); called at
     // each step of startup and as its progress bars move.
-    static void startupProgress();
+    // Startup advanced (a step done, a progress bar moved), named when step is given: it
+    // restarts the startup deadline, and "status" reports it as startup=STEP:COUNT.
+    static void startupProgress(const char *step = nullptr);
     static void buzz() {
         if(!Device::getInstance().deviceSettings.buzzerEnabled) return;
         gpio_set_level(GPIO_NUM_47, 1);
