@@ -963,11 +963,15 @@ void BookHandler::transferDataToFlash()
 
 
 // A fingerprint of a book file: its size and modification time.
+static std::string fileFingerprint(uint64_t size, time_t modified)
+{
+    return std::to_string((long long)size) + ":" + std::to_string((long long)modified);
+}
 static std::string fileFingerprint(const std::string &path)
 {
     struct stat st;
     if (stat(path.c_str(), &st) != 0) return "";
-    return std::to_string((long long)st.st_size) + ":" + std::to_string((long long)st.st_mtime);
+    return fileFingerprint(st.st_size, st.st_mtime);
 }
 
 // A fingerprint of what parsing a book depended on: the firmware build, and the file's size
@@ -1035,6 +1039,7 @@ void BookHandler::listBooks(void)
         ESP_LOGE(TAG, "Failed to open directory: %s", sdPath);
         return;
     }
+    closedir(dir);
 
     Device &dev = Device::getInstance();
     // if (dev.activeBookPath.empty()) dev.activeBookIndex = 0;
@@ -1061,50 +1066,33 @@ void BookHandler::listBooks(void)
 
     scanDirectory = [&](const std::string& directoryPath)
     {
-        uint32_t cluster = dev.sd ? dev.sd->directoryCluster(directoryPath) : 0;
+        // The directory read in one pass through FatFS, its entries with their sizes and
+        // times: opening it through the VFS as well, and a stat of each book, each searched
+        // the card again (about 1.3 s of a 2 s scan of 671 books in 78 folders).
+        uint32_t cluster = 0;
+        std::vector<SDCard::DirectoryEntry> entries;
+        if (!dev.sd || !dev.sd->readDirectory(directoryPath, cluster, entries))
+        {
+            ESP_LOGE(TAG, "Failed to open directory: %s", directoryPath.c_str());
+            return;
+        }
         if (cluster && !scannedClusters.insert(cluster).second)
         {
             ESP_LOGE(TAG, "Not scanning %s: already scanned (cluster %lu); the filesystem may be damaged",
                      directoryPath.c_str(), cluster);
             return;
         }
-        DIR* dir = opendir(directoryPath.c_str());
 
-        if (dir == nullptr)
+        for (const SDCard::DirectoryEntry &entry : entries)
         {
-            ESP_LOGE(TAG, "Failed to open directory: %s", directoryPath.c_str());
-            return;
-        }
-
-        struct dirent* entry;
-
-        while ((entry = readdir(dir)) != nullptr)
-        {
-            std::string entryName(entry->d_name);
+            const std::string &entryName = entry.name;
 
             // Skip the current and parent directory entries
             if (entryName == "." || entryName == "..")
                 continue;
 
             std::string fullPath = directoryPath + "/" + entryName;
-
-            // Determine whether this entry is a directory
-            bool isDirectory = (entry->d_type == DT_DIR);
-
-            // DT_UNKNOWN can occur on filesystems that don't provide d_type.
-            // Fall back to stat() to determine the entry type.
-            if (entry->d_type == DT_UNKNOWN)
-            {
-                struct stat entryStat;
-
-                if (stat(fullPath.c_str(), &entryStat) != 0)
-                {
-                    ESP_LOGW(TAG, "Failed to stat: %s", fullPath.c_str());
-                    continue;
-                }
-
-                isDirectory = S_ISDIR(entryStat.st_mode);
-            }
+            bool isDirectory = entry.directory;
 
             if (isDirectory)
             {
@@ -1156,7 +1144,7 @@ void BookHandler::listBooks(void)
                 book = it->second;
                 // A replaced file is read again, and paginated again when opened. Metadata
                 // cached before files were fingerprinted is read again, once.
-                std::string file = fileFingerprint(fullPath);
+                std::string file = fileFingerprint(entry.size, entry.modified);
                 if (book->fileFingerprint != file && !book->badParse)
                 {
                     ESP_LOGI(TAG, "Refreshing metadata of a changed file: %s", fullPath.c_str());
@@ -1294,8 +1282,6 @@ void BookHandler::listBooks(void)
             if (dev.activeBookPath.empty())
                 dev.activeBookPath = fullPath;
         }
-
-        closedir(dir);
     };
 
     // Start scanning from the SD card root
