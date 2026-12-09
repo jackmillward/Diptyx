@@ -2065,7 +2065,7 @@ bool MenuHandler::showingFontPickers() const
 
 void MenuHandler::layoutFontSelect()
 {
-    fontSelectBox = familyPicker("Active font", "Font used for text in books", &(Device::getInstance().renderSettings.fontFamily));
+    fontSelectBox = familyPicker("Font", "Font used for text in books", &(Device::getInstance().renderSettings.fontFamily));
     readSettingsMenu->addChild(fontSelectBox);
 }
 
