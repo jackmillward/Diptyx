@@ -618,6 +618,12 @@ void MenuHandler::applyValue(const std::shared_ptr<ValueElement> &valueElement)
         Device::getInstance().applyMenuFont();
         updateMenuSize();
     }
+    if(valueElement->valueAdress==&(Device::getInstance().deviceSettings.bluetooth))
+    {
+        if(Device::getInstance().deviceSettings.bluetooth) Bluetooth::start();
+        else Bluetooth::stop();
+        layoutBluetoothMenu();
+    }
     updateFontSize();
     updateFont();
     Device::getInstance().saveSettings();
@@ -1179,23 +1185,36 @@ void MenuHandler::layoutBluetoothMenu()
     bluetoothMenu->selectedChildIndex = 0;
     Device &device = Device::getInstance();
     bool on = device.deviceSettings.bluetooth;
-    bluetoothMenu->addChild(std::make_shared<ActionElement>(renderer, std::string("Bluetooth: ") + (on ? "On" : "Off"),
-        std::string(on ? "Choose to turn it off" : "Turn on for keyboards and page-turn remotes"), [this]() {
-        Device &device = Device::getInstance();
-        device.deviceSettings.bluetooth = !device.deviceSettings.bluetooth;
-        device.saveSettings();
-        if (device.deviceSettings.bluetooth) Bluetooth::start();
-        else Bluetooth::stop();
-        layoutBluetoothMenu();
-        drawMenu();
-    }));
+    // On but stopped after its idle time: its Status starts it again (as do opening a note
+    // and the next boot).
+    bool resting = on && !Bluetooth::running();
+    auto onBox = std::make_shared<ValueElement>(renderer, std::string("Bluetooth"),
+        std::string("For keyboards and page-turn remotes"), std::vector<int>{0, 1},
+        std::vector<std::string>{"Off", "On"}, &device.deviceSettings.bluetooth);
+    onBox->ReadValue(); // made anew with each layout
+    bluetoothMenu->addChild(onBox);
     if (on) {
+        auto idleBox = std::make_shared<ValueElement>(renderer, std::string("Turn off when idle"),
+            std::string("Minutes without a key"),
+            std::vector<int>{5, 10, 15, 30, 0}, std::vector<std::string>{"5", "10", "15", "30", "Never"},
+            &device.deviceSettings.bluetoothIdle);
+        idleBox->ReadValue();
+        bluetoothMenu->addChild(idleBox);
+    }
+    if (resting)
+        bluetoothMenu->addChild(std::make_shared<ActionElement>(renderer, std::string("Status"),
+            std::string("Stopped when idle; choose to start"), [this]() {
+            Bluetooth::start();
+            layoutBluetoothMenu();
+            drawMenu();
+        }));
+    if (on && !resting) {
         std::string connected = Bluetooth::connectedName();
         bluetoothMenu->addChild(std::make_shared<ActionElement>(renderer, std::string("Status"),
-            connected.empty() ? std::string("Not connected: press a key to wake a paired device") : "Connected to " + connected,
+            connected.empty() ? std::string("Not connected: press a key") : "Connected to " + connected,
             [this]() { drawMenu(); }));
         bluetoothMenu->addChild(leading(std::make_shared<ActionElement>(renderer, std::string("Find keyboards and remotes"),
-            std::string(Bluetooth::scanning() ? "Searching..." : "Put the device in pairing mode, then choose this"), [this]() {
+            std::string(Bluetooth::scanning() ? "Searching..." : "Set the keyboard to pairing mode"), [this]() {
             Bluetooth::scan(10);
             layoutBluetoothMenu();
             drawMenu();

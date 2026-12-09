@@ -49,6 +49,8 @@ namespace Bluetooth {
     // Hand a key to that handler as if a keyboard had sent it (the console's "type" and
     // "key"); this returns whether something took it.
     bool deliver(const KeyEvent &event);
+    // When a key last went down (esp_timer time), or Bluetooth last started.
+    int64_t lastKey();
     // The character a key types on a US keyboard, given the modifiers, or 0.
     int character(const KeyEvent &event);
     // Start the radio and the host, or stop them, releasing their memory.

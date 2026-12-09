@@ -69,6 +69,9 @@ struct Found {
 };
 static std::vector<Found> found;
 static volatile uint32_t changeCount = 0;
+// When a key last went down, or Bluetooth started: the main loop stops Bluetooth once it has
+// been idle for the reader's chosen time.
+static volatile int64_t lastKeyAt = 0;
 static volatile bool passkeyPending = false;
 static volatile uint32_t passkeyShown = 0;
 static const char *NVS_NAMES = "bluetooth";  // each paired device's name, by its address
@@ -265,7 +268,13 @@ void Bluetooth::setEventHandler(bool (*handler)(const KeyEvent &event))
 
 bool Bluetooth::deliver(const KeyEvent &event)
 {
+    if (event.down) lastKeyAt = esp_timer_get_time();
     return eventHandler && eventHandler(event);
+}
+
+int64_t Bluetooth::lastKey()
+{
+    return lastKeyAt;
 }
 
 int Bluetooth::character(const KeyEvent &e)
@@ -354,6 +363,7 @@ static void inputReport(Peer &p, uint8_t id, const uint8_t *data, size_t length)
     for (int i = 0; i < now.count; i++) {
         uint32_t u = now.usages[i];
         if (before->holds(u)) continue;
+        lastKeyAt = esp_timer_get_time();
         Bluetooth::KeyEvent event = {(uint16_t)(u >> 16), (uint16_t)u, modifiers, true};
         if (eventHandler && eventHandler(event)) continue;
         if (modifier(u)) continue;
@@ -677,6 +687,8 @@ bool Bluetooth::start()
     ble_store_config_init();
     nimble_port_freertos_init(hostTask);
     started = true;
+    lastKeyAt = esp_timer_get_time();
+    changeCount++;
     for (int i = 0; i < 50 && !synced; i++) vTaskDelay(pdMS_TO_TICKS(20));
     logMemory("running");
     return synced;
@@ -690,6 +702,7 @@ void Bluetooth::stop()
     started = false;
     synced = false;
     peer = Peer();
+    changeCount++;
     logMemory("stopped");
 }
 

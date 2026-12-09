@@ -1,6 +1,8 @@
 #include <cmath>
 #include "lineBreak.h"
 #include "ninep.h"
+#include "bluetooth.h"
+#include <map>
 #include "renderer.h"
 #include "engravings.h"
 #include "esp_log.h"
@@ -1053,7 +1055,8 @@ void Renderer::drawBattery(unsigned char* framebuffer,int level,bool overBook)
     // On USB power, a plug; while a computer is using the card, the USB trident.
     std::string mark = Ninep::inUse() ? "\uE1E0" : "🔌";
     // At the right, from the edge inward, equally spaced: the percentage, a battery filled
-    // to the level, and, when USB is connected, the USB mark. Over
+    // to the level, when USB is connected, the USB mark, and while Bluetooth runs, its
+    // rune. Over
     // a menu, while Wi-Fi is online, its signal follows, a dot under three arcs filled as
     // far as its strength, and ⇅ while the web server runs.
     Device::usbState usb = Device::getInstance().usb_state;
@@ -1072,9 +1075,20 @@ void Renderer::drawBattery(unsigned char* framebuffer,int level,bool overBook)
         batteryX = place(width + nub);
     }
     if (plugged) markX = place(uiTextWidth(mark, false, pixels));
+    // While Bluetooth runs (listening for a keyboard or connected to one), its rune.
+    bool bluetooth = Bluetooth::running();
+    int bluetoothX = 0;
+    if (bluetooth) bluetoothX = place(uiTextWidth("\uE1A7", false, pixels));
     if (wifi) fanX = place(2 * fanHalf + 1) + fanHalf;
     if (serving) servingX = place(uiTextWidth("⇅", false, pixels));
-    drawRectangle(x, 0, EPD_HEIGHT - x, band, false);
+    // Cleared from the leftmost the items reached when last drawn on this page too: an item
+    // gone (the USB mark on unplugging) moves the rest right, and the place it left would
+    // otherwise keep the old drawing (a second Bluetooth rune).
+    static std::map<const unsigned char *, int> lastLeft;
+    auto last = lastLeft.find(framebuffer);
+    int clearFrom = last == lastLeft.end() ? x : std::min(x, last->second);
+    lastLeft[framebuffer] = x;
+    drawRectangle(clearFrom, 0, EPD_HEIGHT - clearFrom, band, false);
     if (serving) drawUiText(servingX, baseline, "⇅", pixels, false);
     if (wifi) {
         // The arcs span a right angle, opening upward from the dot, each pixel inked by
@@ -1111,6 +1125,7 @@ void Renderer::drawBattery(unsigned char* framebuffer,int level,bool overBook)
         drawRectangle(batteryX + width, y + height / 4, nub, height - 2 * (height / 4), true);
     }
     if (plugged) drawUiText(markX, baseline, mark, pixels, false);
+    if (bluetooth) drawUiText(bluetoothX, baseline, "\uE1A7", pixels, false);
     if(Device::getInstance().deviceSettings.sunlightMode) drawUiCharacter(GLYPH_WIDTH/2, baseline, 0x263C, pixels, false); // ☼
 }
 

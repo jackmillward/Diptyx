@@ -970,6 +970,26 @@ void main_task(void *param) {
             }
         }
 
+        // Bluetooth stops after the reader's chosen minutes without a key from a keyboard or
+        // remote, connected or not, as it keeps the loop from light sleep.
+        int idleMinutes = device.deviceSettings.bluetoothIdle;
+        if(idleMinutes > 0 && Bluetooth::running() && esp_timer_get_time() - Bluetooth::lastKey() > (int64_t)idleMinutes * 60000000)
+        {
+            ESP_LOGI(TAG, "Bluetooth: stopping after %d minutes without a key", idleMinutes);
+            Bluetooth::stop();
+            // The Bluetooth menu, if shown, says so now: its poll came earlier in this pass,
+            // and the loop may wait a minute before the next.
+            if(device.state==Device::State::Menu) menuHandler->pollBluetooth();
+        }
+        // The status line's Bluetooth mark shows while Bluetooth runs.
+        static bool markBluetooth = false;
+        if(Bluetooth::running() != markBluetooth)
+        {
+            markBluetooth = Bluetooth::running();
+            if(device.state==Device::State::Reading) reader->refreshStatus();
+            else if(device.state==Device::State::Menu) menuHandler->refreshStatus();
+            else if(device.state==Device::State::Notes) NoteEditor::instance().redraw();
+        }
         // The status line's USB mark shows whether a computer is using the card; it is drawn
         // while charging, and the question's answer draws it as it was then (below).
         static bool markInUse = false;

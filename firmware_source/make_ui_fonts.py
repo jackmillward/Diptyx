@@ -80,6 +80,7 @@ ICONS = [
     (0x263C, "material", 0xE518, 0, 1.1, 0.36),   # ☼ sunlight mode
     (0x1F50C, "material", 0xE63C, 0, 1.1, 0.36),  # 🔌 on USB power
     (0xE1E0, "material", 0xE1E0, 0, 1.1, 0.36),   # the USB trident: a computer is using the card
+    (0xE1A7, "material", 0xE1A7, 0, 1.1, 0.36),   # the Bluetooth rune: Bluetooth is running
     (0x2190, "dejavu-sans", 0x2190, 0),     # ← the keyboard's insertion point back
     (0x2191, "dejavu-sans", 0x2191, 0),     # ↑
     (0x2192, "dejavu-sans", 0x2192, 0),     # → the keyboard's insertion point forward

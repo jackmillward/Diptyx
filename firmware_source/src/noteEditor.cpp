@@ -112,6 +112,8 @@ NoteEditor::NoteEditor()
 
 bool NoteEditor::open(const std::string &path)
 {
+    // A keyboard is mostly for notes: Bluetooth, when on, starts again if it stopped idle.
+    if (Device::getInstance().deviceSettings.bluetooth && !Bluetooth::running()) Bluetooth::start();
     if (path.empty()) {
         note = Note::fresh(NoteStyle());
         unsaved = false;  // an empty note is written once something is typed in it

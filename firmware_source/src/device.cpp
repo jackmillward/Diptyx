@@ -135,6 +135,7 @@ void Device::saveSettings() {
     cJSON_AddNumberToObject(device, "repeatDelay", deviceSettings.repeatDelay);
     cJSON_AddNumberToObject(device, "repeatInterval", deviceSettings.repeatInterval);
     cJSON_AddNumberToObject(device, "bluetooth", deviceSettings.bluetooth);
+    cJSON_AddNumberToObject(device, "bluetoothIdle", deviceSettings.bluetoothIdle);
     cJSON_AddNumberToObject(device, "vcomLeft", deviceSettings.vcomLeft);
     cJSON_AddNumberToObject(device, "vcomRight", deviceSettings.vcomRight);
     cJSON_AddNumberToObject(device, "doubleTap", deviceSettings.doubleTapActive);
@@ -269,6 +270,8 @@ void Device::loadSettings() {
                     deviceSettings.repeatInterval = j->valueint;
                 if ((j = cJSON_GetObjectItem(device, "bluetooth")) && cJSON_IsNumber(j))
                     deviceSettings.bluetooth = j->valueint;
+                if ((j = cJSON_GetObjectItem(device, "bluetoothIdle")) && cJSON_IsNumber(j))
+                    deviceSettings.bluetoothIdle = j->valueint;
                 if ((j = cJSON_GetObjectItem(device, "vcomLeft")) && cJSON_IsNumber(j))
                     deviceSettings.vcomLeft = j->valueint;
                 if ((j = cJSON_GetObjectItem(device, "vcomRight")) && cJSON_IsNumber(j))
