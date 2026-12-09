@@ -482,10 +482,19 @@ static const char *bookDataPath()
 #define INDEX_NAME "library.idx"
 #define JOURNAL_NAME "library.log"
 #define POSITION_NAME "position"
-#define INDEX_MAGIC "DIPTYX-LIBRARY 1"
+// The index's version, in its first line ("DIPTYX-LIBRARY 2"). Raise it when the index's
+// format changes, or how records are written into it, as LAYOUT_VERSION is raised for
+// layout: an index of another version is not read, and the books' own records are read
+// instead. A change to what records hold is not one; records check that themselves
+// (metadataVersion, parseFingerprint, render settings), from the index or their files.
+// It was the firmware build's ELF SHA-256 prefix until 2026-12-09, which read every
+// record again (a minute for 671 books) at each update.
+// An index is kept current through the journal, which upstream's firmware does not keep:
+// after it has run, positions it saved may be lost to the index.
+#define INDEX_VERSION 2
 
-// The index starts with a line naming its format and the firmware that wrote it, by its
-// ELF SHA-256 prefix. Each book's JSON record follows, after a line holding its length.
+// The index starts with its version line. Each book's JSON record follows, after a line
+// holding its length.
 bool BookHandler::loadIndex()
 {
     std::string path = std::string(bookDataPath()) + "/" INDEX_NAME;
@@ -496,13 +505,11 @@ bool BookHandler::loadIndex()
     char *buffer = (char *)heap_caps_malloc(32768, MALLOC_CAP_SPIRAM);
     if (buffer) setvbuf(f, buffer, _IOFBF, 32768);
     struct FreeAfter { char *p; ~FreeAfter() { heap_caps_free(p); } } freeBuffer{buffer};
-    char firmware[9];
-    esp_app_get_elf_sha256(firmware, sizeof(firmware));
-    std::string header = std::string(INDEX_MAGIC " ") + firmware + "\n";
+    std::string header = "DIPTYX-LIBRARY " + std::to_string(INDEX_VERSION) + "\n";
     char line[64];
     if (!fgets(line, sizeof line, f) || header != line) {
         fclose(f);
-        ESP_LOGI(TAG, "Library index missing, damaged, or from other firmware: reading each book");
+        ESP_LOGI(TAG, "Library index missing, damaged, or of another version: reading each book");
         return false;
     }
     // A record at a time, in one buffer reused for each. Reading the whole index at once
@@ -604,9 +611,7 @@ void BookHandler::writeIndex()
         ESP_LOGE(TAG, "Failed to write the library index");
         return;
     }
-    char firmware[9];
-    esp_app_get_elf_sha256(firmware, sizeof(firmware));
-    bool ok = fprintf(f, INDEX_MAGIC " %s\n", firmware) > 0;
+    bool ok = fprintf(f, "DIPTYX-LIBRARY %d\n", INDEX_VERSION) > 0;
     for (auto &kv : indexedBooks) {
         std::string json = kv.second->toJSON();
         ok = ok && fprintf(f, "%u\n", (unsigned)json.size()) > 0 &&
