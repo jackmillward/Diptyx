@@ -161,6 +161,10 @@ class ValueElement : public UIElement {
     UIElementType getType() const override { return UIElementType::Value; }
 
     bool selected = false;
+    // An on/off setting, its choices Off and On, which Center flips in place rather than
+    // opening the choices. (A setting of two other choices, such as Internal and SD, opens
+    // them: changing it may do more than it seems.)
+    bool toggles() const { return valueDescriptions.size() == 2 && valueDescriptions[0] == "Off" && valueDescriptions[1] == "On"; }
     void renderIcon(int y,bool Highlight) override;
     void writeValue();
     void ReadValue();

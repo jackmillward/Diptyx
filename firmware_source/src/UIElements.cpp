@@ -4,6 +4,8 @@
 #include "engravings.h"
 #include <algorithm>
 #include <strings.h>
+#include <set>
+#include "esp_log.h"
 
 // Menus are laid out in the interface font at the menu text size. Each item has a line for
 // its name and one for each description, rules separate the items, and the selected item is
@@ -24,10 +26,14 @@ MenuMetrics menuMetrics(Renderer *renderer)
     return m;
 }
 
-// Returns the text, shortened with an ellipsis if needed to fit a width.
+// Returns the text, shortened with an ellipsis if needed to fit a width. Menus' own text should
+// always fit at the default menu font and size, so each text shortened is logged once, for a
+// test to catch (book titles and file names may legitimately be long).
 static std::string fitText(Renderer *renderer, std::string text, bool bold, int pixels, int width)
 {
     if (renderer->uiTextWidth(text, bold, pixels) <= width) return text;
+    static std::set<std::string> logged;
+    if (logged.insert(text).second) ESP_LOGW("menu", "shortened to fit: %s", text.c_str());
     while (!text.empty() && renderer->uiTextWidth(text + "…", bold, pixels) > width) {
         while (!text.empty() && (text.back() & 0xC0) == 0x80) text.pop_back();
         if (!text.empty()) text.pop_back();

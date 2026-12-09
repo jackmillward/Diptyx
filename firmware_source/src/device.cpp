@@ -9,7 +9,7 @@
 #include "wifi.h"
 
 const TimeZone TIME_ZONES[] = {
-    {"Automatic (from the network)", nullptr, ""},
+    {"Automatic", nullptr, ""},
     {"UTC", "UTC0", "UTC Etc/UTC"},
     {"US Pacific", "PST8PDT,M3.2.0,M11.1.0", "America/Los_Angeles US/Pacific America/Vancouver"},
     {"US Mountain", "MST7MDT,M3.2.0,M11.1.0", "America/Denver US/Mountain America/Edmonton"},

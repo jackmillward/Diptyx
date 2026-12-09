@@ -99,15 +99,15 @@ MenuHandler::MenuHandler(Renderer *renderer)
     std::vector<int> {0,4*SPACING_ONE,8*SPACING_ONE,12*SPACING_ONE,16*SPACING_ONE}, std::vector<std::string> {std::string("None"),std::string("4 pt"),std::string("8 pt"),std::string("12 pt"),std::string("16 pt")},&(Device::getInstance().renderSettings.marginsVertical));
 
     auto batteryVoltageBox = std::make_shared<ValueElement>(renderer, std::string("Battery indicator"),std::string("Show or hide battery indicator"),
-    std::vector<int> {0,1}, std::vector<std::string> {std::string("Hidden"),std::string("Shown")},&(Device::getInstance().deviceSettings.displayBattery));
+    std::vector<int> {0,1}, std::vector<std::string> {std::string("Off"),std::string("On")},&(Device::getInstance().deviceSettings.displayBattery));
 
-    auto lineSpaceBox = std::make_shared<ValueElement>(renderer, std::string("Line height"),std::string("height of lines, as the book sets them or scaled"),
+    auto lineSpaceBox = std::make_shared<ValueElement>(renderer, std::string("Line height"),std::string("As the book sets it, or scaled"),
     std::vector<int> {LINE_HEIGHTS[0],LINE_HEIGHTS[1],LINE_HEIGHTS[2],LINE_HEIGHTS[3],LINE_HEIGHTS[4],LINE_HEIGHTS[5],LINE_HEIGHTS[6]}, std::vector<std::string> {std::string("90%"),std::string("As book"),std::string("110%"),std::string("125%"),std::string("150%"),std::string("175%"),std::string("200%")},&(Device::getInstance().renderSettings.lineHeight));
 
-    auto paragraphSpacingBox = std::make_shared<ValueElement>(renderer, std::string("Paragraph spacing"),std::string("space between paragraphs"),
+    auto paragraphSpacingBox = std::make_shared<ValueElement>(renderer, std::string("Paragraph spacing"),std::string("Space between paragraphs"),
     std::vector<int> {-1,0,SPACING_ONE/4,SPACING_ONE/2,3*SPACING_ONE/4,SPACING_ONE}, std::vector<std::string> {std::string("As book"),std::string("None"),std::string("1/4 line"),std::string("1/2 line"),std::string("3/4 line"),std::string("1 line")},&(Device::getInstance().renderSettings.paragraphSpacing));
 
-    auto paragraphIndentBox = std::make_shared<ValueElement>(renderer, std::string("Paragraph indent"),std::string("indent of each paragraph's first line"),
+    auto paragraphIndentBox = std::make_shared<ValueElement>(renderer, std::string("Paragraph indent"),std::string("First line's indent"),
     std::vector<int> {-1,0,SPACING_ONE,2*SPACING_ONE,3*SPACING_ONE}, std::vector<std::string> {std::string("As book"),std::string("None"),std::string("1em"),std::string("2em"),std::string("3em")},&(Device::getInstance().renderSettings.paragraphIndent));
 
     auto textBoldBox = std::make_shared<ValueElement>(renderer, std::string("Default font weight"),std::string("Default boldness of text in books"),
@@ -120,23 +120,23 @@ MenuHandler::MenuHandler(Renderer *renderer)
     auto hyphenationBox = std::make_shared<ValueElement>(renderer, std::string("Hyphenation"),std::string("Words broken at the ends of lines"),
     std::vector<int> {HYPHENATE_ALWAYS,HYPHENATE_BOOK,HYPHENATE_OFF}, std::vector<std::string> {std::string("Always"),std::string("Book's choice"),std::string("Off")},&(Device::getInstance().renderSettings.hyphenation));
 
-    auto showPagePercentageBox = std::make_shared<ValueElement>(renderer, std::string("Reading progress percentage/pages"),std::string("Show current page as a number or percentage"),
+    auto showPagePercentageBox = std::make_shared<ValueElement>(renderer, std::string("Reading progress percentage/pages"),std::string("Page number or percentage"),
     std::vector<int> {1,0}, std::vector<std::string> {std::string("Percentage"),std::string("Number")},&(Device::getInstance().deviceSettings.showPagePercentage));
 
     auto displayRefreshBox = std::make_shared<ValueElement>(renderer, std::string("Full refresh interval"),std::string("Fully refresh displays after x pages"),
     std::vector<int> {0,1,2,3,4,5}, std::vector<std::string> {std::string("0"),std::string("1"),std::string("2"),std::string("3"),std::string("4"),std::string("5")},&(Device::getInstance().deviceSettings.displayRefresh));
 
-    auto buzzerBox = std::make_shared<ValueElement>(renderer, std::string("Haptic buzzer"),std::string("Enable or disable buzzer"),
-    std::vector<int> {1,0}, std::vector<std::string> {std::string("Enable"),std::string("Disable")},&(Device::getInstance().deviceSettings.buzzerEnabled));
+    auto buzzerBox = std::make_shared<ValueElement>(renderer, std::string("Haptic buzzer"),std::string("Buzz on presses and notices"),
+    std::vector<int> {0,1}, std::vector<std::string> {std::string("Off"),std::string("On")},&(Device::getInstance().deviceSettings.buzzerEnabled));
 
     auto buzzerIntensityBox = std::make_shared<ValueElement>(renderer, std::string("Buzzer intensity"),std::string("Strength of buzzes"),
     std::vector<int> {1,2,3,4,5,6,7,8,9}, std::vector<std::string> {std::string("1"),std::string("2"),std::string("3"),std::string("4"),std::string("5"),std::string("6"),std::string("7"),std::string("8"),std::string("9")},&(Device::getInstance().deviceSettings.buzzerIntensity));
 
     auto nightModeBox = std::make_shared<ValueElement>(renderer, std::string("Dark mode"),std::string("Invert all colors"),
-    std::vector<int> {1,0}, std::vector<std::string> {std::string("Enable"),std::string("Disable")},&(Device::getInstance().deviceSettings.nightMode));
+    std::vector<int> {0,1}, std::vector<std::string> {std::string("Off"),std::string("On")},&(Device::getInstance().deviceSettings.nightMode));
 
-    auto sunlightModeBox = std::make_shared<ValueElement>(renderer, std::string("Sunlight mode"),std::string("Reduce artefacts in sunlight, increases latency"),
-    std::vector<int> {1,0}, std::vector<std::string> {std::string("Enable"),std::string("Disable")},&(Device::getInstance().deviceSettings.sunlightMode));
+    auto sunlightModeBox = std::make_shared<ValueElement>(renderer, std::string("Sunlight mode"),std::string("Less ghosting in sunlight, but slower"),
+    std::vector<int> {0,1}, std::vector<std::string> {std::string("Off"),std::string("On")},&(Device::getInstance().deviceSettings.sunlightMode));
 
     auto standbyTimeoutBox = std::make_shared<ValueElement>(renderer, std::string("Standby timeout"),std::string("Time in minutes before entering deep sleep"),
     std::vector<int> {2,5,10,20}, std::vector<std::string> {std::string("2"),std::string("5"),std::string("10"),std::string("20")},&(Device::getInstance().deviceSettings.standbyTimeout));
@@ -148,13 +148,13 @@ MenuHandler::MenuHandler(Renderer *renderer)
     std::vector<int> {0,1}, std::vector<std::string> {std::string("Internal"),std::string("SD")},&(Device::getInstance().deviceSettings.storeDataOnSD));
 
     auto smartImageDetectBox = std::make_shared<ValueElement>(renderer, std::string("Smart image updates"),std::string("Limit full screen updates to large images"),
-    std::vector<int> {0,1}, std::vector<std::string> {std::string("disabled"),std::string("enabled")},&(Device::getInstance().deviceSettings.smartImageDetect));
+    std::vector<int> {0,1}, std::vector<std::string> {std::string("Off"),std::string("On")},&(Device::getInstance().deviceSettings.smartImageDetect));
 
      auto sunlightFullRefreshBox = std::make_shared<ValueElement>(renderer, std::string("Sunlight mode full refresh"),std::string("Force full refresh in sunlight mode"),
-    std::vector<int> {0,1}, std::vector<std::string> {std::string("disabled"),std::string("enabled")},&(Device::getInstance().deviceSettings.sunlightFullRefresh));
+    std::vector<int> {0,1}, std::vector<std::string> {std::string("Off"),std::string("On")},&(Device::getInstance().deviceSettings.sunlightFullRefresh));
 
-    auto doubleTapBox = std::make_shared<ValueElement>(renderer, std::string("Double press in menus"),std::string("Double press up or down in menus to quickly navigate"),
-    std::vector<int> {0,1}, std::vector<std::string> {std::string("disabled"),std::string("enabled")},&(Device::getInstance().deviceSettings.doubleTapActive));
+    auto doubleTapBox = std::make_shared<ValueElement>(renderer, std::string("Double press in menus"),std::string("Up or down twice jumps a page"),
+    std::vector<int> {0,1}, std::vector<std::string> {std::string("Off"),std::string("On")},&(Device::getInstance().deviceSettings.doubleTapActive));
 
     auto standbyShutdownBox = std::make_shared<ValueElement>(renderer, std::string("Shutdown timer"),std::string("Shutdown after long standby"),
     std::vector<int> {0,1,2,3,7,14,21,28}, std::vector<std::string> {std::string("disabled"),std::string("1 day"),std::string("2 days"),std::string("3 days"),std::string("1 week"),std::string("2 weeks"),std::string("3 weeks"),std::string("4 weeks")},&(Device::getInstance().deviceSettings.standbyShutdown));
@@ -277,7 +277,7 @@ auto fileTransferButton = leading(std::make_shared<ActionElement>(
     mainMenu->addChild(calibreItem);
     updateCalibreItem();
     librariesMenu = std::make_shared<MenuElement>(renderer, std::string("Network libraries"),
-                                                  std::string("Download books from libraries online and on your network"));
+                                                  std::string("Book catalogs online and nearby"));
     mainMenu->addChild(librariesMenu);
     // A catalog is entered from the libraries, and returns to them, without being one of them.
     catalogMenu = std::make_shared<MenuElement>(renderer, std::string("Catalog"), std::string());
@@ -324,9 +324,9 @@ auto fileTransferButton = leading(std::make_shared<ActionElement>(
     // Dark and sunlight modes are the whole device's, in Device settings; they are here too,
     // as the in-book menu opens Book settings, so they can be changed while reading.
     readSettingsMenu->addChild(std::make_shared<ValueElement>(renderer, std::string("Dark mode"), std::string("Invert all colors"),
-        std::vector<int> {1,0}, std::vector<std::string> {std::string("Enable"),std::string("Disable")}, &(Device::getInstance().deviceSettings.nightMode)));
-    readSettingsMenu->addChild(std::make_shared<ValueElement>(renderer, std::string("Sunlight mode"), std::string("Reduce artefacts in sunlight, increases latency"),
-        std::vector<int> {1,0}, std::vector<std::string> {std::string("Enable"),std::string("Disable")}, &(Device::getInstance().deviceSettings.sunlightMode)));
+        std::vector<int> {0,1}, std::vector<std::string> {std::string("Off"),std::string("On")}, &(Device::getInstance().deviceSettings.nightMode)));
+    readSettingsMenu->addChild(std::make_shared<ValueElement>(renderer, std::string("Sunlight mode"), std::string("Less ghosting in sunlight, but slower"),
+        std::vector<int> {0,1}, std::vector<std::string> {std::string("Off"),std::string("On")}, &(Device::getInstance().deviceSettings.sunlightMode)));
     readSettingsMenu->addChild(restoreBookSettingsButton);
     deviceSettingsMenu->addChild(buzzerBox);
     deviceSettingsMenu->addChild(buzzerIntensityBox);
@@ -342,7 +342,7 @@ auto fileTransferButton = leading(std::make_shared<ActionElement>(
         zones.push_back(i);
         zoneNames.push_back(TIME_ZONES[i].name);
     }
-    deviceSettingsMenu->addChild(std::make_shared<ValueElement>(renderer, std::string("Time zone"), std::string("For the clock, which Wi-Fi sets; Automatic uses the network's"),
+    deviceSettingsMenu->addChild(std::make_shared<ValueElement>(renderer, std::string("Time zone"), std::string("For the clock"),
                                                                 zones, zoneNames, &(Device::getInstance().deviceSettings.timeZone)));
     deviceSettingsMenu->addChild(storeDataOnSDBox);
 
@@ -547,6 +547,15 @@ void MenuHandler::middleButtonAction()
             {
                 //if(!this->buzzDisabled) Device::buzz();
                 auto valueElement = std::static_pointer_cast<ValueElement>(menu->children[menu->selectedChildIndex]);
+                if(valueElement->toggles() && !valueElement->selected)
+                {
+                    valueElement->selectedValueIndex = 1 - valueElement->selectedValueIndex;
+                    applyValue(valueElement);
+                    renderer->epd.forceRefresh();
+                    renderer->epd.takeOwedRefresh();
+                    drawMenu();
+                    return;
+                }
                 if(valueElement->selected) 
                 {
                     applyValue(valueElement);
@@ -1796,7 +1805,7 @@ void MenuHandler::updateCalibreItem()
 {
     std::string status = Calibre::status();
     calibreItem->elementName = Calibre::running() ? "Disconnect from Calibre" : "Connect to Calibre";
-    calibreItem->elementDescription = status.empty() ? "Receive books from Calibre's wireless device connection" : status;
+    calibreItem->elementDescription = status.empty() ? "Calibre's wireless connection" : status;
 }
 
 // Rejoin the network and look for calibre, or disconnect from it. The session runs until
