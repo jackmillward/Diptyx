@@ -81,6 +81,11 @@ ICONS = [
     (0x1F50C, "material", 0xE63C, 0, 1.1, 0.36),  # 🔌 on USB power
     (0xE1E0, "material", 0xE1E0, 0, 1.1, 0.36),   # the USB trident: a computer is using the card
     (0xE1A7, "material", 0xE1A7, 0, 1.1, 0.36),   # the Bluetooth rune: Bluetooth is running
+    (0x2715, "material", 0xE5CD, 0, 1.1, 0.36),   # ✕ close: the in-book bar's return to the book
+    (0x25E5, "dejavu-sans", 0x25E5, 0),           # ◥ the dog-ear of a bookmarked page
+    (0x2212, "dejavu-sans", 0x2212, 0),           # − remove a bookmark (+ is ASCII)
+    (0x2699, "material", 0xE8B8, 0, 1.1, 0.36),   # ⚙ settings: the in-book bar's, shortened
+    (0xE8DE, "material", 0xE8DE, 0, 1.1, 0.36),   # the table of contents, shortened
     (0x2190, "dejavu-sans", 0x2190, 0),     # ← the keyboard's insertion point back
     (0x2191, "dejavu-sans", 0x2191, 0),     # ↑
     (0x2192, "dejavu-sans", 0x2192, 0),     # → the keyboard's insertion point forward

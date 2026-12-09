@@ -731,7 +731,7 @@ int Renderer::uiPixels()
 
 int Renderer::bookPixels()
 {
-    return std::max(8, fontHandler.currentFont.pixels);
+    return bookTextSize > 0 ? bookTextSize : std::max(8, fontHandler.currentFont.pixels);
 }
 
 std::string Renderer::fitUiText(std::string text, bool bold, int pixels, int width)
@@ -789,10 +789,18 @@ static const OutlineFont::Glyph *bookTextGlyph(Renderer *renderer, int codepoint
     overstrike = false;
     if (!renderer->bookTextInBookFont()) return nullptr;
     bool realBold, realItalic;
-    OutlineFont &face = renderer->fontHandler.outlineFace(bold, false, realBold, realItalic);
-    if (!face.hasGlyph(codepoint)) return nullptr;
+    OutlineFont *face = &renderer->fontHandler.outlineFace(bold, false, realBold, realItalic);
+    if (renderer->bookTextSize > 0 && renderer->bookTextSize != renderer->fontHandler.currentFont.pixels) {
+        int scale;
+        FontHandler::TextStyle sized;
+        sized.pixels = renderer->bookTextSize;
+        sized.bold = bold;
+        OutlineFont &smaller = renderer->fontHandler.textFace(sized, realBold, realItalic, scale);
+        if (scale == 1) face = &smaller;
+    }
+    if (!face->hasGlyph(codepoint)) return nullptr;
     overstrike = bold && !realBold;
-    return &face.glyph(codepoint);
+    return &face->glyph(codepoint);
 }
 
 int Renderer::bookTextWidth(const std::string &utf8String, bool bold)

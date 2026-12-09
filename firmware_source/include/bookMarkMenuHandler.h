@@ -36,16 +36,20 @@ class BookMarkMenuHandler
             std::string text;
         };
 
+        // ✕ (selected as the bar opens) returns to the book; ◥ is the dog-ear a bookmarked
+        // page shows. The chapters are a long press of a page button away, so
+        // they are not here. Contents is a press to the right of ✕, and Settings, at the far
+        // end, a press to the left, as the bar wraps around; Add is last of the bookmark pair,
+        // as Down adds a bookmark while reading. Each label is its icon and word (label()), the icon alone when
+        // the bar is too narrow for them all; text holds the full label, for the console.
         std::vector<MenuElement> menuElements = {
-            MenuElement(MenuElementID::Return,"Return to book"),
-            MenuElement(MenuElementID::BookSettings,"Book settings"),
-            MenuElement(MenuElementID::NextChapt,"Next chapter"),
-            MenuElement(MenuElementID::GotoChapter,"Go to chapter"),
-            MenuElement(MenuElementID::PrevChapt,"Previous chapter"),
-            MenuElement(MenuElementID::AddMark,"Add bookmark"),
-            MenuElement(MenuElementID::GotoMark,"Go to bookmark"),
-            
+            MenuElement(MenuElementID::Return,"✕"),
+            MenuElement(MenuElementID::GotoChapter,"\uE8DE Contents"),
+            MenuElement(MenuElementID::GotoMark,"◥ Go to"),
+            MenuElement(MenuElementID::AddMark,"◥ Add"),
+            MenuElement(MenuElementID::BookSettings,"⚙ Settings"),
         };
+        std::string label(int index, bool brief) const;
 
         int currentTocIndex = 0;
         int currentMenuElementIndex = 0;

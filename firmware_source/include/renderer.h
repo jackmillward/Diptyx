@@ -63,6 +63,9 @@ public:
     int uiPixels();
     // Returns the book font's size, which interface text drawn over a book uses.
     int bookPixels();
+    // Book text (the interface over a book) at this size in pixels rather than the book's,
+    // when above 0: the in-book bar's words set a little smaller to fit.
+    int bookTextSize = 0;
     // Interface text drawn over a book (the in-book menu, the status line) is set in the
     // book font, with characters it lacks from the interface fonts at its size. In safe
     // boot, with Unifont as the book font, it is all interface font.
