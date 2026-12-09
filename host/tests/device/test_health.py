@@ -130,3 +130,24 @@ def test_startup_is_quick_and_leaves_internal_ram(device):
     assert elapsed is not None and elapsed <= STARTUP_BUDGET_MS, f"{elapsed} ms to the first ready"
     steps = dict((step, free) for step, free, _ in device.status()["startup"])
     assert steps.get("main loop", 0) >= INTERNAL_AT_MAIN_LOOP, steps
+
+
+@pytest.mark.functional
+def test_standby_resumes_in_place(booted):
+    """Standby keeps the page in memory: a press brings back the same screen at once, with
+    no restart and no library reload (on USB power, the stand-in standby; on battery, light
+    sleep, which needs someone at the device)."""
+    before = booted.screen()
+    since = booted.mark()
+    booted._send("standby")
+    booted.wait_for(r"Standby on USB power: waiting", since=since, timeout=30)
+    booted._send("press down")
+    booted.wait_for(r"Standby: resumed", since=since, timeout=30)
+    booted.wait_for(r"(^|: )ready \d+", since=since, timeout=60)
+    after = booted.screen()
+    with booted.cond:
+        lines = booted.lines[since:]
+    assert not any("Library index" in line or "memory: app_main" in line for line in lines), "started again"
+    for key in ("mode", "title", "book", "page", "selected"):
+        assert after.get(key) == before.get(key), (key, before.get(key), after.get(key))
+

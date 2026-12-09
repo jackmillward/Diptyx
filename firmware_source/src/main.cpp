@@ -74,6 +74,8 @@ int displayTimeOut = 10; //time in seconds before shutting down screens (in menu
 #define DEBUG_STANDBY_MAGIC 0x5d5eb007
 static RTC_NOINIT_ATTR uint32_t debugStandbyMagic;
 static volatile bool debugStandbyRequested = false;
+// "standby": standby as the idle timeout enters it, light first, for tests
+static volatile bool consoleStandbyRequested = false;
 // A 38400 bps line coding change dumps the displayed screens from the main loop.
 static volatile bool debugDumpRequested = false;
 // A notice the host asked to see ("show NAME"), which the main loop draws.
@@ -324,6 +326,69 @@ void configure_buttons_deep_sleep()
 }
 
 
+
+// Standby's first stage: light sleep, every memory kept, so a press brings the page or menu
+// back at once rather than starting the firmware again; after LIGHT_STANDBY_US asleep it
+// goes on into deep sleep. On USB power, where light sleep would stop USB, it waits awake
+// for a button, and goes to light sleep if USB is unplugged meanwhile. Returns true to
+// resume, false for deep sleep. The power button's press runs its hold: held until the LED
+// goes dark, the device powers off.
+static const int64_t LIGHT_STANDBY_US = 60LL * 60 * 1000000;
+static bool lightStandby(Renderer *renderer)
+{
+    auto pressed = [] {
+        if (gpio_get_level(GPIO_NUM_42)) return true;
+        for (int i = 0; i < NUM_BUTTONS; i++)
+            if (!gpio_get_level(button_pins[i])) return true;
+        return false;
+    };
+    // A press sent on the console ("press NAME") wakes it too, for tests.
+    auto consolePress = [] {
+        bool any = false;
+        for (int i = 0; i < NUM_BUTTONS; i++)
+            any = Device::getInstance().takeQueuedPress(button_pins[i]) || any;
+        return any;
+    };
+    auto woken = [&] {
+        if (gpio_get_level(GPIO_NUM_42)) {
+            startHold(esp_timer_get_time());
+            if (finishHold()) {
+                renderer->deepSleep();
+                Device::shutdown();
+            }
+        }
+        int64_t since = esp_timer_get_time();
+        while (pressed() && esp_timer_get_time() - since < 2000000) vTaskDelay(pdMS_TO_TICKS(10));
+        return true;
+    };
+    while (pressed()) vTaskDelay(pdMS_TO_TICKS(10));   // what entered standby
+    if (gpio_get_level(GPIO_NUM_16)) {
+        ESP_LOGI(TAG, "Standby on USB power: waiting for a button");
+        while (gpio_get_level(GPIO_NUM_16)) {
+            if (pressed() || consolePress()) return woken();
+            vTaskDelay(pdMS_TO_TICKS(50));
+        }
+        // Unplugged: the wake line rises a moment later.
+        int64_t unplugged = esp_timer_get_time();
+        while (!gpio_get_level(USB_POWER_TRIGGER) && esp_timer_get_time() - unplugged < 2000000)
+            vTaskDelay(pdMS_TO_TICKS(10));
+    }
+    ESP_LOGI(TAG, "Standby: light sleep for up to %lld minutes", (long long)(LIGHT_STANDBY_US / 60000000));
+    esp_sleep_disable_wakeup_source(ESP_SLEEP_WAKEUP_ALL);
+    for (int i = 0; i < NUM_BUTTONS; i++) gpio_wakeup_enable(button_pins[i], GPIO_INTR_LOW_LEVEL);
+    gpio_wakeup_enable(USB_POWER_TRIGGER, GPIO_INTR_LOW_LEVEL);   // the power button, or USB plugged in
+    esp_sleep_enable_gpio_wakeup();
+    int64_t deadline = esp_timer_get_time() + LIGHT_STANDBY_US;
+    while (true) {
+        int64_t left = deadline - esp_timer_get_time();
+        if (left <= 0) return false;
+        esp_sleep_enable_timer_wakeup(left);
+        esp_light_sleep_start();
+        if (esp_sleep_get_wakeup_cause() == ESP_SLEEP_WAKEUP_TIMER) return false;
+        if (pressed() || gpio_get_level(GPIO_NUM_16)) return woken();
+        // woken with nothing down, by a bounce: asleep again for the rest of the time
+    }
+}
 
 void main_task(void *param) {
     memoryCheckpoint("main task");
@@ -1068,8 +1133,10 @@ void main_task(void *param) {
 
         //check if we wake because we need to enter deep sleep
         now = esp_timer_get_time();
-        if (debugStandbyRequested || tapStandby || now - last_interaction_time > device.deviceSettings.standbyTimeout*60000000) {
-            ESP_LOGI(TAG, "Entering deep sleep: %s", tapStandby ? "the power button" : "inactivity");
+        if (debugStandbyRequested || tapStandby || consoleStandbyRequested ||
+            now - last_interaction_time > device.deviceSettings.standbyTimeout*60000000) {
+            ESP_LOGI(TAG, "Entering standby: %s", tapStandby ? "the power button" : consoleStandbyRequested ? "the console" : "inactivity");
+            consoleStandbyRequested = false;
             if(!standbyDrawn)   // the power button drew it already
             {
                 if(device.reader->book && device.state==Device::State::Reading)
@@ -1087,6 +1154,35 @@ void main_task(void *param) {
                 while(!gpio_get_level(USB_POWER_TRIGGER) && esp_timer_get_time() - released < 2000000)
                     vTaskDelay(pdMS_TO_TICKS(10));
             }
+            menuHandler->stopWebTransfer();
+            menuHandler->stopCalibre();
+            Wifi::stop();
+            // Light sleep with Bluetooth running hung the chip (ISSUES.md), so it stops for
+            // standby, and starts again on resuming if it ran.
+            bool bluetoothRan = Bluetooth::running();
+            if(bluetoothRan) Bluetooth::stop();
+            renderer->deepSleep();
+            // On USB power the wake line is held low, so deep sleep would wake at once, and the
+            // power button's own line cannot wake the chip (GPIO42 is no RTC pin); light
+            // standby waits there awake instead.
+            if(!debugStandbyRequested && lightStandby(renderer))
+            {
+                ESP_LOGI(TAG, "Standby: resumed");
+                tapStandby = standbyDrawn = false;
+                device.clearButtonLatches();
+                if(device.state==Device::State::Reading && reader->book) reader->openPage();
+                else if(device.state==Device::State::Menu) menuHandler->drawMenu();
+                else if(device.state==Device::State::Notes) NoteEditor::instance().redraw();
+                else esp_restart();   // the built-in manual's reader keeps no way to redraw
+                if(bluetoothRan) Bluetooth::start();
+                // As after any press: the main loop's wakeups, and the idle time from now.
+                if(!gpio_get_level(GPIO_NUM_16)) gpio_wakeup_enable(USB_POWER_TRIGGER, GPIO_INTR_LOW_LEVEL);
+                esp_sleep_disable_wakeup_source(ESP_SLEEP_WAKEUP_TIMER);
+                esp_sleep_enable_timer_wakeup(device.deviceSettings.standbyTimeout*60000000 + 100000);
+                last_interaction_time = esp_timer_get_time();
+                readyOwed = true;   // the console's "ready" once the redraw is shown
+                continue;
+            }
             esp_sleep_disable_wakeup_source(ESP_SLEEP_WAKEUP_ALL); //and now we enter deep sleep
             configure_buttons_deep_sleep();
             if(device.deviceSettings.standbyShutdown!=0)
@@ -1098,33 +1194,6 @@ void main_task(void *param) {
             {
                 debugStandbyMagic = DEBUG_STANDBY_MAGIC;
                 esp_sleep_enable_timer_wakeup(3 * 1000000ULL);
-            }
-            menuHandler->stopWebTransfer();
-            menuHandler->stopCalibre();
-            Wifi::stop();
-            renderer->deepSleep();
-            // On USB power the wake line is held low, so deep sleep would wake at once, and the
-            // power button's own line cannot wake the chip (GPIO42 is no RTC pin). Standby
-            // waits here instead, for a button, and restarts, as waking from deep sleep does;
-            // unplugged meanwhile, it goes into deep sleep after all.
-            if(gpio_get_level(GPIO_NUM_16) && !debugStandbyRequested)
-            {
-                ESP_LOGI(TAG, "Standby on USB power: waiting for a button");
-                auto pressed = [] {
-                    if(gpio_get_level(GPIO_NUM_42)) return true;
-                    for(int i = 0; i < NUM_BUTTONS; i++)
-                        if(!rtc_gpio_get_level(button_pins[i])) return true;
-                    return false;
-                };
-                while(pressed()) vTaskDelay(pdMS_TO_TICKS(10));
-                while(gpio_get_level(GPIO_NUM_16))
-                {
-                    if(pressed()) esp_restart();
-                    vTaskDelay(pdMS_TO_TICKS(50));
-                }
-                int64_t unplugged = esp_timer_get_time();
-                while(!gpio_get_level(USB_POWER_TRIGGER) && esp_timer_get_time() - unplugged < 2000000)
-                    vTaskDelay(pdMS_TO_TICKS(10));
             }
             esp_deep_sleep_start();
         }
@@ -1763,6 +1832,11 @@ static void cdcReceived(int itf, cdcacm_event_t *event)
                     free(command);
                     vTaskDelete(NULL);
                 }, "btConsole", 6144, strdup(line + 3), 5, NULL);
+                continue;
+            }
+            if(strcmp(line, "standby") == 0)
+            {
+                consoleStandbyRequested = true;
                 continue;
             }
             if(strcmp(line, "wifi status") == 0)

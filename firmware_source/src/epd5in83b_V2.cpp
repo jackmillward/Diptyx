@@ -172,6 +172,8 @@ void Epd::DeepSleep(bool isLeft) {
     SendCommand(0x07); // DEEP_SLEEP
     SendData(0xA5);
     shutDownSPI();
+    // Out of deep sleep only through a reset, which the next update's initialization does.
+    displaysPoweredOn = false;
 }
 
 
