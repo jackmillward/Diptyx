@@ -142,3 +142,31 @@ def test_mounted_card_copies_lists_and_deletes(tmp_path):
     assert card.delete("/books/new") == "not empty"
     assert card.delete("/books/new/a.epub") is None and card.delete("/books/new") is None
     assert card.get("/books/missing", io.BytesIO())
+
+
+@pytest.mark.parametrize("ports, console_port, files_port", [
+    # Linux: the interface's name, and the location's ":CONFIG.INTERFACE"
+    ([("/dev/ttyACM0", "3-3:1.0", "Diptyx serial debug"), ("/dev/ttyACM1", "3-3:1.2", "Diptyx files")],
+     "/dev/ttyACM0", "/dev/ttyACM1"),
+    # Windows: no interface name, the location's ":x.INTERFACE"
+    ([("COM5", "1-3:x.0", None), ("COM6", "1-3:x.2", None)], "COM5", "COM6"),
+    # macOS: the interface's name; the location names only the device (its last ".2" a hub port)
+    ([("/dev/cu.usbmodem1234561", "20-1.2", "Diptyx serial debug"),
+      ("/dev/cu.usbmodem1234563", "20-1.2", "Diptyx files")],
+     "/dev/cu.usbmodem1234561", "/dev/cu.usbmodem1234563"),
+    # macOS without names: the device's name ends in the interface's number plus one
+    ([("/dev/cu.usbmodem1234563", "20-1.2", None), ("/dev/cu.usbmodem1234561", "20-1.2", None)],
+     "/dev/cu.usbmodem1234561", "/dev/cu.usbmodem1234563"),
+    # The ROM bootloader: one port, unnamed, and no file server
+    ([("/dev/cu.usbmodem1101", "20-1", None)], "/dev/cu.usbmodem1101", None),
+])
+def test_ports_found_on_each_system(monkeypatch, ports, console_port, files_port):
+    from types import SimpleNamespace
+    from serial.tools import list_ports
+    infos = [SimpleNamespace(device=d, location=loc, interface=name, vid=0x303a) for d, loc, name in ports]
+    infos.append(SimpleNamespace(device="/dev/ttyUSB9", location="1-1:1.0", interface=None, vid=0x0403))
+    monkeypatch.delenv("DIPTYX_PORT", raising=False)
+    monkeypatch.setattr(list_ports, "comports", lambda: infos)
+    monkeypatch.setattr(console, "_interface", lambda tty: None)  # no sysfs
+    assert console.find_port() == console_port
+    assert console.find_files_port() == files_port

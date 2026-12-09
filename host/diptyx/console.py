@@ -40,6 +40,8 @@ VENDOR = 0x303a  # Espressif; the firmware is 303a:4003, the ROM bootloader 303a
 
 CONSOLE_INTERFACE = 0  # the firmware's USB interfaces: the console, then the 9P file server
 FILES_INTERFACE = 2
+# The names the firmware gives those interfaces (its USB string descriptors)
+INTERFACE_NAMES = {"Diptyx serial debug": CONSOLE_INTERFACE, "Diptyx files": FILES_INTERFACE}
 
 
 def _interface(tty):
@@ -51,13 +53,36 @@ def _interface(tty):
         return None
 
 
+def _port_interface(info):
+    """The USB interface number of a port pyserial lists, on any system, or None.
+
+    By the name the firmware gives the interface, which pyserial reads on Linux and macOS;
+    from sysfs on Linux; from the location, which ends in ":CONFIG.INTERFACE" on Linux and
+    Windows (on macOS it names only the device); and, on macOS, from the device's name,
+    /dev/cu.usbmodemSERIALN, where N is the interface's number plus one."""
+    if info.interface in INTERFACE_NAMES:
+        return INTERFACE_NAMES[info.interface]
+    number = _interface(info.device)
+    if number is not None:
+        return number
+    if info.location and ":" in info.location:
+        tail = info.location.rsplit(":", 1)[1]
+        if "." in tail and tail.rsplit(".", 1)[1].isdigit():
+            return int(tail.rsplit(".", 1)[1])
+    name = os.path.basename(info.device)
+    if name.startswith("cu.usbmodem") and name[-1:].isdigit():
+        return int(name[-1]) - 1
+    return None
+
+
 def _port_for(interface):
     """The Diptyx's serial port on the given USB interface.
 
     $DIPTYX_PORT names a port, perhaps a link in a directory of mirrored device nodes;
     when the node it names is another of the Diptyx's interfaces, its sibling in the same
     directory on the interface wanted is used. Without it, the Espressif port on that
-    interface; firmware before the 9P server has only the console."""
+    interface; firmware before the 9P server has only the console, and the ROM bootloader
+    one port, which serves as the console."""
     named = os.environ.get("DIPTYX_PORT")
     if named:
         real = os.path.realpath(named)
@@ -70,14 +95,13 @@ def _port_for(interface):
                 return os.path.join(folder, name)
         return None
     from serial.tools import list_ports
-    for info in list_ports.comports():
-        if info.vid != VENDOR:
-            continue
-        number = _interface(info.device)
-        if number is None and info.location and "." in info.location:
-            number = int(info.location.rsplit(".", 1)[1])
-        if number == interface or (number is None and interface == CONSOLE_INTERFACE):
+    ports = [info for info in list_ports.comports() if info.vid == VENDOR]
+    for info in sorted(ports, key=lambda info: info.device):
+        number = _port_interface(info)
+        if number == interface:
             return info.device
+    if interface == CONSOLE_INTERFACE and len(ports) == 1:
+        return ports[0].device  # the ROM bootloader's port, or firmware with only the console
     return None
 
 
