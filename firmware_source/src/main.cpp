@@ -16,6 +16,8 @@
 #include "simpleReader.h"
 #include "renderer.h"
 #include "esp_sleep.h"
+#include "soc/rtc.h"
+#include "esp_private/esp_clk.h"
 #include "driver/gpio.h"
 #include "nvs_flash.h"
 #include "esp_timer.h"
@@ -1385,6 +1387,10 @@ static void printEarlyScreen(void *param)
     vTaskDelete(NULL);
 }
 
+// When app_main started, in microseconds of the RTC counter, which counts from power-on
+// ("status" reports it as boot=): how long startup takes to reach the app.
+static uint64_t appMainAt;
+
 // Answer "status" with one line a host can read: whether the main loop runs, the state, the
 // USB state ("question" while asking whether to charge or connect), the web server and
 // calibre's connection, and the firmware's version. It is answered outside the main loop, so
@@ -1400,12 +1406,12 @@ static void printStatus(void *param)
                                          "wdt", "deepsleep", "brownout", "sdio", "usb", "jtag", "efuse",
                                          "pwr_glitch", "cpu_lockup"};
     int reason = (int)esp_reset_reason();
-    printf("status: phase=%s state=%s usb=%s web=%s calibre=%s clock=%s reset=%s crashes=%u version=%s\n",
+    printf("status: phase=%s state=%s usb=%s web=%s calibre=%s clock=%s reset=%s crashes=%u boot=%u version=%s\n",
            mainLoopRunning ? "running" : "starting", states[(int)device.state], usb[(int)device.usb_state],
            WebServer::running() ? "on" : "off", Calibre::running() ? "on" : "off",
            Wifi::clockKnown() ? "known" : "unknown",
            reason >= 0 && reason < (int)(sizeof resets / sizeof resets[0]) ? resets[reason] : "other",
-           (unsigned)crashBoots, esp_app_get_description()->version);
+           (unsigned)crashBoots, (unsigned)(appMainAt / 1000), esp_app_get_description()->version);
     int64_t up = esp_timer_get_time();
     printf("sleep: up %lld s, asleep %lld s (%d%%), %u light sleeps (woken by timer %u, gpio %u, other %u), "
            "%u refused (last %s), passes kept awake by usb %u, repeat %u, wifi %u, bluetooth %u\n",
@@ -1817,6 +1823,7 @@ static const char *usbStrings[] = {
 
 extern "C" void app_main(void)
 {
+    appMainAt = rtc_time_slowclk_to_us(rtc_time_get(), esp_clk_slowclk_cal_get());
     memoryCheckpoint("app_main");
 #ifdef CONFIG_HEAP_TRACING
     // The trace's records first, at the bottom of PSRAM, so they don't split the heap they measure
@@ -1855,9 +1862,11 @@ extern "C" void app_main(void)
         gpio_set_level(GPIO_NUM_38, 0);
         while(true) vTaskDelay(portMAX_DELAY);
     }
-    gpio_reset_pin(GPIO_NUM_38);
-    gpio_set_direction(GPIO_NUM_38, GPIO_MODE_OUTPUT);
+    // The bootloader set the latch already (bootloader_components/power_latch), so a
+    // momentary press powers the board: the pin is taken over, level first, without the
+    // reset that would let it go for a moment and power the board off.
     gpio_set_level(GPIO_NUM_38, 1);
+    gpio_set_direction(GPIO_NUM_38, GPIO_MODE_OUTPUT);
     gpio_hold_en(GPIO_NUM_38);
     //gpio_deep_sleep_hold_en();
 
