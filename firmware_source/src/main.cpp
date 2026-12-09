@@ -112,6 +112,16 @@ static void serveRebootNotice();
 // menus; before the main loop runs, the console task answers itself.
 static volatile bool screenRequested = false;
 static void printScreen();
+// Internal RAM at each step of startup, which Wi-Fi needs about 50 KB of: the census of where it goes.
+// Each is kept too, as the first come before a host can read the console; "status" lists them.
+static struct { const char *where; unsigned free, largest; } memorySteps[16];
+static int memoryStepCount;
+static void memoryCheckpoint(const char *where)
+{
+    unsigned free = heap_caps_get_free_size(MALLOC_CAP_INTERNAL), largest = heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL);
+    if (memoryStepCount < (int)(sizeof memorySteps / sizeof memorySteps[0])) memorySteps[memoryStepCount++] = {where, free, largest};
+    ESP_LOGI("memory", "%s: internal %u free, largest %u", where, free, largest);
+}
 // How the main loop has slept since boot, which the console's "status" reports: light sleeps
 // taken and refused (ESP-IDF refuses one when a wake source is already active), the time
 // asleep, what woke it, and the passes that did not try because USB, a key repeat, Wi-Fi, or
@@ -236,6 +246,7 @@ void configure_buttons_deep_sleep()
 
 
 void main_task(void *param) {
+    memoryCheckpoint("main task");
     esp_sleep_wakeup_cause_t wakeupReason = esp_sleep_get_wakeup_cause();
     bool debugStandbyWake = wakeupReason==ESP_SLEEP_WAKEUP_TIMER && debugStandbyMagic==DEBUG_STANDBY_MAGIC;
     debugStandbyMagic = 0;
@@ -256,6 +267,7 @@ void main_task(void *param) {
     esp_sleep_enable_gpio_wakeup();
 
     renderer = new Renderer(); //start the renderer
+    memoryCheckpoint("renderer");
     device.renderer = renderer;
     renderer->init();
 
@@ -263,6 +275,7 @@ void main_task(void *param) {
     sdDiagRecordMount(wakeupReason, sd->attempts, sd->firstError, sd->lastError);
 
     reader = new Reader();
+    memoryCheckpoint("reader");
     device.reader = reader;
     simpleReader = new SimpleReader();
     device.simpleReader = simpleReader;
@@ -352,8 +365,10 @@ void main_task(void *param) {
     bool usbAtBoot = !timerShutdown && gpio_get_level(GPIO_NUM_16) && !gpio_get_level(USB_POWER_TRIGGER);
     if(!usbAtBoot) notificationHandler->drawSplash(); // while the fonts and library load
     renderer->fontHandler.indexFonts(); //load the fonts
+    memoryCheckpoint("fonts indexed");
 
     menuHandler =  new MenuHandler(renderer); //populate the handlers
+    memoryCheckpoint("menus");
     device.menuHandler = menuHandler;
     bookHandler = new BookHandler();
     device.bookHandler = bookHandler;
@@ -430,6 +445,7 @@ void main_task(void *param) {
         if(device.safeBoot) renderer->fontHandler.loadFont(-1, 0); //in safeboot we use unifont only
         else device.loadFont();
         bookHandler->listBooks();
+        memoryCheckpoint("library");
         notificationHandler->splashShown = false; // loading is done
         menuHandler->updateSettingsValues();
         menuHandler->layoutLibraryMenu(); //load the book menu structure, and load the current settings values
@@ -513,7 +529,9 @@ void main_task(void *param) {
     deadlineArgs.name = "transferDeadline";
     esp_timer_create(&deadlineArgs, &transferDeadline);
     // Keyboards and remotes connect from the start when Bluetooth is on.
+    memoryCheckpoint("before Bluetooth");
     if(device.deviceSettings.bluetooth) Bluetooth::start();
+    memoryCheckpoint("main loop");
     mainLoopRunning = true;
     while(1) //this is the main interaction loop
     {
@@ -1334,6 +1352,17 @@ static void printStatus(void *param)
            (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA),
            (unsigned)heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL),
            (unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM), (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM));
+    // How close each task has come to its stack's end, to size stacks, which are internal RAM
+    printf("stacks: least free");
+    static const char *const tasks[] = {"main_task", "9p", "9p-card", "buttonPoller", "TinyUSB", "esp_timer", "Tmr Svc",
+                                        "IDLE0", "IDLE1", "nimble_host", "btController", "wifi", "tiT", "httpd"};
+    for (const char *name : tasks)
+        if (TaskHandle_t task = xTaskGetHandle(name))
+            printf(" %s %u", name, (unsigned)uxTaskGetStackHighWaterMark(task));
+    printf("\n");
+    printf("startup memory:");
+    for (int i = 0; i < memoryStepCount; i++) printf(" %s %u/%u%s", memorySteps[i].where, memorySteps[i].free, memorySteps[i].largest, i + 1 < memoryStepCount ? "," : "");
+    printf("\n");
     vTaskDelete(NULL);
 }
 // Handle lines the host sends on the console port. "press NAME" queues a press, with NAME
@@ -1690,6 +1719,7 @@ static const char *usbStrings[] = {
 
 extern "C" void app_main(void)
 {
+    memoryCheckpoint("app_main");
 #ifdef CONFIG_HEAP_TRACING
     // The trace's records first, at the bottom of PSRAM, so they don't split the heap they measure
     heapTraceRecords = (heap_trace_record_t *)heap_caps_calloc(HEAP_TRACE_RECORDS, sizeof(heap_trace_record_t), MALLOC_CAP_SPIRAM);
@@ -1764,6 +1794,7 @@ extern "C" void app_main(void)
     tusb_cfg.descriptor.string = usbStrings;
     tusb_cfg.descriptor.string_count = sizeof usbStrings / sizeof usbStrings[0];
     ESP_ERROR_CHECK(tinyusb_driver_install(&tusb_cfg));
+    memoryCheckpoint("USB");
     tinyusb_config_cdcacm_t acm_cfg = {
         .cdc_port = TINYUSB_CDC_ACM_0,
         .callback_rx = cdcReceived,
@@ -1772,6 +1803,7 @@ extern "C" void app_main(void)
     ESP_ERROR_CHECK(tinyusb_cdcacm_init(&acm_cfg));
     ESP_ERROR_CHECK(tinyusb_console_init(TINYUSB_CDC_ACM_0));
     Ninep::start();
+    memoryCheckpoint("9P");
     ESP_LOGI(TAG, "USB initialization DONE");
     ESP_LOGI(TAG, "booting");
     ESP_ERROR_CHECK(nvs_flash_init());
@@ -1779,6 +1811,7 @@ extern "C" void app_main(void)
 
 
     //start the app tasks
+    memoryCheckpoint("before main task");
     xTaskCreatePinnedToCore(main_task, "main_task", 70000, NULL, 5, NULL, 1);
     xTaskCreatePinnedToCore(buttonPoller, "buttonPoller", 5000, NULL, 5, NULL, 0);
 }
