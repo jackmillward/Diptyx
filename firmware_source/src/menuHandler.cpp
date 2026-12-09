@@ -645,9 +645,37 @@ std::shared_ptr<ValueElement> MenuHandler::findValue(const std::string &name)
     return found;
 }
 
-std::string MenuHandler::valueByName(const std::string &name)
+// The setting of that name, laying out the menus built only when opened (Bluetooth's) if it
+// is not found at first.
+std::shared_ptr<ValueElement> MenuHandler::findSetting(const std::string &name)
 {
     std::shared_ptr<ValueElement> found = findValue(name);
+    if (!found && bluetoothMenu) {
+        layoutBluetoothMenu();
+        found = findValue(name);
+    }
+    return found;
+}
+
+// The shown menu's selection moved to the item of that name; returns its index, or -1.
+int MenuHandler::selectByName(const std::string &name)
+{
+    auto menu = std::static_pointer_cast<MenuElement>(currentElement);
+    if (!menu || textEntry || choiceBar) return -1;
+    for (size_t i = 0; i < menu->children.size(); i++)
+        if (menu->children[i]->elementName == name) {
+            if (menu->children[menu->selectedChildIndex]->getType() == UIElementType::Value)
+                std::static_pointer_cast<ValueElement>(menu->children[menu->selectedChildIndex])->selected = false;
+            menu->selectedChildIndex = (int)i;
+            drawMenu();
+            return (int)i;
+        }
+    return -1;
+}
+
+std::string MenuHandler::valueByName(const std::string &name)
+{
+    std::shared_ptr<ValueElement> found = findSetting(name);
     if (!found) return "no such setting";
     found->ReadValue();
     if (found->selectedValueIndex < 0 || found->selectedValueIndex >= (int)found->valueDescriptions.size()) return "";
@@ -656,7 +684,7 @@ std::string MenuHandler::valueByName(const std::string &name)
 
 std::string MenuHandler::setByName(const std::string &name, const std::string &value)
 {
-    std::shared_ptr<ValueElement> found = findValue(name);
+    std::shared_ptr<ValueElement> found = findSetting(name);
     if (!found) return "no such setting";
     int index = -1;
     for (size_t i = 0; i < found->valueDescriptions.size() && index < 0; i++)

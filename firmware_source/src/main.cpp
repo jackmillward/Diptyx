@@ -79,6 +79,9 @@ static char showRequest[24];
 // The console's "set NAME=VALUE", for the main loop
 static char setRequest[96];
 static volatile bool setRequested = false;
+// "select NAME": the shown menu's selection moved to the item of that name
+static char selectRequest[96];
+static volatile bool selectRequested = false;
 static volatile bool showRequested = false;
 // A chapter the host asked to open in the book being read ("chapter N", by its place in
 // the book's spine), or -1.
@@ -702,6 +705,14 @@ void main_task(void *param) {
                                         : menuHandler->valueByName(setRequest);
             ESP_LOGI(TAG, "set %s: %s", setRequest, result.c_str());
             if(device.state==Device::State::Menu) menuHandler->drawMenu();
+            readyOwed = true;
+        }
+        if(selectRequested)
+        {
+            selectRequested = false;
+            int index = device.state==Device::State::Menu ? menuHandler->selectByName(selectRequest) : -1;
+            if(index >= 0) ESP_LOGI(TAG, "select %s: %d", selectRequest, index);
+            else ESP_LOGI(TAG, "select %s: no such item", selectRequest);
             readyOwed = true;
         }
         if(showRequested)
@@ -1379,10 +1390,18 @@ static void printStatus(void *param)
     Device &device = Device::getInstance();
     static const char *const states[] = {"reading", "menu", "transfer", "manual", "notes"};
     static const char *const usb[] = {"none", "question", "charging", "transfer"};
-    printf("status: phase=%s state=%s usb=%s web=%s calibre=%s clock=%s version=%s\n",
+    // Why the device last started (a test after the fact catches a crash it did not see) and
+    // how many boots in a row followed a crash (the crash guard's count).
+    static const char *const resets[] = {"unknown", "poweron", "ext", "sw", "panic", "int_wdt", "task_wdt",
+                                         "wdt", "deepsleep", "brownout", "sdio", "usb", "jtag", "efuse",
+                                         "pwr_glitch", "cpu_lockup"};
+    int reason = (int)esp_reset_reason();
+    printf("status: phase=%s state=%s usb=%s web=%s calibre=%s clock=%s reset=%s crashes=%u version=%s\n",
            mainLoopRunning ? "running" : "starting", states[(int)device.state], usb[(int)device.usb_state],
            WebServer::running() ? "on" : "off", Calibre::running() ? "on" : "off",
-           Wifi::clockKnown() ? "known" : "unknown", esp_app_get_description()->version);
+           Wifi::clockKnown() ? "known" : "unknown",
+           reason >= 0 && reason < (int)(sizeof resets / sizeof resets[0]) ? resets[reason] : "other",
+           (unsigned)crashBoots, esp_app_get_description()->version);
     int64_t up = esp_timer_get_time();
     printf("sleep: up %lld s, asleep %lld s (%d%%), %u light sleeps (woken by timer %u, gpio %u, other %u), "
            "%u refused (last %s), passes kept awake by usb %u, repeat %u, wifi %u, bluetooth %u\n",
@@ -1649,6 +1668,33 @@ static void cdcReceived(int itf, cdcacm_event_t *event)
                     free(command);
                     vTaskDelete(NULL);
                 }, "btConsole", 6144, strdup(line + 3), 5, NULL);
+                continue;
+            }
+            if(strcmp(line, "wifi status") == 0)
+            {
+                // At once, from here: whether the reader chose to be online, whether the radio
+                // is connected, the last failure's reason, and whether the clock is known.
+                std::string why = Wifi::failure();
+                printf("wifi: online=%s connected=%s clock=%s failure=%s\n", Wifi::online() ? "yes" : "no",
+                       Wifi::connected() ? "yes" : "no", Wifi::clockKnown() ? "known" : "unknown",
+                       why.empty() ? "none" : why.c_str());
+                continue;
+            }
+            if(strncmp(line, "select ", 7) == 0)
+            {
+                strlcpy(selectRequest, line + 7, sizeof selectRequest);
+                selectRequested = true;
+                continue;
+            }
+            if(strcmp(line, "restart") == 0)
+            {
+                // A software restart, leaving the bus first so the host sees the device go.
+                xTaskCreate([](void *) {
+                    vTaskDelay(pdMS_TO_TICKS(100));
+                    tud_disconnect();
+                    vTaskDelay(pdMS_TO_TICKS(200));
+                    esp_restart();
+                }, "restart", 2048, NULL, 10, NULL);
                 continue;
             }
             if(strcmp(line, "wifi scan") == 0)

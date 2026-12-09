@@ -53,6 +53,8 @@ class MenuHandler
         std::string valueByName(const std::string &name);
         // The first value item of that name, depth first from the main menu, or null.
         std::shared_ptr<ValueElement> findValue(const std::string &name);
+        std::shared_ptr<ValueElement> findSetting(const std::string &name);
+        int selectByName(const std::string &name);
         // What the web server last did, shown under its menu item.
         std::string webActivity;
         // Offer the families again, after the fonts were indexed anew.
