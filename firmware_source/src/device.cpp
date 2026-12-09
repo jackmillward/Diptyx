@@ -138,7 +138,7 @@ void Device::saveSettings() {
     cJSON_AddNumberToObject(device, "bluetoothIdle", deviceSettings.bluetoothIdle);
     cJSON_AddNumberToObject(device, "vcomLeft", deviceSettings.vcomLeft);
     cJSON_AddNumberToObject(device, "vcomRight", deviceSettings.vcomRight);
-    cJSON_AddNumberToObject(device, "doubleTap", deviceSettings.doubleTapActive);
+    cJSON_AddNumberToObject(device, "doubleTapMs", deviceSettings.doubleTapMs);
     cJSON_AddNumberToObject(device, "bookSortingMethod", static_cast<int> (deviceSettings.bookSortingMethod));
     cJSON_AddItemToObject(root, "deviceSettings", device);
 
@@ -276,8 +276,11 @@ void Device::loadSettings() {
                     deviceSettings.vcomLeft = j->valueint;
                 if ((j = cJSON_GetObjectItem(device, "vcomRight")) && cJSON_IsNumber(j))
                     deviceSettings.vcomRight = j->valueint;
-                if ((j = cJSON_GetObjectItem(device, "doubleTap")) && cJSON_IsNumber(j))
-                    deviceSettings.doubleTapActive = j->valueint;
+                // "doubleTap" was on or off, at a fixed 350 ms, before the time could be chosen.
+                if ((j = cJSON_GetObjectItem(device, "doubleTapMs")) && cJSON_IsNumber(j))
+                    deviceSettings.doubleTapMs = j->valueint;
+                else if ((j = cJSON_GetObjectItem(device, "doubleTap")) && cJSON_IsNumber(j))
+                    deviceSettings.doubleTapMs = j->valueint ? 333 : 0;
                 if ((j = cJSON_GetObjectItem(device, "bookSortingMethod")) && cJSON_IsNumber(j))
                     deviceSettings.bookSortingMethod = static_cast<BookSortingMethod> (j->valueint);
                 }
@@ -526,10 +529,10 @@ void Device::clearQueuedButtons()
 
 // The next queued press is latched once the press before it has been taken (no latch is set)
 // and presses are not held back. A second press of the button that set monitorDoubleTap,
-// within 350 ms of the first, is a double press, timed by when each happened, not by when it
-// is acted on. On this device, deliberate double presses came 90 to 340 ms apart and the
-// quickest single steps 390 ms.
-static const int64_t DOUBLE_PRESS_US = 350000;
+// within the chosen time of the first (Device settings' double press: 1/4, 1/3, or 1/2 s), is
+// a double press, timed by when each happened, not by when it is acted on. On this device,
+// deliberate double presses came 90 to 340 ms apart and the quickest single steps 390 ms, so
+// at 1/2 s quick single steps count as double presses.
 
 void Device::latchQueued()
 {
@@ -549,7 +552,7 @@ void Device::latchQueued()
             doubleTapDetected = true;
             pageKey = true;
         }
-        else if (monitoringDoubleTap && e.pin == doubleTapPin && e.time - doubleTapStart < DOUBLE_PRESS_US && deviceSettings.doubleTapActive)
+        else if (monitoringDoubleTap && e.pin == doubleTapPin && deviceSettings.doubleTapMs > 0 && e.time - doubleTapStart < (int64_t)deviceSettings.doubleTapMs * 1000)
             doubleTapDetected = true;
         pressedAt[e.pin] = e.time;
         buttonLatchedStates[e.pin] = true;

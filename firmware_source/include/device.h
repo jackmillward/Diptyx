@@ -72,7 +72,7 @@ public:
         int sunlightFullRefresh = 0;
         int vcomLeft = 23;
         int vcomRight = 23;
-        int doubleTapActive = 1;
+        int doubleTapMs = 333; // a second press within this many ms is a double press; 0: off
         int menuPixels = 15;  // the menu text size, in pixels per em (15 is 8 pt)
         int menuFont = -1;    // the family index of the interface text, -1 until set (Vera Sans); saved by name
         int repeatDelay = 500; // milliseconds a button is held before it repeats, 0 for never

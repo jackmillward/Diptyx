@@ -154,7 +154,7 @@ MenuHandler::MenuHandler(Renderer *renderer)
     std::vector<int> {0,1}, std::vector<std::string> {std::string("Off"),std::string("On")},&(Device::getInstance().deviceSettings.sunlightFullRefresh));
 
     auto doubleTapBox = std::make_shared<ValueElement>(renderer, std::string("Double press in menus"),std::string("Up or down twice jumps a page"),
-    std::vector<int> {0,1}, std::vector<std::string> {std::string("Off"),std::string("On")},&(Device::getInstance().deviceSettings.doubleTapActive));
+    std::vector<int> {0,250,333,500}, std::vector<std::string> {std::string("Off"),std::string("1/4 s"),std::string("1/3 s"),std::string("1/2 s")},&(Device::getInstance().deviceSettings.doubleTapMs));
 
     auto standbyShutdownBox = std::make_shared<ValueElement>(renderer, std::string("Shutdown timer"),std::string("Shutdown after long standby"),
     std::vector<int> {0,1,2,3,7,14,21,28}, std::vector<std::string> {std::string("disabled"),std::string("1 day"),std::string("2 days"),std::string("3 days"),std::string("1 week"),std::string("2 weeks"),std::string("3 weeks"),std::string("4 weeks")},&(Device::getInstance().deviceSettings.standbyShutdown));
