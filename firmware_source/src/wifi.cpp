@@ -33,6 +33,8 @@
 #include "esp_netif.h"
 #include "esp_netif_sntp.h"
 #include "esp_sntp.h"
+#include "esp_system.h"
+#include "esp_attr.h"
 #include "esp_wifi.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/event_groups.h"
@@ -53,6 +55,17 @@ static const char *NETWORKS_PATH = "/sdcard/book_data/wifi-networks.json";
 static bool started = false;
 static bool isConnected = false;
 static bool sntpStarted = false;
+// Whether the clock holds the real time, set by NTP since the device was last off. The RTC
+// keeps the time, and this mark, through every reset but a power-on (or a brownout); after
+// one, the time restored from NVS is only a lower bound, which later resets would keep too.
+static const uint32_t CLOCK_KNOWN = 0x7153c10c;
+static RTC_NOINIT_ATTR uint32_t clockMark;
+static volatile bool clockKnown = false;
+static void markClockKnown()
+{
+    clockKnown = true;
+    clockMark = CLOCK_KNOWN;
+}
 static int mdnsUsers = 0; // what uses mDNS (Wifi::mdnsAcquire)
 static std::string hostName = "diptyx"; // what mDNS answers to, with .local
 static int64_t nameCheckedAt = 0;
@@ -247,6 +260,7 @@ Wifi::Result Wifi::connect(const std::string &ssid, const std::string &password,
         config.renew_servers_after_new_IP = true;
         config.ip_event_to_renew = IP_EVENT_STA_GOT_IP;
         config.index_of_first_server = 1;
+        config.sync_cb = [](struct timeval *) { markClockKnown(); }; // and at each later sync
         sntpStarted = esp_netif_sntp_init(&config) == ESP_OK;
     }
     wifi_config_t config = {};
@@ -469,6 +483,7 @@ bool Wifi::setClock(int timeoutMs, std::string &server)
             server = serverIn(i);
             break;
         }
+    markClockKnown();
     time_t now = time(nullptr);
     saveClock(now);
     char text[32];
@@ -477,8 +492,17 @@ bool Wifi::setClock(int timeoutMs, std::string &server)
     return true;
 }
 
+bool Wifi::clockKnown()
+{
+    return ::clockKnown;
+}
+
 void Wifi::restoreClock()
 {
+    esp_reset_reason_t reason = esp_reset_reason();
+    if (reason == ESP_RST_POWERON || reason == ESP_RST_BROWNOUT || reason == ESP_RST_UNKNOWN) clockMark = 0;
+    ::clockKnown = clockMark == CLOCK_KNOWN && time(nullptr) >= 1700000000;
+    ESP_LOGI(TAG, "The clock is %s", ::clockKnown ? "kept from before the reset" : "not known since the device was off");
     nvs_handle_t nvs;
     int64_t saved = 0;
     if (nvs_open(NVS_NAMESPACE, NVS_READONLY, &nvs) != ESP_OK) return;

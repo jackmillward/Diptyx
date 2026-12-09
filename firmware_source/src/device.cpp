@@ -31,7 +31,8 @@ const int TIME_ZONE_COUNT = sizeof TIME_ZONES / sizeof TIME_ZONES[0];
 
 bool Device::clockSet()
 {
-    return time(nullptr) >= 1700000000; // after 2023, so set by NTP, or restored from NVS
+    // A time restored after the device was off is stale by however long it was off.
+    return Wifi::clockKnown();
 }
 
 std::string Device::clockText()

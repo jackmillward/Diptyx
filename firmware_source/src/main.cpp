@@ -1332,10 +1332,10 @@ static void printStatus(void *param)
     Device &device = Device::getInstance();
     static const char *const states[] = {"reading", "menu", "transfer", "manual", "notes"};
     static const char *const usb[] = {"none", "question", "charging", "transfer"};
-    printf("status: phase=%s state=%s usb=%s web=%s calibre=%s version=%s\n",
+    printf("status: phase=%s state=%s usb=%s web=%s calibre=%s clock=%s version=%s\n",
            mainLoopRunning ? "running" : "starting", states[(int)device.state], usb[(int)device.usb_state],
            WebServer::running() ? "on" : "off", Calibre::running() ? "on" : "off",
-           esp_app_get_description()->version);
+           Wifi::clockKnown() ? "known" : "unknown", esp_app_get_description()->version);
     int64_t up = esp_timer_get_time();
     printf("sleep: up %lld s, asleep %lld s (%d%%), %u light sleeps (woken by timer %u, gpio %u, other %u), "
            "%u refused (last %s), passes kept awake by usb %u, repeat %u, wifi %u, bluetooth %u\n",

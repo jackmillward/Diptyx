@@ -72,8 +72,12 @@ namespace Wifi {
     // names the one that did.
     bool setClock(int timeoutMs, std::string &server);
     // Set the clock no earlier than the last time it was set, as the clock does not survive
-    // the device turning off. Called at boot.
+    // the device turning off: file times and certificate checks want a plausible time.
+    // Called at boot, before anything else sets the clock.
     void restoreClock();
+    // Whether the clock holds the real time (kept through the last reset, or set by NTP
+    // since), not only the lower bound restoreClock gives after the device was off.
+    bool clockKnown();
     // The POSIX TZ rule of the time zone a network last gave by DHCP, as a rule (option
     // 100) or a time zone database name in TIME_ZONES (option 101), or an empty string.
     std::string networkTimeZone();
