@@ -1547,7 +1547,7 @@ void MenuHandler::showProgress(int64_t received, int64_t length)
 {
     int64_t now = esp_timer_get_time();
     bool done = length > 0 && received >= length;
-    if (received > 0 && !done && now - progressShownAt < 500000) return;
+    if (received > 0 && !done && now - progressShownAt < 1000000) return;   // once a second
     progressShownAt = now;
     MenuMetrics m = menuMetrics(renderer);
     const int side = 8, height = 4;

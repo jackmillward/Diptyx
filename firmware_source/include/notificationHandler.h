@@ -47,6 +47,7 @@ class NotificationHandler
         // The indexing notice on the left page. Later calls update its progress bar alone.
         std::string indexingTitle;
         int indexingBarY = -1;
+        int64_t indexingBarAt = 0;   // when its bar was last drawn
         // The page buffers the last engraving notice was drawn into.
         unsigned char *noticeLeft = nullptr, *noticeRight = nullptr;
         // The engraving last shown and the display update count after it, so a notice over

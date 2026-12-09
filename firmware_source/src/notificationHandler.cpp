@@ -91,12 +91,15 @@ void NotificationHandler::drawIndexingNotification(std::string bookTitle)
 }
 
 // The notice is drawn at 0 percent, with the bar below the title. Later calls for the
-// same book redraw only the bar, refreshing it partially and without waiting for the panel.
+// same book redraw only the bar, at most once a second (and when it is full), refreshing it
+// partially and without waiting for the panel.
 void NotificationHandler::drawIndexingNotification(std::string bookTitle, int percent)
 {
     int barHeight = std::max(8, renderer->uiPixels() * 2 / 3);
     if(percent > 0 && bookTitle == indexingTitle && indexingBarY >= 0)
     {
+        if(percent < 100 && esp_timer_get_time() - indexingBarAt < 1000000) return;
+        indexingBarAt = esp_timer_get_time();
         renderer->framebuffer = noticeLeft;
         renderer->drawProgressBar(indexingBarY, percent);
         renderer->epd.deferFullRefresh = true;
@@ -110,6 +113,7 @@ void NotificationHandler::drawIndexingNotification(std::string bookTitle, int pe
     int top = drawSplashNotice(ENGRAVING_BOOK_LEFT, ENGRAVING_BOOK_RIGHT, {{"Indexing book:", true}, {bookTitle, true}}, barHeight);
     indexingTitle = bookTitle;
     indexingBarY = top - barHeight;
+    indexingBarAt = esp_timer_get_time();
     renderer->drawProgressBar(indexingBarY, percent);
     showSplashNotice();
 }
