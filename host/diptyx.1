@@ -350,12 +350,18 @@ and starts
 when that port appears.
 .TP
 .I /usr/lib/systemd/system/diptyx\-mount.service
-Mounts the card while the Diptyx is plugged in, at
-.I /media/diptyx
+Mounts the card while the Diptyx is plugged in, for the user logged in at its seat alone
+(through
+.IR /usr/libexec/diptyx/diptyx\-automount ),
+at
+.I /media/USER/diptyx
 or the folder named by
 .B DIPTYX_MOUNT
 in
-.IR /etc/default/diptyx ;
+.IR /etc/default/diptyx ,
+or for the user named there by
+.BI DIPTYX_OWNER= USER\fR[\fP: GROUP\fR]\fP
+whoever is at the seat;
 .B systemctl mask diptyx\-mount.service
 turns it off.
 .TP
