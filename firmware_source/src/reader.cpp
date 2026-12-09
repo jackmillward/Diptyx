@@ -550,17 +550,6 @@ void Reader::middleButtonAction()
             openPage();
             //Device::getInstance().bookHandler->saveBook(book);
         }
-        else if(bookMarkMenuHandler->menuElements[bookMarkMenuHandler->currentMenuElementIndex].ID==BookMarkMenuHandler::MenuElementID::pageDisplay)
-        {
-            //Device::buzz();
-            Device::getInstance().deviceSettings.showPagePercentage = !Device::getInstance().deviceSettings.showPagePercentage;
-                state = State::Reading;
-            delete bookMarkMenuHandler;
-            renderer->epd.forceRefresh();
-            Device::getInstance().saveSettings();
-            openPage();
-            //Device::getInstance().bookHandler->saveBook(book);
-        }
         else if(bookMarkMenuHandler->menuElements[bookMarkMenuHandler->currentMenuElementIndex].ID==BookMarkMenuHandler::MenuElementID::NextChapt)
         {
             //Device::buzz();
@@ -589,25 +578,6 @@ void Reader::middleButtonAction()
             doWhileListening([&]() {bookMarkMenuHandler->drawMenu();});
             this->renderer->epd.DisplayPictureBoth(leftPageFrameBuffer,rightPageFrameBuffer);
             //Device::getInstance().bookHandler->saveBook(book);
-        }
-        else if(bookMarkMenuHandler->menuElements[bookMarkMenuHandler->currentMenuElementIndex].ID==BookMarkMenuHandler::MenuElementID::ToggleNightMode)
-        {
-            //Device::buzz();
-            Device::getInstance().deviceSettings.nightMode = !Device::getInstance().deviceSettings.nightMode;
-            //this->renderer->epd.DisplayPictureBoth(leftPageFrameBuffer,rightPageFrameBuffer);
-            Device::getInstance().saveSettings();
-            renderer->epd.forceRefresh();
-            doWhileListening([&]() {bookMarkMenuHandler->drawMenu();});
-        }
-        else if(bookMarkMenuHandler->menuElements[bookMarkMenuHandler->currentMenuElementIndex].ID==BookMarkMenuHandler::MenuElementID::ToggleSunlightMode)
-        {
-            //Device::buzz();
-            Device::getInstance().deviceSettings.sunlightMode = !Device::getInstance().deviceSettings.sunlightMode;
-            //this->renderer->epd.DisplayPictureBoth(leftPageFrameBuffer,rightPageFrameBuffer);
-            Device::getInstance().saveSettings();
-            renderer->epd.forceRefresh();
-            if(!fileParser->blockPageOverlay()) renderer->drawBattery(rightPageFrameBuffer,Device::getInstance().getBatteryPercentage());
-            doWhileListening([&]() {bookMarkMenuHandler->drawMenu();});
         }
         else if(bookMarkMenuHandler->menuElements[bookMarkMenuHandler->currentMenuElementIndex].ID==BookMarkMenuHandler::MenuElementID::GotoMark)
         {

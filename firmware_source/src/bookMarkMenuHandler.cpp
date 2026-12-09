@@ -54,8 +54,6 @@ void BookMarkMenuHandler::drawMenu()
     {
         if(bookMarkOnPage && element.text=="Add bookmark")  element.text="Remove bookmark";
         if(!bookMarkOnPage && element.text=="Remove bookmark")  element.text="Add bookmark";
-        if(!Device::getInstance().deviceSettings.showPagePercentage && element.text=="Display pagecount")  element.text="Display percentage";
-        if(Device::getInstance().deviceSettings.showPagePercentage && element.text=="Display percentage")  element.text="Display pagecount";
     }
     int menuElementWidth = 0; // the widest action, which sizes the lists
     for(const auto &element : menuElements) menuElementWidth = std::max(menuElementWidth, renderer->bookTextWidth(element.text, true) + 2 * pad);

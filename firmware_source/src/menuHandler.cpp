@@ -321,6 +321,12 @@ auto fileTransferButton = leading(std::make_shared<ActionElement>(
     readSettingsMenu->addChild(fontUsageBox);
     readSettingsMenu->addChild(hyphenationBox);
     readSettingsMenu->addChild(showPagePercentageBox);
+    // Dark and sunlight modes are the whole device's, in Device settings; they are here too,
+    // as the in-book menu opens Book settings, so they can be changed while reading.
+    readSettingsMenu->addChild(std::make_shared<ValueElement>(renderer, std::string("Dark mode"), std::string("Invert all colors"),
+        std::vector<int> {1,0}, std::vector<std::string> {std::string("Enable"),std::string("Disable")}, &(Device::getInstance().deviceSettings.nightMode)));
+    readSettingsMenu->addChild(std::make_shared<ValueElement>(renderer, std::string("Sunlight mode"), std::string("Reduce artefacts in sunlight, increases latency"),
+        std::vector<int> {1,0}, std::vector<std::string> {std::string("Enable"),std::string("Disable")}, &(Device::getInstance().deviceSettings.sunlightMode)));
     readSettingsMenu->addChild(restoreBookSettingsButton);
     deviceSettingsMenu->addChild(buzzerBox);
     deviceSettingsMenu->addChild(buzzerIntensityBox);

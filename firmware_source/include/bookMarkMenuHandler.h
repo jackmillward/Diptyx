@@ -27,9 +27,6 @@ class BookMarkMenuHandler
             PrevChapt,
             AddMark,
             GotoMark,
-            ToggleNightMode,
-            ToggleSunlightMode,
-            pageDisplay,
             GotoChapter
         };
 
@@ -45,9 +42,6 @@ class BookMarkMenuHandler
             MenuElement(MenuElementID::NextChapt,"Next chapter"),
             MenuElement(MenuElementID::GotoChapter,"Go to chapter"),
             MenuElement(MenuElementID::PrevChapt,"Previous chapter"),
-            MenuElement(MenuElementID::ToggleNightMode,"Toggle Dark mode"),
-            MenuElement(MenuElementID::ToggleSunlightMode,"Sunlight mode"),
-            MenuElement(MenuElementID::pageDisplay,"Display pagecount"),
             MenuElement(MenuElementID::AddMark,"Add bookmark"),
             MenuElement(MenuElementID::GotoMark,"Go to bookmark"),
             
