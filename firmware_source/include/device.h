@@ -224,17 +224,14 @@ public:
         {
             vTaskDelay(1);
         }
-        int pressTimer = 0;
-        while(true) //if the on button is now pressed and held again, then we reboot
+        // Still running, so on USB power, which the latch does not cut: a tap of the button
+        // starts the device again, as a tap powers it on from battery (30 ms, past bounce).
+        int64_t pressedAt = 0;
+        while(true)
         {
-            if(gpio_get_level(GPIO_NUM_42))
-            {
-                pressTimer += 10;
-            }
-            if(pressTimer>=500)
-            {
-                esp_restart();
-            }
+            if(!gpio_get_level(GPIO_NUM_42)) pressedAt = 0;
+            else if(!pressedAt) pressedAt = esp_timer_get_time();
+            else if(esp_timer_get_time() - pressedAt >= 30000) esp_restart();
             vTaskDelay(pdMS_TO_TICKS(10));
         }
         

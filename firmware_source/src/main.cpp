@@ -137,6 +137,55 @@ static void pauseStartupDeadline()
 {
     if (startupDeadline) esp_timer_stop(startupDeadline);
 }
+// The power button's hold, shown on the blue LED beside it: the LED flashes twice a second
+// until the hold reaches 3 s, then goes dark (with a double buzz, if the buzzer is on), so
+// the reader lets go knowing what will happen: before, standby (or, at boot, starting on);
+// after, power off. A timer drives the LED, so it keeps time while the screen is drawn.
+static const int64_t POWER_OFF_HOLD_US = 3000000;
+static int64_t holdPressedAt;
+static esp_timer_handle_t holdTimer;
+static void holdTick(void *)
+{
+    if (!gpio_get_level(GPIO_NUM_42)) return;   // let go: the LED stays as it was
+    int64_t held = esp_timer_get_time() - holdPressedAt;
+    gpio_set_level(GPIO_NUM_48, held >= POWER_OFF_HOLD_US ? 0 : (held / 250000) % 2);   // dark first, then lit
+}
+static void startHold(int64_t pressedAt)
+{
+    holdPressedAt = pressedAt;
+    if (!holdTimer) {
+        esp_timer_create_args_t args = {};
+        args.callback = holdTick;
+        args.name = "powerHold";
+        esp_timer_create(&args, &holdTimer);
+    }
+    holdTick(nullptr);
+    if (holdTimer) esp_timer_start_periodic(holdTimer, 50000);
+}
+// Wait for the button to be let go: whether it was held long enough to power off. The
+// power-off screen is drawn as the hold reaches that, before the button is let go, as the
+// standby screen is drawn as it goes down. The LED is lit again for anything else.
+static bool finishHold()
+{
+    bool reached = false;
+    while (gpio_get_level(GPIO_NUM_42)) {
+        if (!reached && esp_timer_get_time() - holdPressedAt >= POWER_OFF_HOLD_US) {
+            reached = true;
+            Device::dubbleBuzz();
+            Device::getInstance().notificationHandler->drawPowerOffNotification();
+        }
+        vTaskDelay(pdMS_TO_TICKS(10));
+    }
+    if (holdTimer) esp_timer_stop(holdTimer);
+    bool off = esp_timer_get_time() - holdPressedAt >= POWER_OFF_HOLD_US;
+    gpio_set_level(GPIO_NUM_48, off ? 0 : 1);
+    return off;
+}
+static bool heldForPowerOff()
+{
+    startHold(esp_timer_get_time());
+    return finishHold();
+}
 // Internal RAM at each step of startup, which Wi-Fi needs about 50 KB of: the census of where it goes.
 // Each is kept too, as the first come before a host can read the console; "status" lists them.
 static struct { const char *where; unsigned free, largest; } memorySteps[16];
@@ -369,18 +418,9 @@ void main_task(void *param) {
 
 
 
-    now = esp_timer_get_time();
-    while(gpio_get_level(GPIO_NUM_42) && !gpio_get_level(GPIO_NUM_16)) { //check if we need to force shutdown
-            vTaskDelay(10);
-            
-            if(esp_timer_get_time() - now> 3000000) //shutdown if pressed for more than 3s
-            {
-                Device::dubbleBuzz();
-                notificationHandler->drawPowerOffNotification();
-                Device::shutdown();
-            }
-
-        }
+    // Held at power-on (without USB) until the LED goes dark, the button powers off again.
+    if(gpio_get_level(GPIO_NUM_42) && !gpio_get_level(GPIO_NUM_16) && heldForPowerOff())
+        Device::shutdown();
 
 
 
@@ -919,23 +959,27 @@ void main_task(void *param) {
         }
 
         int64_t now = esp_timer_get_time();
+        // A tap of the power button enters standby, as a phone's or e-reader's does; held
+        // 3 s, it powers off.
+        static bool tapStandby = false, standbyDrawn = false;
         if(gpio_get_level(GPIO_NUM_42))
         {
-            while(gpio_get_level(GPIO_NUM_42)) { //check if we wake because the power button is pressed
-                vTaskDelay(10);
-                if(esp_timer_get_time() - now> 3000000) //if the power button is pressed for 3 seconds, we enter the shutdown procedure
-                {
-                    if(device.reader->book && device.state==Device::State::Reading)
-                    {
-                        device.bookHandler->saveBook(device.reader->book);
-                    }
-                    Device::dubbleBuzz();
-                    device.notificationHandler->drawPowerOffNotification();
-                    renderer->deepSleep();
-                    Device::shutdown();
-                }
+            // The standby screen at once, as the button goes down; let go while the LED
+            // flashes and the device goes to sleep, hold on until it goes dark and the
+            // power-off screen replaces it, and the device turns off.
+            startHold(now);
+            if(device.reader->book && device.state==Device::State::Reading)
+            {
+                device.bookHandler->saveBook(device.reader->book);
             }
-        vTaskDelay(pdMS_TO_TICKS(100));
+            if(device.state==Device::State::Notes) NoteEditor::instance().save();
+            device.displayOffScreen("Standby");
+            if(finishHold())
+            {
+                renderer->deepSleep();
+                Device::shutdown();
+            }
+            tapStandby = standbyDrawn = true;
         }
         
 
@@ -1020,15 +1064,25 @@ void main_task(void *param) {
 
         //check if we wake because we need to enter deep sleep
         now = esp_timer_get_time();
-        if (debugStandbyRequested || now - last_interaction_time > device.deviceSettings.standbyTimeout*60000000) {
-            ESP_LOGI(TAG, "Entering deep sleep due to inactivity...");
-            if(device.reader->book && device.state==Device::State::Reading)
+        if (debugStandbyRequested || tapStandby || now - last_interaction_time > device.deviceSettings.standbyTimeout*60000000) {
+            ESP_LOGI(TAG, "Entering deep sleep: %s", tapStandby ? "the power button" : "inactivity");
+            if(!standbyDrawn)   // the power button drew it already
             {
-                device.bookHandler->saveBook(device.reader->book);
+                if(device.reader->book && device.state==Device::State::Reading)
+                {
+                    device.bookHandler->saveBook(device.reader->book);
+                }
+                if(device.state==Device::State::Notes) NoteEditor::instance().save();
+                device.displayOffScreen("Standby");
             }
-            if(device.state==Device::State::Notes) NoteEditor::instance().save();
-
-            device.displayOffScreen("Standby");
+            // The power button also pulls the wake line low, and it rises later than the
+            // button reads released; asleep while it is low, the device would wake at once.
+            if(tapStandby && !gpio_get_level(GPIO_NUM_16))
+            {
+                int64_t released = esp_timer_get_time();
+                while(!gpio_get_level(USB_POWER_TRIGGER) && esp_timer_get_time() - released < 2000000)
+                    vTaskDelay(pdMS_TO_TICKS(10));
+            }
             esp_sleep_disable_wakeup_source(ESP_SLEEP_WAKEUP_ALL); //and now we enter deep sleep
             configure_buttons_deep_sleep();
             if(device.deviceSettings.standbyShutdown!=0)
@@ -1045,6 +1099,29 @@ void main_task(void *param) {
             menuHandler->stopCalibre();
             Wifi::stop();
             renderer->deepSleep();
+            // On USB power the wake line is held low, so deep sleep would wake at once, and the
+            // power button's own line cannot wake the chip (GPIO42 is no RTC pin). Standby
+            // waits here instead, for a button, and restarts, as waking from deep sleep does;
+            // unplugged meanwhile, it goes into deep sleep after all.
+            if(gpio_get_level(GPIO_NUM_16) && !debugStandbyRequested)
+            {
+                ESP_LOGI(TAG, "Standby on USB power: waiting for a button");
+                auto pressed = [] {
+                    if(gpio_get_level(GPIO_NUM_42)) return true;
+                    for(int i = 0; i < NUM_BUTTONS; i++)
+                        if(!rtc_gpio_get_level(button_pins[i])) return true;
+                    return false;
+                };
+                while(pressed()) vTaskDelay(pdMS_TO_TICKS(10));
+                while(gpio_get_level(GPIO_NUM_16))
+                {
+                    if(pressed()) esp_restart();
+                    vTaskDelay(pdMS_TO_TICKS(50));
+                }
+                int64_t unplugged = esp_timer_get_time();
+                while(!gpio_get_level(USB_POWER_TRIGGER) && esp_timer_get_time() - unplugged < 2000000)
+                    vTaskDelay(pdMS_TO_TICKS(10));
+            }
             esp_deep_sleep_start();
         }
         last_interaction_time = now;
