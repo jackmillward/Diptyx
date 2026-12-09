@@ -1,4 +1,5 @@
 #include <cmath>
+#include "lineBreak.h"
 #include "ninep.h"
 #include "renderer.h"
 #include "engravings.h"
@@ -290,8 +291,15 @@ void decodeHtmlEntities(const std::vector<int>& input, std::vector<int>& output,
 
     size_t i = 0;
     bool lastWasSpace = false;
+    // Collapsed spaces that held a source line break: between two East Asian wide characters
+    // one is no space at all (CSS Text 3's segment break transformation).
+    std::vector<size_t> segmentBreaks;
     // Handle white space as the white-space property asks: kept as is, or collapsed.
     auto space = [&](int cp) {
+        if (cp == '\n' && !keepNewlines && !keepSpaces && !output.empty() && lastWasSpace && output.back() == ' ')
+            segmentBreaks.push_back(output.size() - 1);
+        else if (cp == '\n' && !keepNewlines && !keepSpaces && !lastWasSpace)
+            segmentBreaks.push_back(output.size());
         if (cp == 0x00A0) {
             output.push_back(cp);
             lastWasSpace = false;
@@ -373,6 +381,14 @@ void decodeHtmlEntities(const std::vector<int>& input, std::vector<int>& output,
         i++;
     }
 
+    // Drop each collapsed line break that stands between two East Asian wide characters,
+    // from the last so the earlier positions stay put.
+    for (auto at = segmentBreaks.rbegin(); at != segmentBreaks.rend(); ++at) {
+        size_t k = *at;
+        if (k > 0 && k + 1 < output.size() && output[k] == ' ' &&
+            eastAsianWide(output[k - 1]) && eastAsianWide(output[k + 1]))
+            output.erase(output.begin() + k);
+    }
 }
 
 std::vector<int> decodeHtmlEntities(const std::vector<int>& input, bool keepSpaces, bool keepNewlines) {
