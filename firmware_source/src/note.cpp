@@ -35,6 +35,7 @@
 #include "miniz_custom.h"
 #include "renderer.h"
 #include "tinyxml2.h"
+#include "wifi.h"
 
 static const char *TAG = "NOTE";
 static const char *CHAPTER = "OEBPS/note.xhtml";
@@ -89,6 +90,9 @@ Note Note::fresh(const NoteStyle &style)
              (unsigned long)esp_random(), (unsigned long)(esp_random() & 0xFFFF));
     note.identifier = id;
     note.created = isoTime(now);
+    // A note is its owner's: the device's name (the Wi-Fi menu's), else the device
+    note.author = Wifi::deviceName();
+    if (note.author.empty()) note.author = "Diptyx";
     NoteParagraph first;
     first.style = style;
     note.paragraphs.push_back(first);
@@ -313,6 +317,7 @@ bool Note::save() const
         "<metadata xmlns:dc=\"http://purl.org/dc/elements/1.1/\">\n"
         "<dc:identifier id=\"id\">" + escaped(identifier) + "</dc:identifier>\n"
         "<dc:title>" + title + "</dc:title>\n"
+        "<dc:creator>" + escaped(author.empty() ? std::string("Diptyx") : author) + "</dc:creator>\n"
         "<dc:language>" + lang + "</dc:language>\n"
         "<dc:date>" + escaped(created) + "</dc:date>\n"
         "<meta property=\"dcterms:modified\">" + modified + "</meta>\n"
@@ -444,6 +449,7 @@ bool Note::load(const std::string &path)
                 if (!text) continue;
                 if (name == "dc:identifier") identifier = text;
                 else if (name == "dc:date") created = text;
+                else if (name == "dc:creator") author = text;
                 else if (name == "dc:language") language = text;
             }
         }

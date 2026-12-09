@@ -77,6 +77,7 @@ struct Note {
     std::string path;
     std::string identifier;  // the EPUB's unique identifier, kept across saves
     std::string created;     // when the note was made, as ISO 8601
+    std::string author;      // whose it is: the device's name when it was made, kept across saves
     std::string language = "en";
     std::vector<NoteParagraph> paragraphs;
     std::vector<std::string> fonts;  // the fonts characters name, from CharFormat::font 1
