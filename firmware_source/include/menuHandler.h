@@ -49,6 +49,10 @@ class MenuHandler
         // The console's "set NAME=VALUE": find the value item of that name anywhere in the
         // menus and give it the value whose label (or number) is VALUE. Returns what was done.
         std::string setByName(const std::string &name, const std::string &value);
+        // The console's "set NAME": the value that item shows.
+        std::string valueByName(const std::string &name);
+        // The first value item of that name, depth first from the main menu, or null.
+        std::shared_ptr<ValueElement> findValue(const std::string &name);
         // What the web server last did, shown under its menu item.
         std::string webActivity;
         // Offer the families again, after the fonts were indexed anew.

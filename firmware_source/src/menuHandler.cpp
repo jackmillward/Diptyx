@@ -614,9 +614,8 @@ void MenuHandler::applyValue(const std::shared_ptr<ValueElement> &valueElement)
     Device::getInstance().saveSettings();
 }
 
-std::string MenuHandler::setByName(const std::string &name, const std::string &value)
+std::shared_ptr<ValueElement> MenuHandler::findValue(const std::string &name)
 {
-    // The first value item of that name, depth first from the main menu
     std::shared_ptr<ValueElement> found;
     std::function<void(const std::shared_ptr<UIElement> &)> search = [&](const std::shared_ptr<UIElement> &element) {
         if (found || !element) return;
@@ -628,6 +627,21 @@ std::string MenuHandler::setByName(const std::string &name, const std::string &v
             for (auto &child : std::static_pointer_cast<MenuElement>(element)->children) search(child);
     };
     search(mainMenu);
+    return found;
+}
+
+std::string MenuHandler::valueByName(const std::string &name)
+{
+    std::shared_ptr<ValueElement> found = findValue(name);
+    if (!found) return "no such setting";
+    found->ReadValue();
+    if (found->selectedValueIndex < 0 || found->selectedValueIndex >= (int)found->valueDescriptions.size()) return "";
+    return found->valueDescriptions[found->selectedValueIndex];
+}
+
+std::string MenuHandler::setByName(const std::string &name, const std::string &value)
+{
+    std::shared_ptr<ValueElement> found = findValue(name);
     if (!found) return "no such setting";
     int index = -1;
     for (size_t i = 0; i < found->valueDescriptions.size() && index < 0; i++)

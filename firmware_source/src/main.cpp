@@ -622,8 +622,9 @@ void main_task(void *param) {
         {
             setRequested = false;
             char *equals = strchr(setRequest, '=');
+            // "set NAME=VALUE" sets it; "set NAME" tells its value
             std::string result = equals ? menuHandler->setByName(std::string(setRequest, equals - setRequest), equals + 1)
-                                        : "write set NAME=VALUE";
+                                        : menuHandler->valueByName(setRequest);
             ESP_LOGI(TAG, "set %s: %s", setRequest, result.c_str());
             if(device.state==Device::State::Menu) menuHandler->drawMenu();
             readyOwed = true;
