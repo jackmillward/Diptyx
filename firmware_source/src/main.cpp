@@ -1856,6 +1856,15 @@ extern "C" void app_main(void)
     }
     if(crashBoots >= CRASH_BOOTS_MAX) { // give up and release the latch, powering off unless on USB
         crashBoots = 0;
+        // The blue LED flashes first, about 4.5 times a second for 5 s, as a fast busy signal
+        // does: the only sign of the failure a user can see.
+        gpio_reset_pin(GPIO_NUM_48);
+        gpio_set_direction(GPIO_NUM_48, GPIO_MODE_OUTPUT);
+        for(int i = 0; i < 45; i++) {
+            gpio_set_level(GPIO_NUM_48, i % 2 == 0);
+            vTaskDelay(pdMS_TO_TICKS(110));
+        }
+        gpio_set_level(GPIO_NUM_48, 0);
         gpio_hold_dis(GPIO_NUM_38);
         gpio_reset_pin(GPIO_NUM_38);
         gpio_set_direction(GPIO_NUM_38, GPIO_MODE_OUTPUT);
