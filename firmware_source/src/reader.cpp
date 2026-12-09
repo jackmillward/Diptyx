@@ -102,6 +102,16 @@ bool Reader::renderPages(unsigned char* leftPageFrameBuffer,unsigned char* right
     return false;
 }
 
+void Reader::showBookMarkChange()
+{
+    if(checkBookMark()) renderer->drawBookMark(rightPageFrameBuffer,true);
+    else
+    {
+        renderPages(leftPageFrameBuffer, rightPageFrameBuffer, 1);
+        if(!fileParser->blockPageOverlay()) renderer->drawBattery(rightPageFrameBuffer,Device::getInstance().getBatteryPercentage());
+    }
+}
+
 void Reader::refreshStatus()
 {
     if(!fileParser || fileParser->blockPageOverlay()) return;
@@ -423,8 +433,7 @@ void Reader::downButtonAction()
     {
         //Device::buzz();
         addBookMark();
-        if(checkBookMark()) renderer->drawBookMark(rightPageFrameBuffer,true);
-        else renderer->drawBookMark(rightPageFrameBuffer,false);
+        showBookMarkChange();
         this->renderer->epd.DisplayPictureBoth(leftPageFrameBuffer,rightPageFrameBuffer);
         //Device::getInstance().bookHandler->saveBook(book);
     }
@@ -573,8 +582,7 @@ void Reader::middleButtonAction()
             //Device::buzz();
             addBookMark();
             bookMarkMenuHandler->bookMarkOnPage = !bookMarkMenuHandler->bookMarkOnPage;
-            if(checkBookMark()) renderer->drawBookMark(rightPageFrameBuffer,true);
-            else renderer->drawBookMark(rightPageFrameBuffer,false);
+            showBookMarkChange(); // the bar is drawn over the left page again below
             doWhileListening([&]() {bookMarkMenuHandler->drawMenu();});
             this->renderer->epd.DisplayPictureBoth(leftPageFrameBuffer,rightPageFrameBuffer);
             //Device::getInstance().bookHandler->saveBook(book);

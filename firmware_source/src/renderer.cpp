@@ -1014,18 +1014,26 @@ void Renderer::drawPixel(int x, int y, bool ink)
         framebuffer[byteLoc] &= ~(1 << bitLoc);
 }
 
+// A bookmarked page's dog-ear: the interface font's U+E001, the flap of the bar's U+E000
+// without its page edges, which the bezel stands in for, drawn large with the glyph's
+// corner on the page's top right corner. Its square is DOG_EAR_SIDE ems,
+// centered DOG_EAR_CENTER ems above the baseline, a twentieth of an em in from the left,
+// and folded DOG_EAR_FOLD of the way along its edges (make_ui_fonts.py's draw_dog_ear).
+// The fold's square is cleared first, so no text shows through the flap or the corner
+// folded away; removing the mark draws the page again.
+static const float DOG_EAR_SIDE = 0.72f, DOG_EAR_CENTER = 0.36f, DOG_EAR_FOLD = 0.6f;
+static const int DOG_EAR_PIXELS = 112; // a fold of about 48 pixels
+
 void Renderer::drawBookMark(unsigned char* framebuffer,bool ink)
 {
     this->framebuffer = framebuffer;
-    int size = 50;
-    for(int x=0;x<size;x++)
-    {
-        for(int y=0;y<size;y++)
-        {
-            if(y<x) drawPixel(x+EPD_HEIGHT-size,EPD_WIDTH-y,ink);
-        }
-    }
-
+    if (!ink) return;
+    const int em = DOG_EAR_PIXELS;
+    int fold = lroundf(DOG_EAR_SIDE * DOG_EAR_FOLD * em);
+    drawRectangle(EPD_HEIGHT - fold, EPD_WIDTH - fold, fold, fold, false);
+    int x = EPD_HEIGHT - lroundf((DOG_EAR_SIDE + 0.05f) * em);
+    int baseline = EPD_WIDTH - lroundf((DOG_EAR_CENTER + DOG_EAR_SIDE / 2) * em);
+    drawUiCharacter(x, baseline, 0xE001, em, false, true);
 }
 
 void Renderer::drawPageOverlay(unsigned char* framebuffer,int currentPage,int totalPages)

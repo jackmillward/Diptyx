@@ -69,6 +69,9 @@ public:
     void doWhileListening(std::function<void()> func);
     void addBookMark();
     bool checkBookMark();
+    // Show the bookmark just added or removed: its dog-ear drawn, or the page drawn again
+    // without it, so the text it covered comes back.
+    void showBookMarkChange();
     int findCurrentBookMarkIndex();
 
     std::unique_ptr<FileParser> fileParser;

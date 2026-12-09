@@ -41,13 +41,13 @@ void BookMarkMenuHandler::moveVertical(int direction, gpio_num_t pin)
     device.monitorDoubleTap(pin);
 }
 
-// An action's label: its icon and word, or (brief) its icon alone, ◥+ and ◥− for adding
+// An action's label: its icon and word, or (brief) its icon alone, \uE000+ and \uE000− for adding
 // and removing a bookmark.
 std::string BookMarkMenuHandler::label(int index, bool brief) const
 {
     const std::string &full = menuElements[index].text;
     if (!brief) return full;
-    if (menuElements[index].ID == MenuElementID::AddMark) return bookMarkOnPage ? "◥−" : "◥+";
+    if (menuElements[index].ID == MenuElementID::AddMark) return bookMarkOnPage ? "\uE000−" : "\uE000+";
     return full.substr(0, full.find(' '));
 }
 
@@ -61,7 +61,7 @@ void BookMarkMenuHandler::drawMenu()
     int pad = std::max(3, renderer->bookPixels() / 3);
 
     for(auto &element : menuElements)
-        if(element.ID==MenuElementID::AddMark) element.text = bookMarkOnPage ? "◥ Remove" : "◥ Add";
+        if(element.ID==MenuElementID::AddMark) element.text = bookMarkOnPage ? "\uE000 Remove" : "\uE000 Add";
     int menuElementWidth = 0; // the widest action, which sizes the lists
     for(const auto &element : menuElements) menuElementWidth = std::max(menuElementWidth, renderer->bookTextWidth(element.text, true) + 2 * pad);
     menuElementWidth = std::min(menuElementWidth, EPD_HEIGHT * 2 / 3);
@@ -69,7 +69,7 @@ void BookMarkMenuHandler::drawMenu()
 
     // A rule runs above the bar, and the selected action is inverted. The bar holds every
     // action, spread across the page, with bars between: each an icon and a word, in the
-    // book font, when they all fit; else the icons alone (◥+ and ◥− for adding and removing
+    // book font, when they all fit; else the icons alone (\uE000+ and \uE000− for adding and removing
     // a bookmark), at the book's size or, with a font too large even for them, the largest
     // size of the interface font at which they fit.
     renderer->drawRectangle(0,0,EPD_HEIGHT,menuElementHeight+2,false);
@@ -83,7 +83,7 @@ void BookMarkMenuHandler::drawMenu()
         int full = n - 1; // the bars between
         for (int i = 0; i < n; i++)
             full += (menuElements[i].ID == MenuElementID::AddMark
-                         ? std::max(renderer->bookTextWidth("◥ Add", true), renderer->bookTextWidth("◥ Remove", true))
+                         ? std::max(renderer->bookTextWidth("\uE000 Add", true), renderer->bookTextWidth("\uE000 Remove", true))
                          : renderer->bookTextWidth(label(i, false), true)) + 2 * pad;
         return full;
     };

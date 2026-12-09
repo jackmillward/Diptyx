@@ -82,7 +82,8 @@ ICONS = [
     (0xE1E0, "material", 0xE1E0, 0, 1.1, 0.36),   # the USB trident: a computer is using the card
     (0xE1A7, "material", 0xE1A7, 0, 1.1, 0.36),   # the Bluetooth rune: Bluetooth is running
     (0x2715, "material", 0xE5CD, 0, 1.1, 0.36),   # ✕ close: the in-book bar's return to the book
-    (0x25E5, "dejavu-sans", 0x25E5, 0),           # ◥ the dog-ear of a bookmarked page
+    (0xE000, "drawn", "dog_ear", 0),              # the dog-ear of a bookmarked page (draw_dog_ear)
+    (0xE001, "drawn", "dog_ear_flap", 0),         # its flap alone, drawn on the page, whose edges are the bezel's
     (0x2212, "dejavu-sans", 0x2212, 0),           # − remove a bookmark (+ is ASCII)
     (0x2699, "material", 0xE8B8, 0, 1.1, 0.36),   # ⚙ settings: the in-book bar's, shortened
     (0xE8DE, "material", 0xE8DE, 0, 1.1, 0.36),   # the table of contents, shortened
@@ -131,6 +132,76 @@ def cmap(path):
     return set(TTFont(path, lazy=True).getBestCmap())
 
 
+# The dog-ear: a page's top right corner folded down. The page's top and right edges run
+# into the fold; the corner beyond it is gone, left empty; and the flap lies on the page, a
+# triangle with a white center, its right angle pointing into the page. Drawn here, as no
+# source font has one, in a square as tall as the other icons, centered at their height.
+# On the page the firmware draws the flap alone (U+E001, the bezel standing in for the
+# edges), larger, matching DOG_EAR_* in renderer.cpp. Its lines are hinted: the outer
+# points rounded to the pixel grid, and each inner point a stroke (DOG_EAR_CVT[0]) from its
+# edge, or 1 + sqrt(2) strokes (DOG_EAR_CVT[1]) along the diagonal, never under a pixel, so
+# the lines stay one pixel wide at the smallest menu sizes.
+DOG_EAR_SIDE = 0.72    # the square's side, in ems
+DOG_EAR_CENTER = 0.36  # its center's height above the baseline, in ems
+DOG_EAR_FOLD = 0.6     # the fold's legs, as a fraction of the side
+DOG_EAR_STROKE = 0.04  # the lines, as a fraction of the side
+
+def dog_ear_cvt(units):
+    import math
+    w = DOG_EAR_STROKE * DOG_EAR_SIDE * units
+    return [round(w), round(w * (1 + math.sqrt(2)))]
+
+def draw_dog_ear_flap(pen, units):
+    return draw_dog_ear(pen, units, edges=False)
+
+def draw_dog_ear(pen, units, edges=True):
+    """Draw the glyph; returns its advance and its hinting instructions."""
+    import math
+    s = DOG_EAR_SIDE * units
+    x0 = units / 20
+    y0 = DOG_EAR_CENTER * units - s / 2
+    x1, y1 = x0 + s, y0 + s
+    w = DOG_EAR_STROKE * s
+    f = DOG_EAR_FOLD * s
+    count = [0]
+    def polygon(points):
+        first = count[0]
+        pen.moveTo(points[0])
+        for point in points[1:]:
+            pen.lineTo(point)
+        pen.closePath()
+        count[0] += len(points)
+        return list(range(first, first + len(points)))
+    # Each axis: points rounded to the grid, then (point, from, cvt) placed from another.
+    rounded = {"x": [], "y": []}
+    placed = {"x": [], "y": []}
+    # TrueType fills clockwise contours; a counter runs the other way.
+    if edges:
+        t = polygon([(x0, y1), (x1 - f, y1), (x1 - f, y1 - w), (x0, y1 - w)])    # the top edge
+        r = polygon([(x1 - w, y1 - f), (x1, y1 - f), (x1, y0), (x1 - w, y0)])    # the right edge
+        rounded["x"] += [t[0], t[3], t[1], t[2], r[1], r[2]]
+        rounded["y"] += [t[0], t[1], r[0], r[1], r[2], r[3]]
+        placed["x"] += [(r[0], r[1], 0), (r[3], r[2], 0)]
+        placed["y"] += [(t[3], t[0], 0), (t[2], t[1], 0)]
+    a, b, c = (x1 - f, y1), (x1, y1 - f), (x1 - f, y1 - f)               # the flap
+    o = polygon([a, b, c])
+    inner = f - w * math.sqrt(2) - 2 * w  # each side set in by w
+    cx, cy = c[0] + w, c[1] + w
+    i = polygon([(cx, cy), (cx + inner, cy), (cx, cy + inner)])
+    rounded["x"] += o
+    rounded["y"] += o
+    placed["x"] += [(i[0], o[2], 0), (i[2], o[2], 0), (i[1], o[1], 1)]
+    placed["y"] += [(i[0], o[2], 0), (i[1], o[2], 0), (i[2], o[0], 1)]
+    program = []
+    for axis, vector in (("x", 1), ("y", 0)):
+        program.append(f"SVTCA[{vector}]")
+        for point in rounded[axis]:
+            program += [f"PUSHB[ ] {point}", "MDAP[1]"]
+        for point, origin, cvt in placed[axis]:
+            # MIRP[01100]: keep the minimum distance (a pixel), round, gray distance
+            program += [f"PUSHB[ ] {origin}", "SRP0[ ]", f"PUSHB[ ] {point} {cvt}", "MIRP[01100]"]
+    return x1 + x0, program                                              # the advance
+
 def build_icons(sources, output):
     """Assemble ICONS into one TrueType font, scaled to UNITS_PER_EM."""
     from fontTools.fontBuilder import FontBuilder
@@ -148,6 +219,21 @@ def build_icons(sources, output):
     metrics[".notdef"] = (UNITS_PER_EM // 2, 0)
     reference = fonts["dejavu-sans"]["hhea"]
     for target, key, source, degrees, *fit in ICONS:
+        if key == "drawn":
+            from fontTools.ttLib.tables import ttProgram
+            pen = TTGlyphPen(None)
+            advance, instructions = globals()["draw_" + source](pen, UNITS_PER_EM)
+            name = f"u{target:04X}"
+            order.append(name)
+            glyph = pen.glyph()
+            glyph.recalcBounds(None)
+            glyph.program = ttProgram.Program()
+            glyph.program.fromAssembly(instructions)
+            glyphs[name] = glyph
+            # FreeType puts a glyph's leftmost point at its left side bearing.
+            metrics[name] = (round(advance), glyph.xMin)
+            mapping[target] = name
+            continue
         zoom, center = fit or (1, None)
         font = fonts[key]
         glyph_set = font.getGlyphSet()
@@ -198,6 +284,19 @@ def build_icons(sources, output):
                             "copyright": "Glyphs from " + ICON_SOURCES})
     builder.setupOS2(sTypoAscender=ascent, sTypoDescender=descent, usWinAscent=ascent, usWinDescent=-descent)
     builder.setupPost()
+    # The drawn glyphs' hints: their control values and what their instructions need.
+    from fontTools.ttLib import newTable
+    font = builder.font
+    cvt = newTable("cvt ")
+    from array import array
+    cvt.values = array("h", dog_ear_cvt(UNITS_PER_EM))
+    font["cvt "] = cvt
+    maxp = font["maxp"]
+    maxp.maxStackElements = max(maxp.maxStackElements, 16)
+    maxp.maxSizeOfInstructions = max(len(g.program.getBytecode()) for g in glyphs.values()
+                                     if hasattr(g, "program") and g.program)
+    maxp.maxZones = 1
+    font["head"].flags |= 1 << 3  # integer pixel sizes, as hinting expects
     builder.save(output)
     print(f"{os.path.basename(output)}: {len(ICONS)} icons")
 
@@ -352,7 +451,7 @@ def main():
     args = parser.parse_args()
     if args.check:
         return check()
-    needed = {icon[1] for icon in ICONS} - {font.split("=", 1)[0] for font in args.font}
+    needed = {icon[1] for icon in ICONS} - {font.split("=", 1)[0] for font in args.font} - {"drawn"}
     if args.font and needed:
         parser.error("building ui-icons.ttf needs --font for " + ", ".join(sorted(needed)))
     if not (args.vera or args.font or args.unifont):
