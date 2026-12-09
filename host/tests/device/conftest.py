@@ -26,7 +26,8 @@ without one:
     pytest tests                         # host tests only
     pytest tests --device -m smoke       # and the device's quick checks
 
-The device's console is found as the other commands find it ($DIPTYX_PORT overrides).
+The device's console is found as the other commands find it ($DIPTYX_PORT overrides), and
+$DIPTYX_LOG names a file for everything it prints during the session.
 Markers say what a test costs: smoke (minutes), functional (tens of minutes), corpus
 (hours), and destructive (full installs, settings reset).
 """
@@ -49,9 +50,12 @@ def pytest_collection_modifyitems(config, items):
 
 @pytest.fixture(scope="session")
 def device():
-    """The device's console, held open for the session."""
+    """The device's console, held open for the session; with DIPTYX_LOG set, every line it
+    prints goes to that file too, for a failure's context."""
+    import os
     from diptyx.harness import Device
-    d = Device()
+    path = os.environ.get("DIPTYX_LOG")
+    d = Device(log=open(path, "a") if path else None)
     d.open()
     yield d
     d.close()
@@ -61,6 +65,7 @@ def device():
 def booted(device):
     """The device past the boot question, its main loop running."""
     device.answer_usb("charge", timeout=2)
+    device.wait_running()
     return device
 
 

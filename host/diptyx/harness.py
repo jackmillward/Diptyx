@@ -255,16 +255,176 @@ class Device:
         self.reconnect(before, timeout)
 
     def answer_usb(self, choice="charge", timeout=30):
-        """Answer the charge-or-connect question at boot, if it is asked."""
+        """Answer the charge-or-connect question at boot, if it is asked (not when a computer
+        mounting the card has answered it)."""
         try:
             self.wait_for(r"USB question", since=0, timeout=timeout)
         except TimeoutError:
+            return False
+        with self.cond:
+            latest = [l for l in self.lines if "USB question" in l][-1]
+        if "pageleft charges" not in latest:
             return False
         since = self.mark()
         self._press("pageleft" if choice == "charge" else "pageright")
         if choice == "charge":
             self.wait_for(READY, since=since, timeout=180)
         return True
+
+    def restart(self, timeout=90, standby=False):
+        """Restart the firmware (the console's "restart", or with standby, or on firmware
+        without it, the standby cycle: 600 bps, standby with a three-second timer wakeup),
+        reconnect, and answer the boot question if it is asked. Returns the milliseconds from
+        boot to the main loop's first "ready", by the firmware's own log time."""
+        before = usb_enumerations()
+        try:
+            if standby:
+                raise OSError
+            self._send("restart")
+            deadline = time.monotonic() + 3
+            while not self.lost and time.monotonic() < deadline:
+                time.sleep(0.05)
+            if not self.lost:
+                raise OSError
+        except (OSError, serial.SerialException, TimeoutError):
+            try:
+                self.serial.baudrate = cmd.RATES["standby"]
+                time.sleep(0.1)
+                self.serial.baudrate = 115200
+            except (OSError, serial.SerialException):
+                pass
+        self.close()
+        since = self.mark()          # lines from before the restart stay; read only newer ones
+        self.reconnect(before, timeout)
+        line = self.wait_for(r"USB question: pageleft charges|\bready( \d+)?$", since=since, timeout=timeout)
+        if "USB question" in line:
+            self._press("pageleft")
+            line = self.wait_for(READY, since=since, timeout=timeout)
+        m = re.search(r"\((\d+)\)", line)
+        return int(m.group(1)) if m else None
+
+    def wait_running(self, timeout=300):
+        """Wait until startup is over and the main loop runs (status' phase=running): the
+        first boot after a new firmware rebuilds the library index and may repaginate the
+        open book, which can take minutes."""
+        deadline = time.monotonic() + timeout
+        while True:
+            if self.status()["status"].get("phase") == "running":
+                return
+            if time.monotonic() > deadline:
+                raise TimeoutError(f"startup still running after {timeout} s")
+            time.sleep(2)
+
+    def status(self, timeout=10):
+        """The console's "status", parsed: "status" (its key=value fields), "memory"
+        (internal and PSRAM, in bytes), "stacks" (each named task's least free stack),
+        "startup" (internal RAM free and its largest block at each step of startup), and
+        "sleep" (the line as printed)."""
+        since = self.mark()
+        self._send("status")
+        self.wait_for(r"^startup memory:", since=since, timeout=timeout)
+        with self.cond:
+            lines = self.lines[since:]
+        result = {"status": {}, "memory": {}, "stacks": {}, "startup": [], "sleep": ""}
+        for line in lines:
+            if line.startswith("status: "):
+                result["status"] = dict(f.split("=", 1) for f in line[8:].split() if "=" in f)
+            elif line.startswith("memory: "):
+                m = re.search(r"internal (\d+) free, largest (\d+), DMA largest (\d+), lowest (\d+); "
+                              r"PSRAM (\d+) free, largest (\d+)", line)
+                if m:
+                    keys = ("internal", "largest", "dma_largest", "lowest", "psram", "psram_largest")
+                    result["memory"] = dict(zip(keys, map(int, m.groups())))
+            elif line.startswith("stacks: least free"):
+                # Another task's log line may run into it (the console is shared): the pairs
+                # are taken until one breaks.
+                words = line.split()[3:]
+                for i in range(0, len(words) - 1, 2):
+                    m = re.match(r"\d+", words[i + 1])
+                    if not m:
+                        break
+                    result["stacks"][words[i]] = int(m.group())
+                    if m.end() < len(words[i + 1]):
+                        break
+            elif line.startswith("startup memory:"):
+                for step in line[len("startup memory:"):].split(","):
+                    m = re.match(r"\s*(.+?) (\d+)/(\d+)$", step)
+                    if m:
+                        result["startup"].append((m.group(1), int(m.group(2)), int(m.group(3))))
+            elif line.startswith("sleep: "):
+                result["sleep"] = line
+        return result
+
+    def wifi_status(self, timeout=5):
+        """The console's "wifi status": online, connected, clock, and failure (the last
+        failure's reason, or "none")."""
+        since = self.mark()
+        self._send("wifi status")
+        line = self.wait_for(r"^wifi: online=", since=since, timeout=timeout)
+        fields = {}
+        for key in ("online", "connected", "clock"):
+            m = re.search(rf"{key}=(\S+)", line)
+            fields[key] = m.group(1) if m else ""
+        fields["failure"] = line.split("failure=", 1)[1] if "failure=" in line else ""
+        return fields
+
+    def shortened(self, since=0):
+        """Menu texts the firmware shortened with an ellipsis to fit ("menu: shortened to
+        fit: TEXT"), each logged once a boot, since a mark."""
+        with self.cond:
+            return [l.split("shortened to fit: ", 1)[1] for l in self.lines[since:] if "shortened to fit: " in l]
+
+    def main_menu(self, tries=30):
+        """Return to the main menu from wherever the device is: a book, the in-book bar, an
+        open picker, or a menu below the main one."""
+        for _ in range(tries):
+            shown = self.screen()
+            mode = shown.get("mode")
+            if mode == "menu" and len(shown.get("path", [])) == 1:
+                return shown
+            if mode == "reading":
+                self.press("middle")         # Center leaves a book for its folder
+            elif mode == "book menu":
+                self.press("down")           # closes the bar (from an item that is not a list)
+            elif any(item.get("open") for item in shown.get("items", [])):
+                self.press("middle")         # an open picker keeps its value
+            else:
+                self.press("pageleft")
+        raise TimeoutError("could not reach the main menu")
+
+    def select(self, name):
+        """Move the shown menu's selection to the item of that name (the console's "select",
+        or presses on firmware without it)."""
+        since = self.mark()
+        self._send(f"select {name}")
+        try:
+            line = self.wait_for(rf"select {re.escape(name)}: ", since=since, timeout=3)
+            if "no such item" in line:
+                raise ValueError(f"no {name!r} in {self.screen().get('title')!r}")
+            self.wait_ready(since=since)
+            return self.screen()
+        except TimeoutError:
+            pass
+        shown = self.screen()
+        names = [item.get("name") for item in shown.get("items", [])]
+        if name not in names:
+            raise ValueError(f"no {name!r} in {shown.get('title')!r}: {names}")
+        target, at = names.index(name), shown.get("selected", 0)
+        for _ in range(len(names) * 2):
+            if at == target:
+                return shown
+            self.press("down" if target > at else "up")
+            shown = self.screen()
+            at = shown.get("selected", 0)
+        raise TimeoutError(f"could not select {name!r}")
+
+    def open_menu(self, *path):
+        """From the main menu, open each named item in turn."""
+        self.main_menu()
+        for name in path:
+            self.select(name)
+            self.press("middle")
+        return self.screen()
 
     def ready(self, timeout=180):
         """Wait for the firmware to finish what it is doing (the next "ready")."""
@@ -325,7 +485,9 @@ class Device:
                 pass
         else:
             raise TimeoutError(f"the firmware did not take set {name}")
-        result = line.split(": ", 1)[1] if ": " in line else ""
+        # the answer follows the setting's name, after any log prefix
+        m = re.search(rf"set {re.escape(name)}=.*?: (.*)$", line)
+        result = m.group(1) if m else ""
         if result.startswith("no such"):
             raise ValueError(f"set {name}={value}: {result}")
         self.wait_ready(since=since, timeout=timeout)
@@ -343,7 +505,8 @@ class Device:
                 pass
         else:
             raise TimeoutError(f"the firmware did not take set {name}")
-        value = line.split(": ", 1)[1]
+        m = re.search(rf"set {re.escape(name)}: (.*)$", line)
+        value = m.group(1) if m else ""
         if value.startswith("no such"):
             raise ValueError(f"{name}: {value}")
         self.wait_ready(since=since, timeout=timeout)
