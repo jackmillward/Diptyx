@@ -40,7 +40,7 @@ class NotificationHandler
                              bool bandRight = false, bool centered = false);
         void showSplashNotice(bool full = false);
         // Note that indexing is over, so its progress bar is gone from the screen.
-        void endIndexing() { indexingBarY = -1; }
+        void endIndexing();
         Renderer *renderer;
         
     private:

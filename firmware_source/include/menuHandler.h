@@ -44,6 +44,11 @@ class MenuHandler
         // The menu shown, as one line of JSON for the console's "screen": its title, which
         // item is selected and which are drawn, and each item's text and value.
         std::string screenJson();
+        // Apply a value item's value as confirming it in the menu does.
+        void applyValue(const std::shared_ptr<ValueElement> &value);
+        // The console's "set NAME=VALUE": find the value item of that name anywhere in the
+        // menus and give it the value whose label (or number) is VALUE. Returns what was done.
+        std::string setByName(const std::string &name, const std::string &value);
         // What the web server last did, shown under its menu item.
         std::string webActivity;
         // Offer the families again, after the fonts were indexed anew.

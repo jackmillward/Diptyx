@@ -549,20 +549,7 @@ void MenuHandler::middleButtonAction()
                 auto valueElement = std::static_pointer_cast<ValueElement>(menu->children[menu->selectedChildIndex]);
                 if(valueElement->selected) 
                 {
-                    valueElement->writeValue();
-                    if(valueElement->valueAdress==&(Device::getInstance().deviceSettings.storeDataOnSD))
-                    {
-                        if(Device::getInstance().deviceSettings.storeDataOnSD) Device::getInstance().bookHandler->transferDataToSD();
-                        else Device::getInstance().bookHandler->transferDataToFlash();
-                    }
-                    if(valueElement==menuFontBox)
-                    {
-                        Device::getInstance().applyMenuFont();
-                        updateMenuSize();
-                    }
-                    updateFontSize();
-                    updateFont();
-                    Device::getInstance().saveSettings();
+                    applyValue(valueElement);
                     renderer->epd.forceRefresh();
                     renderer->epd.takeOwedRefresh(); // a confirmed value is looked at, as on the sample page
                 }
@@ -607,6 +594,57 @@ void MenuHandler::middleButtonAction()
             // }
         }
     }
+}
+
+void MenuHandler::applyValue(const std::shared_ptr<ValueElement> &valueElement)
+{
+    valueElement->writeValue();
+    if(valueElement->valueAdress==&(Device::getInstance().deviceSettings.storeDataOnSD))
+    {
+        if(Device::getInstance().deviceSettings.storeDataOnSD) Device::getInstance().bookHandler->transferDataToSD();
+        else Device::getInstance().bookHandler->transferDataToFlash();
+    }
+    if(valueElement==menuFontBox)
+    {
+        Device::getInstance().applyMenuFont();
+        updateMenuSize();
+    }
+    updateFontSize();
+    updateFont();
+    Device::getInstance().saveSettings();
+}
+
+std::string MenuHandler::setByName(const std::string &name, const std::string &value)
+{
+    // The first value item of that name, depth first from the main menu
+    std::shared_ptr<ValueElement> found;
+    std::function<void(const std::shared_ptr<UIElement> &)> search = [&](const std::shared_ptr<UIElement> &element) {
+        if (found || !element) return;
+        if (element->getType() == UIElementType::Value && strcasecmp(element->elementName.c_str(), name.c_str()) == 0) {
+            found = std::static_pointer_cast<ValueElement>(element);
+            return;
+        }
+        if (element->getType() == UIElementType::Menu)
+            for (auto &child : std::static_pointer_cast<MenuElement>(element)->children) search(child);
+    };
+    search(mainMenu);
+    if (!found) return "no such setting";
+    int index = -1;
+    for (size_t i = 0; i < found->valueDescriptions.size() && index < 0; i++)
+        if (strcasecmp(found->valueDescriptions[i].c_str(), value.c_str()) == 0) index = i;
+    char *end = nullptr;
+    long number = strtol(value.c_str(), &end, 10);
+    for (size_t i = 0; i < found->values.size() && index < 0 && end && !*end && !value.empty(); i++)
+        if (found->values[i] == number) index = i;
+    if (index < 0) {
+        std::string choices;
+        for (auto &choice : found->valueDescriptions) choices += (choices.empty() ? "" : ", ") + choice;
+        return "no such value; choose from " + choices;
+    }
+    found->selectedValueIndex = index;
+    applyValue(found);
+    updateSettingsValues(); // an item elsewhere for the same setting shows the new value
+    return found->valueDescriptions[index];
 }
 
 void MenuHandler::rightButtonAction()
@@ -2289,6 +2327,13 @@ std::string MenuHandler::screenJson()
     cJSON *root = cJSON_CreateObject();
     cJSON_AddStringToObject(root, "mode", "menu");
     cJSON_AddStringToObject(root, "title", menu->elementName.c_str());
+    // The menus from the main menu down to this one, and the last press acted on
+    cJSON *path = cJSON_AddArrayToObject(root, "path");
+    std::vector<std::string> names;
+    for (std::shared_ptr<UIElement> element = currentElement; element; element = element->getParent())
+        names.push_back(element->elementName);
+    for (auto name = names.rbegin(); name != names.rend(); ++name) cJSON_AddItemToArray(path, cJSON_CreateString(name->c_str()));
+    cJSON_AddNumberToObject(root, "press", Device::getInstance().lastPress);
     cJSON_AddNumberToObject(root, "selected", menu->selectedChildIndex);
     cJSON *shown = cJSON_AddArrayToObject(root, "shown");
     cJSON_AddItemToArray(shown, cJSON_CreateNumber(menu->pageStart));

@@ -475,21 +475,24 @@ void Device::pollButtons()
     latchQueued();
 }
 
-void Device::queueButton(gpio_num_t pin, bool down, bool jump, int64_t time)
+uint32_t Device::queueButton(gpio_num_t pin, bool down, bool jump, int64_t time)
 {
-    if (pin < 0 || pin >= 7) return;
+    if (pin < 0 || pin >= 7) return 0;
     bool dropped = false;
+    uint32_t number;
     taskENTER_CRITICAL(&buttonEventLock);
     if (buttonEventCount == BUTTON_EVENTS) {
         buttonEventHead = (buttonEventHead + 1) % BUTTON_EVENTS;
         buttonEventCount--;
         dropped = true;
     }
+    number = buttonEventNumber++;
     buttonEvents[(buttonEventHead + buttonEventCount) % BUTTON_EVENTS] =
-        {buttonEventNumber++, time ? time : esp_timer_get_time(), (uint8_t)pin, down, jump};
+        {number, time ? time : esp_timer_get_time(), (uint8_t)pin, down, jump};
     buttonEventCount++;
     taskEXIT_CRITICAL(&buttonEventLock);
     if (dropped) ESP_LOGW("Device", "button events full: the oldest dropped");
+    return number;
 }
 
 bool Device::takeQueuedPress(gpio_num_t pin)
@@ -546,6 +549,7 @@ void Device::latchQueued()
             doubleTapDetected = true;
         pressedAt[e.pin] = e.time;
         buttonLatchedStates[e.pin] = true;
+        lastPress = e.number;
         break;
     }
     taskEXIT_CRITICAL(&buttonEventLock);

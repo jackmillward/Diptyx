@@ -5,6 +5,8 @@
 #include "esp_app_desc.h"
 #include "esp_timer.h"
 
+static const char *TAG = "notice";
+
 
 NotificationHandler::NotificationHandler(Renderer *renderer)
 {
@@ -110,12 +112,19 @@ void NotificationHandler::drawIndexingNotification(std::string bookTitle, int pe
         shownUpdates = renderer->epd.updates; // the engraving is still shown
         return;
     }
+    ESP_LOGI(TAG, "busy: indexing %s", bookTitle.c_str());
     int top = drawSplashNotice(ENGRAVING_BOOK_LEFT, ENGRAVING_BOOK_RIGHT, {{"Indexing book:", true}, {bookTitle, true}}, barHeight);
     indexingTitle = bookTitle;
     indexingBarY = top - barHeight;
     indexingBarAt = esp_timer_get_time();
     renderer->drawProgressBar(indexingBarY, percent);
     showSplashNotice();
+}
+
+void NotificationHandler::endIndexing()
+{
+    if (indexingBarY >= 0) ESP_LOGI(TAG, "done: indexing %s", indexingTitle.c_str());
+    indexingBarY = -1;
 }
 
 void NotificationHandler::drawBookOpeningNotification(std::string bookTitle)
@@ -239,6 +248,8 @@ int NotificationHandler::drawSplashNotice(const uint8_t *left, const uint8_t *ri
                                           const std::vector<std::pair<std::string, bool>> &lines, int below,
                                           bool bandRight, bool centered)
 {
+    // For a host following the device: what the notice says first
+    if (!lines.empty()) ESP_LOGI(TAG, "notice: %s", lines[0].first.c_str());
     MenuHandler *menu = Device::getInstance().menuHandler;
     Reader *reader = Device::getInstance().reader;
     noticeLeft = menu ? menu->leftPageFrameBuffer : reader->leftPageFrameBuffer;

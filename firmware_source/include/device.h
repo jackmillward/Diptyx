@@ -140,7 +140,11 @@ public:
         bool jump;      // a press that jumps a page, as a double press does (Page Up, Page Down)
     };
     // Add an event; time 0 is now. When the queue is full, the oldest event is dropped.
-    void queueButton(gpio_num_t pin, bool down, bool jump = false, int64_t time = 0);
+    // Returns the event's number.
+    uint32_t queueButton(gpio_num_t pin, bool down, bool jump = false, int64_t time = 0);
+    // The number of the last press latched, which "ready" reports once its action is done, so
+    // a host waits for its own press rather than for whatever finished last.
+    uint32_t lastPress = 0;
     // Take the oldest queued press of pin, for the USB question at boot.
     bool takeQueuedPress(gpio_num_t pin);
     // Drop the queued events.

@@ -76,6 +76,9 @@ static volatile bool debugStandbyRequested = false;
 static volatile bool debugDumpRequested = false;
 // A notice the host asked to see ("show NAME"), which the main loop draws.
 static char showRequest[24];
+// The console's "set NAME=VALUE", for the main loop
+static char setRequest[96];
+static volatile bool setRequested = false;
 static volatile bool showRequested = false;
 // A chapter the host asked to open in the book being read ("chapter N", by its place in
 // the book's spine), or -1.
@@ -507,7 +510,10 @@ void main_task(void *param) {
     {
         // Record when the last actions finished, for key repeat. Once an action has finished
         // and its display update is done, "ready" tells a host pressing buttons to go on.
+        // Every press latched is owed one, even one no handler takes (Left in a menu with
+        // nothing to its left): its latch is cleared below, its iteration over.
         static bool readyOwed = true; // also owed once the main loop starts
+        static unsigned readiedPress = 0;
         readyOwed |= device.finishButtonActions();
         if(device.takeRepeatEnded())
         {
@@ -520,6 +526,7 @@ void main_task(void *param) {
                 renderer->epd.cleanupPartial = false;
             }
         }
+        readyOwed |= device.lastPress != readiedPress;
         if(renderer->epd.displaysPoweredOn)
         {
             esp_sleep_enable_timer_wakeup(displayTimeOut*1000000 + 100000); //if the displays are powered on, we will wakeup  in 10 seconds to turn them off
@@ -553,7 +560,8 @@ void main_task(void *param) {
         if(!anyButtonDown) {
             renderer->epd.finishRefresh();
             if(readyOwed) {
-                ESP_LOGI(TAG, "ready");
+                ESP_LOGI(TAG, "ready %u", (unsigned)device.lastPress);
+                readiedPress = device.lastPress;
                 readyOwed = false;
             }
         }
@@ -609,6 +617,16 @@ void main_task(void *param) {
         {
             screenRequested = false;
             printScreen();
+        }
+        if(setRequested)
+        {
+            setRequested = false;
+            char *equals = strchr(setRequest, '=');
+            std::string result = equals ? menuHandler->setByName(std::string(setRequest, equals - setRequest), equals + 1)
+                                        : "write set NAME=VALUE";
+            ESP_LOGI(TAG, "set %s: %s", setRequest, result.c_str());
+            if(device.state==Device::State::Menu) menuHandler->drawMenu();
+            readyOwed = true;
         }
         if(showRequested)
         {
@@ -1435,7 +1453,7 @@ static void cdcReceived(int itf, cdcacm_event_t *event)
             if(!mainLoopRunning && Device::getInstance().usb_state == Device::usbState::Query &&
                (strncmp(line, "open ", 5) == 0 || strcmp(line, "library") == 0 ||
                 strncmp(line, "chapter ", 8) == 0 || strncmp(line, "show ", 5) == 0 ||
-                strcmp(line, "wifi scan") == 0 || strncmp(line, "fetch ", 6) == 0))
+                strcmp(line, "wifi scan") == 0 || strncmp(line, "fetch ", 6) == 0 || strncmp(line, "set ", 4) == 0))
             {
                 ESP_LOGI(TAG, "%s: answer the USB question first", line);
                 continue;
@@ -1519,6 +1537,12 @@ static void cdcReceived(int itf, cdcacm_event_t *event)
                 strlcpy(fetchRequest, line + 6, sizeof fetchRequest);
                 continue;
             }
+            if(strncmp(line, "set ", 4) == 0)
+            {
+                strlcpy(setRequest, line + 4, sizeof setRequest);
+                setRequested = true;
+                continue;
+            }
             if(strncmp(line, "show ", 5) == 0)
             {
                 strlcpy(showRequest, line + 5, sizeof showRequest);
@@ -1527,12 +1551,15 @@ static void cdcReceived(int itf, cdcacm_event_t *event)
             }
             if(strncmp(line, "press ", 6) != 0) continue;
             bool known = false;
+            uint32_t number = 0;
             for(const auto &button : buttons)
                 if(strcmp(line + 6, button.name) == 0) {
-                    Device::getInstance().queueButton(button.pin, true);
+                    number = Device::getInstance().queueButton(button.pin, true);
                     known = true;
                 }
-            ESP_LOGI(TAG, "%s: %s", line, known ? "queued" : "no such button");
+            // The press's number, which "ready" reports once its action is done
+            if(known) ESP_LOGI(TAG, "%s: queued #%u", line, (unsigned)number);
+            else ESP_LOGI(TAG, "%s: no such button", line);
         }
     }
 }
