@@ -42,6 +42,8 @@ public:
     bool paragraph = false; // inside a <p>, where the paragraph settings apply
     int hyphens = HYPHENS_MANUAL; // where words may break at the ends of lines
     int language = -1;   // the text's language (a Hyphenator::languageId), from lang or xml:lang
+    int containerWidth = 0; // the width of the nearest enclosing block with a width set, which
+                            // percentages resolve against (CSS's containing block); 0: the column
 
     // These properties are not inherited.
     int marginTop = 0;
@@ -54,6 +56,7 @@ public:
     int height = 0;
     bool widthSet = false;
     bool heightSet = false;
+    int contentWidth = 0; // a block's set width, its children's containerWidth, or 0
     int maxWidth = 0;    // max-width and max-height, in pixels, or 0
     int maxHeight = 0;
     int floatSide = FLOAT_NONE; // float
