@@ -75,6 +75,14 @@ static EventGroupHandle_t events = nullptr;
 static const EventBits_t CONNECTED = BIT0;
 static const EventBits_t FAILED = BIT1;
 static volatile int disconnectReason = 0;
+// Why the last attempt to start the radio, scan, or join failed, for the Wi-Fi status; empty
+// once a join succeeds.
+static std::string lastFailure;
+static void failed(const std::string &why)
+{
+    lastFailure = why;
+    ESP_LOGW(TAG, "%s", why.c_str());
+}
 // The time zone options of the last DHCP reply, in lwIP's thread: a POSIX TZ rule (option
 // 100) and a time zone database name (option 101), RFC 4833.
 static char offeredRule[64], offeredName[64];
@@ -169,7 +177,10 @@ bool Wifi::start()
     if (err == ESP_OK) err = esp_wifi_set_mode(WIFI_MODE_STA);
     if (err == ESP_OK) err = esp_wifi_start();
     if (err != ESP_OK) {
-        ESP_LOGE(TAG, "Could not start: %s", esp_err_to_name(err));
+        // Out of memory is the likely cause: the driver needs about 50 KB of internal RAM.
+        unsigned internal = heap_caps_get_free_size(MALLOC_CAP_INTERNAL) / 1024;
+        failed(err == ESP_ERR_NO_MEM ? "Out of memory (" + std::to_string(internal) + " KB free)"
+                                     : std::string("Radio failed: ") + esp_err_to_name(err));
         esp_wifi_deinit();
         return false;
     }
@@ -216,8 +227,9 @@ bool Wifi::startScan()
 {
     if (!start()) return false;
     scanFinished = false;
-    if (esp_wifi_scan_start(nullptr, false) != ESP_OK) {
-        ESP_LOGE(TAG, "The scan failed");
+    esp_err_t err = esp_wifi_scan_start(nullptr, false);
+    if (err != ESP_OK) {
+        failed(std::string("Scan failed: ") + esp_err_to_name(err));
         return false;
     }
     scanning = true;
@@ -273,13 +285,21 @@ Wifi::Result Wifi::connect(const std::string &ssid, const std::string &password,
     // miss a weak one; scan them all, starting from where it was seen, and try twice.
     config.sta.scan_method = WIFI_ALL_CHANNEL_SCAN;
     config.sta.channel = channel;
-    if (esp_wifi_set_config(WIFI_IF_STA, &config) != ESP_OK) return Result::Failed;
+    esp_err_t err = esp_wifi_set_config(WIFI_IF_STA, &config);
+    if (err != ESP_OK) {
+        failed(std::string("Setup failed: ") + esp_err_to_name(err));
+        return Result::Failed;
+    }
     EventBits_t bits = 0;
     for (int attempt = 0; attempt < 2; attempt++) {
         xEventGroupClearBits(events, CONNECTED | FAILED);
         disconnectReason = 0;
         offeredRule[0] = offeredName[0] = 0;
-        if (esp_wifi_connect() != ESP_OK) return Result::Failed;
+        err = esp_wifi_connect();
+        if (err != ESP_OK) {
+            failed(std::string("Connect failed: ") + esp_err_to_name(err));
+            return Result::Failed;
+        }
         bits = xEventGroupWaitBits(events, CONNECTED | FAILED, pdTRUE, pdFALSE, pdMS_TO_TICKS(timeoutMs));
         if ((bits & CONNECTED) || disconnectReason != WIFI_REASON_NO_AP_FOUND) break;
         ESP_LOGI(TAG, "%s was not found; looking again", ssid.c_str());
@@ -287,6 +307,7 @@ Wifi::Result Wifi::connect(const std::string &ssid, const std::string &password,
     if (bits & CONNECTED) {
         ESP_LOGI(TAG, "Connected to %s as " IPSTR, ssid.c_str(), IP2STR(&ip));
         saveOfferedTimeZone();
+        lastFailure.clear();
         return Result::Connected;
     }
     // Disconnecting reports a disconnection of its own, with another reason.
@@ -298,10 +319,27 @@ Wifi::Result Wifi::connect(const std::string &ssid, const std::string &password,
     case WIFI_REASON_4WAY_HANDSHAKE_TIMEOUT:
     case WIFI_REASON_HANDSHAKE_TIMEOUT:
     case WIFI_REASON_MIC_FAILURE:
+        failed("Wrong password for " + ssid);
         return Result::WrongPassword;
     case WIFI_REASON_NO_AP_FOUND:
+        failed(ssid + " not found");
         return Result::NotFound;
+    case WIFI_REASON_NO_AP_FOUND_IN_RSSI_THRESHOLD:
+        failed(ssid + " too weak");
+        return Result::NotFound;
+    case WIFI_REASON_NO_AP_FOUND_W_COMPATIBLE_SECURITY:
+    case WIFI_REASON_NO_AP_FOUND_IN_AUTHMODE_THRESHOLD:
+        failed(ssid + ": unsupported security");
+        return Result::Failed;
+    case 0:
+        // No disconnection reported: it joined but got no address in time
+        failed("No address from " + ssid);
+        return Result::Failed;
+    case WIFI_REASON_BEACON_TIMEOUT:
+        failed("Lost " + ssid);
+        return Result::Failed;
     default:
+        failed(ssid + " refused (reason " + std::to_string(reason) + ")");
         return Result::Failed;
     }
 }
@@ -381,16 +419,20 @@ Wifi::Result Wifi::join(int timeoutMs, std::string *network)
 Wifi::Result Wifi::joinKnown(std::string &network, int timeoutMs)
 {
     std::vector<KnownNetwork> known = knownNetworks();
-    if (known.empty()) return Result::NotFound;
+    if (known.empty()) {
+        failed("No saved networks");
+        return Result::NotFound;
+    }
     // With one network known, the scan would only delay joining it.
     std::vector<Network> candidates;
+    lastFailure.clear(); // so a failed scan's reason stands
     if (known.size() == 1) candidates.push_back({known[0].ssid, 0, 0, false});
     else
         for (const Network &seen : scan())
             if (std::any_of(known.begin(), known.end(), [&](const KnownNetwork &k) { return k.ssid == seen.ssid; }))
                 candidates.push_back(seen);
     if (candidates.empty()) {
-        ESP_LOGI(TAG, "None of the %u known networks is in range", (unsigned)known.size());
+        if (lastFailure.empty()) failed("No saved network in range");
         return Result::NotFound;
     }
     // The strongest first; the first failure is the one reported.
@@ -490,6 +532,16 @@ bool Wifi::setClock(int timeoutMs, std::string &server)
     strftime(text, sizeof text, "%Y-%m-%d %H:%M:%S", gmtime(&now));
     ESP_LOGI(TAG, "The clock is set by %s: %s UTC", server.c_str(), text);
     return true;
+}
+
+std::string Wifi::failure()
+{
+    return lastFailure;
+}
+
+void Wifi::clearFailure()
+{
+    lastFailure.clear();
 }
 
 bool Wifi::clockKnown()

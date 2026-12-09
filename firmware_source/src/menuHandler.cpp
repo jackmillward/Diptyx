@@ -1685,7 +1685,10 @@ void MenuHandler::downloadBook(const Opds::Link &link, const std::string &title,
 std::string MenuHandler::wifiStatus()
 {
     std::string ssid, password;
-    if (!Wifi::online() || !savedNetworkShown(ssid, password)) return "Not connected";
+    if (!Wifi::online() || !savedNetworkShown(ssid, password)) {
+        std::string why = Wifi::failure();
+        return why.empty() ? "Not connected" : why;
+    }
     return "Connected to " + ssid;
 }
 
@@ -1703,6 +1706,7 @@ void MenuHandler::updateWifiShortcut()
                 stopWebTransfer();
                 stopCalibre();
                 Wifi::setOnline(false);
+                Wifi::clearFailure();
                 Wifi::stop();
                 updateWifiShortcut();
                 drawMenu();

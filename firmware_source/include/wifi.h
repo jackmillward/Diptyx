@@ -78,6 +78,11 @@ namespace Wifi {
     // Whether the clock holds the real time (kept through the last reset, or set by NTP
     // since), not only the lower bound restoreClock gives after the device was off.
     bool clockKnown();
+    // Why the last attempt to start the radio, scan, or join a network failed, short enough
+    // for a menu line, such as "Wrong password for keithp"; empty once a join succeeds.
+    std::string failure();
+    // Forget it, as when the reader chooses to disconnect, which is no failure.
+    void clearFailure();
     // The POSIX TZ rule of the time zone a network last gave by DHCP, as a rule (option
     // 100) or a time zone database name in TIME_ZONES (option 101), or an empty string.
     std::string networkTimeZone();
