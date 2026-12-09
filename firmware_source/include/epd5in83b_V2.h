@@ -117,7 +117,8 @@ public:
     int64_t DisplayPowerTimer = 0;
 
 private:
-    uint8_t *tmpBuf;
+    static const size_t SEND_CHUNK = 4096; // bytes of a frame sent to a panel at a time
+    uint8_t *tmpBuf;     // DMA memory for them
     gpio_num_t reset_pin;
     gpio_num_t dc_pin;
     gpio_num_t cs_pin;

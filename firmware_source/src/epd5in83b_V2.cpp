@@ -46,7 +46,9 @@ Epd::Epd() {
 
     width = EPD_WIDTH / 8;
     height = EPD_HEIGHT;
-    tmpBuf = (uint8_t *)heap_caps_malloc(width * height, MALLOC_CAP_DMA);
+    // A frame goes to a panel a chunk at a time through this, as a whole frame of DMA memory
+    // (38 KB of internal RAM, which Wi-Fi needs) was held for good.
+    tmpBuf = (uint8_t *)heap_caps_malloc(SEND_CHUNK, MALLOC_CAP_DMA);
 }
 
 void Epd::activateDisplay(bool isLeft)
@@ -439,39 +441,29 @@ void Epd::DisplayPicture(bool isLeft, const UBYTE *blackimage) {
     startedRefresh(isLeft, !isLeft, false, After::SleepOne);
 }
 
+// Send a frame, rotated half a turn for a flipped panel and inverted in dark mode, a chunk of
+// rows at a time through tmpBuf.
 void Epd::sendScreenBuffer(const unsigned char *screenBuffer, bool isFlipped)
 {
-    size_t bufSize = width * height; // total bytes
-
-
-    if(isFlipped)
-    {    
-        for (int j = 0; j < height; j++) {
-            for (int i = 0; i < width; i++) {
-                tmpBuf[i + j * width] = reverseByte(
-                    screenBuffer[(width - 1 - i) + (height - 1 - j) * width]
-                );
-            }
-        }
-    }
-    else
-    {
-        memcpy(tmpBuf,screenBuffer,bufSize);
-    }
-
-    if(Device::getInstance().deviceSettings.nightMode)
-    {
-        for (int j = 0; j < height; j++) {
-            for (int i = 0; i < width; i++) {
-                tmpBuf[i + j * width] = ~tmpBuf[i + j * width];
-            }
-        }
-    }
-
-    // Send the flipped buffer in one transaction
+    bool invert = Device::getInstance().deviceSettings.nightMode;
+    const int rowBytes = (int)width, rowCount = (int)height;
+    const int chunkRows = std::max(1, (int)SEND_CHUNK / rowBytes);
     DigitalWrite(dc_pin, 1);
-    SpiTransfer(tmpBuf,cs_pin,bufSize*4); 
-    SpiTransfer(tmpBuf+bufSize/2,cs_pin,bufSize*4);
+    for (int first = 0; first < rowCount; first += chunkRows) {
+        int rows = std::min(chunkRows, rowCount - first);
+        for (int r = 0; r < rows; r++) {
+            int j = first + r;
+            uint8_t *out = tmpBuf + r * rowBytes;
+            if (isFlipped) {
+                const unsigned char *in = screenBuffer + (rowCount - 1 - j) * rowBytes;
+                for (int i = 0; i < rowBytes; i++) out[i] = reverseByte(in[rowBytes - 1 - i]);
+            }
+            else memcpy(out, screenBuffer + j * rowBytes, rowBytes);
+            if (invert)
+                for (int i = 0; i < rowBytes; i++) out[i] = ~out[i];
+        }
+        SpiTransfer(tmpBuf, cs_pin, rows * rowBytes * 8); // length in bits
+    }
 }
 
 bool Epd::uiActive() const
