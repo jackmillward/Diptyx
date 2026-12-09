@@ -112,6 +112,26 @@ static void serveRebootNotice();
 // menus; before the main loop runs, the console task answers itself.
 static volatile bool screenRequested = false;
 static void printScreen();
+// A startup that hangs without a panic would hold the latch for good, as the task watchdog
+// only warns: if startup goes this long without progress (a step done, or a progress bar
+// moved), it aborts, for a core dump and a reset the count above takes. Waiting on the
+// reader (the USB question, storage access) does not count.
+#define STARTUP_STALL_US 120000000
+static esp_timer_handle_t startupDeadline;
+static const char *startupStep = "app_main";
+static void startupStuck(void *)
+{
+    ESP_LOGE("EPD_MAIN", "Startup made no progress for %d s after %s", STARTUP_STALL_US / 1000000, startupStep);
+    abort();
+}
+void Device::startupProgress()
+{
+    if (startupDeadline && !mainLoopRunning) esp_timer_restart(startupDeadline, STARTUP_STALL_US);
+}
+static void pauseStartupDeadline()
+{
+    if (startupDeadline) esp_timer_stop(startupDeadline);
+}
 // Internal RAM at each step of startup, which Wi-Fi needs about 50 KB of: the census of where it goes.
 // Each is kept too, as the first come before a host can read the console; "status" lists them.
 static struct { const char *where; unsigned free, largest; } memorySteps[16];
@@ -120,6 +140,8 @@ static void memoryCheckpoint(const char *where)
 {
     unsigned free = heap_caps_get_free_size(MALLOC_CAP_INTERNAL), largest = heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL);
     if (memoryStepCount < (int)(sizeof memorySteps / sizeof memorySteps[0])) memorySteps[memoryStepCount++] = {where, free, largest};
+    startupStep = where;
+    Device::startupProgress();
     ESP_LOGI("memory", "%s: internal %u free, largest %u", where, free, largest);
 }
 // How the main loop has slept since boot, which the console's "status" reports: light sleeps
@@ -309,6 +331,7 @@ void main_task(void *param) {
             if(esp_timer_get_time() - now> 1000000) //boot into storage access if the button is pressed for 1s
             {
                 notificationHandler->drawStorageAccessNotication();
+                pauseStartupDeadline(); // until the cable is unplugged, which restarts
                 Device::buzz();
                 //stop usb cdc and unmount sd card
                 tinyusb_console_deinit(TINYUSB_CDC_ACM_0);
@@ -402,6 +425,8 @@ void main_task(void *param) {
             notificationHandler->drawUSBQuery();
             ESP_LOGI(TAG, "USB question: pageleft charges, pageright connects"); // for a host pressing buttons
         }
+        // The reader may take any time to answer.
+        pauseStartupDeadline();
         // The question takes its answer from the presses queued after it is asked; none is
         // latched meanwhile.
         device.resetLatchTimeOut(INT32_MAX);
@@ -423,6 +448,7 @@ void main_task(void *param) {
                 answeredByHost = true;
             }
         }
+        Device::startupProgress();
         // The answer, and any presses made while it was asked, are not for the menus.
         device.clearQueuedButtons();
         device.clearButtonLatches();
@@ -533,6 +559,7 @@ void main_task(void *param) {
     if(device.deviceSettings.bluetooth) Bluetooth::start();
     memoryCheckpoint("main loop");
     mainLoopRunning = true;
+    pauseStartupDeadline();
     while(1) //this is the main interaction loop
     {
         // Record when the last actions finished, for key repeat. Once an action has finished
@@ -1812,6 +1839,10 @@ extern "C" void app_main(void)
 
 
     //start the app tasks
+    esp_timer_create_args_t stallArgs = {};
+    stallArgs.callback = startupStuck;
+    stallArgs.name = "startupDeadline";
+    if (esp_timer_create(&stallArgs, &startupDeadline) == ESP_OK) esp_timer_start_once(startupDeadline, STARTUP_STALL_US);
     memoryCheckpoint("before main task");
     // Stacks are internal RAM, which Wi-Fi needs. Laying out a book used at most 38.7 KB of
     // main_task's (the same in every book tried, however deeply nested), and buttonPoller 1.4 KB;

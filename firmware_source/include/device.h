@@ -191,6 +191,9 @@ public:
     // void turnOn() { state = State::Active; }
     // void turnOff() { state = State::Off; }
     // void resetSettings() { settings = Settings(); }
+    // Startup is still making progress (main.cpp's stall deadline starts over); called at
+    // each step of startup and as its progress bars move.
+    static void startupProgress();
     static void buzz() {
         if(!Device::getInstance().deviceSettings.buzzerEnabled) return;
         gpio_set_level(GPIO_NUM_47, 1);
