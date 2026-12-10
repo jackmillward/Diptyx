@@ -216,26 +216,36 @@ def png(path, rows):
                 + chunk(b"IDAT", zlib.compress(raw, 9)) + chunk(b"IEND", b""))
 
 
+# A pixel's level of ink, from its low and high planes' bits, drawn at the grays the panels
+# showed: white, light gray, dark gray, black.
+GRAYS = {(0, 0): 255, (0, 1): 170, (1, 0): 85, (1, 1): 0}
+
+
 def pages(log):
-    """Decode the FBDUMP lines' pages, returning {"L": rows, "R": rows} for those present."""
+    """Decode the FBDUMP lines' pages, returning {"L": rows, "R": rows} for those present:
+    in black and white, or in four levels when the firmware also sent the high planes (l, r)."""
     size = WIDTH * HEIGHT // 8
-    bufs = {"L": bytearray(size), "R": bytearray(size)}
+    bufs = {name: bytearray(size) for name in "LRlr"}
     seen = set()
+    gray = False   # FBDUMP GRAY: the high planes follow, blank where they send no lines
     for line in log.decode("ascii", "replace").splitlines():
         p = line.split()
+        if p == ["FBDUMP", "GRAY"]:
+            gray = True
         if len(p) == 4 and p[0] == "FBDUMP" and p[1] in bufs:
             offset, data = int(p[2]), bytes.fromhex(p[3])
             bufs[p[1]][offset:offset + len(data)] = data
             seen.add(p[1])
     out = {}
-    for name in sorted(seen):
-        buf = bufs[name]
+    for name in sorted(seen & {"L", "R"}):
+        low, high = bufs[name], bufs[name.lower()] if gray else bufs[name]
         rows = []
         for y in range(HEIGHT):
             row = bytearray(WIDTH)
             for x in range(WIDTH):
                 fx = WIDTH - 1 - x
-                row[x] = 0 if buf[y // 8 + fx * (HEIGHT // 8)] & (1 << (7 - y % 8)) else 255
+                at, bit = y // 8 + fx * (HEIGHT // 8), 1 << (7 - y % 8)
+                row[x] = GRAYS[(1 if low[at] & bit else 0, 1 if high[at] & bit else 0)]
             rows.append(row)
         out[name] = rows
     return out

@@ -170,3 +170,22 @@ def test_ports_found_on_each_system(monkeypatch, ports, console_port, files_port
     monkeypatch.setattr(console, "_interface", lambda tty: None)  # no sysfs
     assert console.find_port() == console_port
     assert console.find_files_port() == files_port
+
+
+def test_screen_dump_in_gray():
+    """A screen dump's high planes (l, r) give each pixel its level of ink: the pixel at the
+    page's top left corner (x 0, y 0) in each of the four levels, by its two planes' bits."""
+    from diptyx import console
+    width, height = console.WIDTH, console.HEIGHT
+    at, bit = 0 // 8 + (width - 1 - 0) * (height // 8), 1 << 7   # x 0, y 0
+    lines = []
+    for low, high, expected in ((0, 0, 255), (0, 1, 170), (1, 0, 85), (1, 1, 0)):
+        planes = {"L": bytearray(width * height // 8), "l": bytearray(width * height // 8)}
+        if low: planes["L"][at] |= bit
+        if high: planes["l"][at] |= bit
+        log = "FBDUMP GRAY\n" + "\n".join(f"FBDUMP {name} {at - at % 64:05d} {plane[at - at % 64:at - at % 64 + 64].hex()}"
+                                          for name, plane in planes.items() if any(plane)) + "\nFBDUMP END\n"
+        if not low:
+            log = f"FBDUMP L 00000 {'00' * 64}\n" + log
+        rows = console.pages(log.encode())["L"]
+        assert rows[0][0] == expected, (low, high, rows[0][0])

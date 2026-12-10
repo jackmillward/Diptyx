@@ -21,15 +21,18 @@
  */
 
 #include "debugDump.h"
+#include "frame.h"
 #include <stdio.h>
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "device.h"
 
+// A plane of a page: L and R the left and right pages in black and white (the low plane),
+// l and r their high planes when the panels show gray (frame.h).
 static void dumpFramebuffer(char panel, const unsigned char *framebuffer)
 {
     if (!framebuffer) return;
-    const int size = EPD_WIDTH * EPD_HEIGHT / 8;
+    const int size = PLANE_BYTES;
     for (int offset = 0; offset < size; offset += 64)
     {
         bool blank = true;
@@ -54,5 +57,9 @@ void dumpDisplayedScreens()
     Epd &epd = Device::getInstance().renderer->epd;
     dumpFramebuffer('L', epd.shown[true]);
     dumpFramebuffer('R', epd.shown[false]);
+    // In gray, the high planes too, after a line saying so, as a blank plane sends no lines.
+    if (epd.grayFrame(true) || epd.grayFrame(false)) printf("FBDUMP GRAY\n");
+    if (const unsigned char *left = epd.grayFrame(true)) dumpFramebuffer('l', left + PLANE_BYTES);
+    if (const unsigned char *right = epd.grayFrame(false)) dumpFramebuffer('r', right + PLANE_BYTES);
     printf("FBDUMP END\n");
 }
