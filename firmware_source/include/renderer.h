@@ -34,6 +34,8 @@ std::vector<int> decodeHtmlEntities(const std::vector<int>& input, bool keepSpac
 void decodeHtmlEntities(const std::vector<int>& input, std::vector<int>& output, bool keepSpaces = false, bool keepNewlines = false);
 
 
+struct Engraving;
+
 class Renderer {
 public:
     void init(void);
@@ -50,15 +52,12 @@ public:
     // A glyph's pixel at a level of ink over what is there: ink (color) darkens it to the
     // level, white text on black lightens it to the level's inverse.
     void inkLevel(int x, int y, int level, bool color);
-    // Draw a page-sized 1-bit image, given as rows from the top with the leftmost pixel in
-    // the high bit and 1 for black.
-    void drawBitmap(const uint8_t *bits);
-    // Draw a smaller bitmap, packed as the pages are, width by height pixels with its top
-    // left corner at x, top (y grows up the page).
-    void drawBitmap(const uint8_t *bits, int x, int top, int width, int height);
-    // Draw an inset engraving (INSET_WIDTH by INSET_HEIGHT, from engravings.h) centered on
-    // the page.
-    void drawInset(const uint8_t *bits);
+    // Draw a page-sized engraving (engravings.h).
+    void drawBitmap(const Engraving *engraving);
+    // Draw an engraving with its top left corner at x, top (y grows up the page).
+    void drawBitmap(const Engraving *engraving, int x, int top);
+    // Draw an inset engraving (INSET_WIDTH by INSET_HEIGHT) centered on the page.
+    void drawInset(const Engraving *engraving);
     // Returns the width in pixels of interface text drawn with drawString.
     int textWidth(const std::string &utf8String, bool bold = false, int size = 1);
     // Measure and draw interface text at a pixel size, placed by its baseline (y grows up

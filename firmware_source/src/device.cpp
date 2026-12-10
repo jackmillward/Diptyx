@@ -666,7 +666,7 @@ void Device::displayOffScreen(std::string message)
         struct stat st;
         bool custom = stat("/sdcard/idle_screen_left.jpg", &st) == 0 && stat("/sdcard/idle_screen_right.jpg", &st) == 0;
         const char *paths[] = {"/sdcard/idle_screen_left.jpg", "/sdcard/idle_screen_right.jpg"};
-        const uint8_t *engraving[] = {ENGRAVING_STANDBY_LEFT, ENGRAVING_STANDBY_RIGHT};
+        const Engraving *engraving[] = {ENGRAVING_STANDBY_LEFT, ENGRAVING_STANDBY_RIGHT};
         unsigned char *pages[] = {menuHandler->leftPageFrameBuffer, menuHandler->rightPageFrameBuffer};
         for (int side = 0; side < 2; side++) {
             renderer->framebuffer = pages[side];

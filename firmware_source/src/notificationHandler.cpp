@@ -248,7 +248,7 @@ void NotificationHandler::drawSplash()
 // pixels of choices. Returns the y of that room's top, with the renderer drawing on the
 // band's page. The notice is drawn into the menu's page buffers, which the menu or the book
 // redraws afterward, or into the reader's before the menu exists, early in startup.
-int NotificationHandler::drawSplashNotice(const uint8_t *left, const uint8_t *right,
+int NotificationHandler::drawSplashNotice(const Engraving *left, const Engraving *right,
                                           const std::vector<std::pair<std::string, bool>> &lines, int below,
                                           bool bandRight, bool centered)
 {

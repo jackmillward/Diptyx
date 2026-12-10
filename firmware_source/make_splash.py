@@ -72,9 +72,9 @@ scene, without the plate border, caption, or verse, and its tones are mapped to 
 shop's so that all of them dither alike. Each image is dithered (Floyd-Steinberg), which on
 the panel keeps more of its shading than thresholding, though thresholding keeps its lines
 crisper. --threshold NAME thresholds that image instead, for comparison. Each page is
-written as NAME_left.bin and NAME_right.bin, packed 1-bit rows (480 by 648 pixels, top
-row first, leftmost pixel in the high bit, 1 for black), which Renderer::drawBitmap
-draws.
+written as NAME_left.png and NAME_right.png, 1-bit grayscale PNGs (480 by 648 pixels),
+1 for white, which Renderer::drawBitmap draws; dithered as they are, they are about a tenth
+smaller than the bare bits.
 
     make_splash.py [--threshold NAME]...
 
@@ -83,6 +83,8 @@ It needs Pillow.
 
 import argparse
 import os
+import struct
+import zlib
 
 from PIL import Image
 
@@ -109,24 +111,27 @@ def pages(name):
                  for side in ("left", "right"))
 
 
+def write_png(output, width, height, depth, rows):
+    """Write a grayscale PNG of the given bit depth from its packed rows. Every row is
+    unfiltered: dithering leaves nothing for PNG's predictors, and with them the files are
+    larger (Pillow's choice made the apprentice half again the size of its bare bits)."""
+    def chunk(kind, data):
+        return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
+    raw = b"".join(b"\0" + row for row in rows)
+    with open(output, "wb") as f:
+        f.write(b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, depth, 0, 0, 0, 0))
+                + chunk(b"IDAT", zlib.compress(raw, 9)) + chunk(b"IEND", b""))
+    print(f"{os.path.basename(output)}: {os.path.getsize(output)} bytes")
+
+
 def convert(image, output, threshold, size=(WIDTH, HEIGHT)):
     width, height = size
     if image.size != size:
         image = image.resize(size, Image.LANCZOS)
-    if not threshold:
-        image = image.convert("1", dither=Image.Dither.FLOYDSTEINBERG).convert("L")
-    pixels = image.load()
-    data = bytearray()
-    for y in range(height):
-        for x0 in range(0, width, 8):
-            byte = 0
-            for bit in range(8):
-                if pixels[x0 + bit, y] < THRESHOLD:
-                    byte |= 0x80 >> bit
-            data.append(byte)
-    with open(output, "wb") as f:
-        f.write(data)
-    print(f"{os.path.basename(output)}: {len(data)} bytes")
+    if threshold:
+        image = image.point(lambda v: 255 if v >= THRESHOLD else 0)
+    bits = image.convert("1", dither=Image.Dither.NONE if threshold else Image.Dither.FLOYDSTEINBERG).tobytes()
+    write_png(output, width, height, 1, [bits[y * width // 8:(y + 1) * width // 8] for y in range(height)])
 
 
 def main():
@@ -137,13 +142,13 @@ def main():
     os.makedirs(OUTPUT, exist_ok=True)
     for name in IMAGES:
         for side, page in zip(("left", "right"), pages(name)):
-            convert(page, os.path.join(OUTPUT, f"{name}_{side}.bin"), name in args.threshold)
+            convert(page, os.path.join(OUTPUT, f"{name}_{side}.png"), name in args.threshold)
     for name, file in PAGES.items():
         page = Image.open(os.path.join(ART, file)).convert("L")
-        convert(page, os.path.join(OUTPUT, f"{name}.bin"), name in args.threshold)
+        convert(page, os.path.join(OUTPUT, f"{name}.png"), name in args.threshold)
     for name, file in INSETS.items():
         inset = Image.open(os.path.join(ART, file)).convert("L")
-        convert(inset, os.path.join(OUTPUT, f"{name}.bin"), name in args.threshold, inset.size)
+        convert(inset, os.path.join(OUTPUT, f"{name}.png"), name in args.threshold, inset.size)
 
 
 if __name__ == "__main__":

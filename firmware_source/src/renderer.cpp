@@ -9,6 +9,7 @@
 #include "esp_log.h"
 #include <string>
 #include <vector>
+#include <memory>
 #include <cstdint>
 #include <unordered_map>
 #include <cctype>
@@ -1000,23 +1001,53 @@ void Renderer::drawPaddedBox(int startx, int starty, int lengthx, int lengthy, i
     }
 }
 
-void Renderer::drawBitmap(const uint8_t *bits)
+void Renderer::drawBitmap(const Engraving *engraving)
 {
-    for (int row = 0; row < EPD_WIDTH; row++)
-        for (int x = 0; x < EPD_HEIGHT; x++)
-            drawPixel(x, EPD_WIDTH - 1 - row, bits[row * (EPD_HEIGHT / 8) + x / 8] & (0x80 >> (x % 8)));
+    drawBitmap(engraving, 0, EPD_WIDTH - 1);
 }
 
-void Renderer::drawBitmap(const uint8_t *bits, int x, int top, int width, int height)
+// Where an engraving's rows go as PNGdec decodes them.
+struct EngravingDraw {
+    Renderer *renderer;
+    int x, top;
+};
+
+static void drawEngravingRow(PNGDRAW *row)
 {
-    for (int row = 0; row < height; row++)
-        for (int column = 0; column < width; column++)
-            drawPixel(x + column, top - row, bits[row * (width / 8) + column / 8] & (0x80 >> (column % 8)));
+    auto *at = static_cast<EngravingDraw *>(row->pUser);
+    int depth = row->iBpp, perByte = 8 / depth, white = (1 << depth) - 1;
+    for (int column = 0; column < row->iWidth; column++) {
+        int shift = (perByte - 1 - column % perByte) * depth;
+        int sample = (row->pPixels[column / perByte] >> shift) & white;
+        // PNG gray runs from black (0) to white; levels from white (0) to black (3).
+        int level = (white - sample) * 3 / white;
+        int x = at->x + column, y = at->top - row->y;
+        if (level == 0 || level == 3) at->renderer->drawPixel(x, y, level == 3);
+        else at->renderer->drawLevel(x, y, level);
+    }
 }
 
-void Renderer::drawInset(const uint8_t *bits)
+void Renderer::drawBitmap(const Engraving *engraving, int x, int top)
 {
-    drawBitmap(bits, (EPD_HEIGHT - INSET_WIDTH) / 2, (EPD_WIDTH + INSET_HEIGHT) / 2, INSET_WIDTH, INSET_HEIGHT);
+    // The decoder holds its inflate window and buffers, about 50 KB, too much for a stack.
+    std::unique_ptr<PNG> png(new (std::nothrow) PNG);
+    if (!png) {
+        ESP_LOGE(TAG, "engraving: no memory for the decoder");
+        return;
+    }
+    int rc = png->openFLASH(const_cast<uint8_t *>(engraving->start), engraving->end - engraving->start, drawEngravingRow);
+    if (rc != PNG_SUCCESS) {
+        ESP_LOGE(TAG, "engraving: cannot open (%d)", rc);
+        return;
+    }
+    EngravingDraw at {this, x, top};
+    if (png->decode(&at, 0) != PNG_SUCCESS) ESP_LOGE(TAG, "engraving: decode failed (%d)", png->getLastError());
+    png->close();
+}
+
+void Renderer::drawInset(const Engraving *engraving)
+{
+    drawBitmap(engraving, (EPD_HEIGHT - INSET_WIDTH) / 2, (EPD_WIDTH + INSET_HEIGHT) / 2);
 }
 
 void Renderer::drawPixel(int x, int y, bool ink)

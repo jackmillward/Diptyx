@@ -24,42 +24,51 @@
 #include <stdint.h>
 
 // The engravings shown across both pages, or on one, embedded from src/images and named for their
-// prints (see make_splash.py). Each page is 480 by 648 pixels, for Renderer::drawBitmap.
-extern const uint8_t conspicilla_left_bin[] asm("_binary_conspicilla_left_bin_start");
-extern const uint8_t conspicilla_right_bin[] asm("_binary_conspicilla_right_bin_start");
-extern const uint8_t casse_left_bin[] asm("_binary_casse_left_bin_start");
-extern const uint8_t casse_right_bin[] asm("_binary_casse_right_bin_start");
-extern const uint8_t impressio_left_bin[] asm("_binary_impressio_left_bin_start");
-extern const uint8_t impressio_right_bin[] asm("_binary_impressio_right_bin_start");
-extern const uint8_t sculptura_left_bin[] asm("_binary_sculptura_left_bin_start");
-extern const uint8_t sculptura_right_bin[] asm("_binary_sculptura_right_bin_start");
-extern const uint8_t luyken_binder_left_bin[] asm("_binary_luyken_binder_left_bin_start");
-extern const uint8_t luyken_binder_right_bin[] asm("_binary_luyken_binder_right_bin_start");
-extern const uint8_t luyken_paper_left_bin[] asm("_binary_luyken_paper_left_bin_start");
-extern const uint8_t luyken_paper_right_bin[] asm("_binary_luyken_paper_right_bin_start");
-extern const uint8_t readers_bin[] asm("_binary_readers_bin_start");
-extern const uint8_t compositor_bin[] asm("_binary_compositor_bin_start");
-extern const uint8_t pressman_bin[] asm("_binary_pressman_bin_start");
-extern const uint8_t apprentice_bin[] asm("_binary_apprentice_bin_start");
+// prints (see make_splash.py): each a 1-bit grayscale PNG, a page of 480 by 648 pixels for
+// Renderer::drawBitmap, or an inset for Renderer::drawInset.
+struct Engraving {
+    const uint8_t *start, *end;
+};
+// (ESP-IDF names each embedded file NAME_png as well, so the engravings are engraving_NAME.)
+#define EMBEDDED_ENGRAVING(name) \
+    extern const uint8_t name##_png_start[] asm("_binary_" #name "_png_start"); \
+    extern const uint8_t name##_png_end[] asm("_binary_" #name "_png_end"); \
+    inline const Engraving engraving_##name = {name##_png_start, name##_png_end};
+EMBEDDED_ENGRAVING(conspicilla_left)
+EMBEDDED_ENGRAVING(conspicilla_right)
+EMBEDDED_ENGRAVING(casse_left)
+EMBEDDED_ENGRAVING(casse_right)
+EMBEDDED_ENGRAVING(impressio_left)
+EMBEDDED_ENGRAVING(impressio_right)
+EMBEDDED_ENGRAVING(sculptura_left)
+EMBEDDED_ENGRAVING(sculptura_right)
+EMBEDDED_ENGRAVING(luyken_binder_left)
+EMBEDDED_ENGRAVING(luyken_binder_right)
+EMBEDDED_ENGRAVING(luyken_paper_left)
+EMBEDDED_ENGRAVING(luyken_paper_right)
+EMBEDDED_ENGRAVING(readers)
+EMBEDDED_ENGRAVING(compositor)
+EMBEDDED_ENGRAVING(pressman)
+EMBEDDED_ENGRAVING(apprentice)
 // The insets on otherwise empty right pages, a third of the page each way.
 static const int INSET_WIDTH = 160, INSET_HEIGHT = 216;
 
 // Where each engraving is shown.
-#define ENGRAVING_LIBRARY_LEFT impressio_left_bin          // the boot splash, loading the library
-#define ENGRAVING_LIBRARY_RIGHT impressio_right_bin
-#define ENGRAVING_QUESTION_LEFT conspicilla_left_bin       // the USB question
-#define ENGRAVING_QUESTION_RIGHT conspicilla_right_bin
-#define ENGRAVING_TRANSFER_LEFT casse_left_bin             // file transfer and debug storage access
-#define ENGRAVING_TRANSFER_RIGHT casse_right_bin
-#define ENGRAVING_STANDBY_LEFT impressio_left_bin          // standby, without a picture on the card
-#define ENGRAVING_STANDBY_RIGHT impressio_right_bin
-#define ENGRAVING_BOOK_LEFT sculptura_left_bin             // opening and indexing a book
-#define ENGRAVING_BOOK_RIGHT sculptura_right_bin
-#define ENGRAVING_POWER_OFF_LEFT luyken_binder_left_bin    // turning off
-#define ENGRAVING_POWER_OFF_RIGHT luyken_binder_right_bin
-#define ENGRAVING_ERROR_LEFT luyken_paper_left_bin         // errors: a book that fails, no SD card
-#define ENGRAVING_ERROR_RIGHT luyken_paper_right_bin
-#define ENGRAVING_MENU_INSET readers_bin                   // the readers, on a menu's empty right page
-#define ENGRAVING_LIBRARY_INSET compositor_bin             // the compositor, beside the library and its folders
-#define ENGRAVING_SETTINGS_INSET pressman_bin              // the pressman, beside the settings
-#define ENGRAVING_NOTICE_INSET apprentice_bin              // the apprentice, beside a notice on the left page
+#define ENGRAVING_LIBRARY_LEFT &engraving_impressio_left          // the boot splash, loading the library
+#define ENGRAVING_LIBRARY_RIGHT &engraving_impressio_right
+#define ENGRAVING_QUESTION_LEFT &engraving_conspicilla_left       // the USB question
+#define ENGRAVING_QUESTION_RIGHT &engraving_conspicilla_right
+#define ENGRAVING_TRANSFER_LEFT &engraving_casse_left             // file transfer and debug storage access
+#define ENGRAVING_TRANSFER_RIGHT &engraving_casse_right
+#define ENGRAVING_STANDBY_LEFT &engraving_impressio_left          // standby, without a picture on the card
+#define ENGRAVING_STANDBY_RIGHT &engraving_impressio_right
+#define ENGRAVING_BOOK_LEFT &engraving_sculptura_left             // opening and indexing a book
+#define ENGRAVING_BOOK_RIGHT &engraving_sculptura_right
+#define ENGRAVING_POWER_OFF_LEFT &engraving_luyken_binder_left    // turning off
+#define ENGRAVING_POWER_OFF_RIGHT &engraving_luyken_binder_right
+#define ENGRAVING_ERROR_LEFT &engraving_luyken_paper_left         // errors: a book that fails, no SD card
+#define ENGRAVING_ERROR_RIGHT &engraving_luyken_paper_right
+#define ENGRAVING_MENU_INSET &engraving_readers                   // the readers, on a menu's empty right page
+#define ENGRAVING_LIBRARY_INSET &engraving_compositor             // the compositor, beside the library and its folders
+#define ENGRAVING_SETTINGS_INSET &engraving_pressman              // the pressman, beside the settings
+#define ENGRAVING_NOTICE_INSET &engraving_apprentice              // the apprentice, beside a notice on the left page

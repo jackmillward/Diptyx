@@ -38,7 +38,7 @@ class NotificationHandler
         void drawStorageAccessNotication();
         void drawFileTransferNotification(bool cabled = true);
         void drawPowerOffNotification();
-        int drawSplashNotice(const uint8_t *left, const uint8_t *right,
+        int drawSplashNotice(const Engraving *left, const Engraving *right,
                              const std::vector<std::pair<std::string, bool>> &lines, int below,
                              bool bandRight = false, bool centered = false);
         void showSplashNotice(bool full = false);
@@ -56,7 +56,7 @@ class NotificationHandler
         // The engraving last shown and the display update count after it, so a notice over
         // the same engraving redraws only its band. shownBandTop is the top of that band, and
         // redrawTop the top of the area to redraw.
-        const uint8_t *shownArt = nullptr;
+        const Engraving *shownArt = nullptr;
         unsigned shownUpdates = 0;
         int shownBandTop = 0, redrawTop = 0;
         bool bandOnly = false;

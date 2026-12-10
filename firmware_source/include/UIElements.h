@@ -127,7 +127,7 @@ class MenuElement : public UIElement {
     int pageStart = -1; // the first item on the page last drawn
     int pageEnd = -1;   // and the one after its last
     std::vector<int> pageStarts; // the first item of each page or spread, up to the one last drawn
-    const uint8_t *inset = ENGRAVING_MENU_INSET; // the engraving on an otherwise empty right page
+    const Engraving *inset = ENGRAVING_MENU_INSET; // the engraving on an otherwise empty right page
     private:
 
 };
