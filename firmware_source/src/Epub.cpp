@@ -936,7 +936,9 @@ const std::vector<size_t> &EpubParser::chapterSizes()
     {
         std::vector<std::string> paths;
         for(int i=0;i<get_spine_items_count();i++) paths.push_back(normalise_path(get_spine_item(i)));
-        m_chapterSizes = ZipFile(m_path.c_str()).file_sizes(paths);
+        // Through the archive held open: the book's name may hold a new file, written over the
+        // open book by a host (Ninep::replaced).
+        m_chapterSizes = zip.file_sizes(paths);
         m_chapterSizes.resize(get_spine_items_count(), 0);
     }
     return m_chapterSizes;

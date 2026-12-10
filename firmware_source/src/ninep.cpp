@@ -111,10 +111,45 @@ static volatile int64_t lastRequestTime = 0;
 static volatile bool isAttached = false;
 static volatile bool holdsFiles = false;     // whether the session has any fid open
 
+const char *const Ninep::REPLACED_COPY = "/sdcard/book_data/replaced-open-book";
+static std::string replacedPath;
+
+// The open book's file, which a host may not change under the reader: once it has been moved
+// aside, the name holds a new file, which it may.
 static bool isProtected(const std::string &path)
 {
     std::lock_guard<std::mutex> guard(lock);
-    return !protectedPath.empty() && strcasecmp(path.c_str(), protectedPath.c_str()) == 0;
+    return !protectedPath.empty() && strcasecmp(path.c_str(), protectedPath.c_str()) == 0 &&
+           strcasecmp(path.c_str(), replacedPath.c_str()) != 0;
+}
+
+// Writing over the open book moves it aside first. FatFs's open file follows its clusters,
+// not its name (and FF_FS_LOCK is 0, so an open file may be renamed), so the reader goes on
+// reading it; the main loop reopens the book once the new file is written.
+static bool moveAside(const std::string &path)
+{
+    unlink(Ninep::REPLACED_COPY);
+    if (rename(path.c_str(), Ninep::REPLACED_COPY) != 0) {
+        ESP_LOGW(TAG, "could not move the open book aside: %s", strerror(errno));
+        return false;
+    }
+    std::lock_guard<std::mutex> guard(lock);
+    replacedPath = path;
+    ESP_LOGI(TAG, "moved the open book aside to be replaced: %s", path.c_str());
+    return true;
+}
+
+std::string Ninep::replaced()
+{
+    std::lock_guard<std::mutex> guard(lock);
+    return replacedPath;
+}
+
+void Ninep::replacedDone()
+{
+    unlink(REPLACED_COPY);
+    std::lock_guard<std::mutex> guard(lock);
+    replacedPath.clear();
 }
 
 static bool isBook(const std::string &path)
@@ -684,9 +719,14 @@ static void handle(In &in, Out &o, uint8_t type, uint16_t tag)
         uint64_t mtime = in.u64(); in.u64();
         if (!f) return fail(L_EBADF);
         if (!in.ok) return fail(L_EPROTO);
-        if ((valid & 0x8) || (valid & 0x20)) {
-            if (isProtected(f->path)) return fail(L_EBUSY);
+        // Truncating the open book moves it aside, as writing over it does; its times alone
+        // stay as they are.
+        bool moved = false;
+        if (isProtected(f->path)) {
+            if (!(valid & 0x8) && (valid & 0x20)) return fail(L_EBUSY);
+            if ((valid & 0x8) && !(moved = moveAside(f->path))) return fail(L_EBUSY);
         }
+        if (moved) close(open(f->path.c_str(), O_WRONLY | O_CREAT, 0644));   // the name's new file
         if (valid & 0x8) {
             int fd = openFd(f->path);
             if ((fd >= 0 ? ftruncate(fd, size) : truncate(f->path.c_str(), size)) != 0)
@@ -715,8 +755,9 @@ static void handle(In &in, Out &o, uint8_t type, uint16_t tag)
             f->dirOffset = 0;
             f->hasPending = false;
         } else {
-            if (writes(flags) && isProtected(f->path)) return fail(L_EBUSY);
-            f->fd = open(f->path.c_str(), localFlags(flags) & ~(O_CREAT | O_EXCL));
+            bool moved = false;
+            if (writes(flags) && isProtected(f->path) && !(moved = moveAside(f->path))) return fail(L_EBUSY);
+            f->fd = open(f->path.c_str(), (localFlags(flags) & ~(O_CREAT | O_EXCL)) | (moved ? O_CREAT : 0), 0644);
             if (f->fd < 0) return fail(linuxErrno(errno));
             if (flags & 01000) f->wrote = true;
         }
@@ -735,7 +776,7 @@ static void handle(In &in, Out &o, uint8_t type, uint16_t tag)
         if (!f->isDir || f->fd >= 0 || f->dir) return fail(L_EINVAL);
         if (!visible(f->path, name.c_str())) return fail(L_EACCES);
         std::string path = f->path + "/" + name;
-        if (isProtected(path)) return fail(L_EBUSY);
+        if (isProtected(path) && !moveAside(path)) return fail(L_EBUSY);
         int fd = open(path.c_str(), localFlags(flags) | O_CREAT, 0644);
         if (fd < 0) return fail(linuxErrno(errno));
         struct stat st;
@@ -937,8 +978,8 @@ static void handle(In &in, Out &o, uint8_t type, uint16_t tag)
             to = nd->path + "/" + newname;
         }
         if (!in.ok) return fail(L_EPROTO);
-        if (isProtected(from) || isProtected(to) || openFd(from) >= 0 || openFd(to) >= 0)
-            return fail(L_EBUSY);
+        if (isProtected(from) || openFd(from) >= 0 || openFd(to) >= 0) return fail(L_EBUSY);
+        if (isProtected(to) && !moveAside(to)) return fail(L_EBUSY);
         struct stat st;
         if (!describe(from, st)) return fail(linuxErrno(errno));
         bool dir = S_ISDIR(st.st_mode);

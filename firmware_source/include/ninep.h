@@ -52,6 +52,13 @@ namespace Ninep {
     std::vector<Change> takeChanges();
     // Whether fonts were added to or deleted from the card's fonts folder since the last call.
     bool takeFontsChanged();
-    // The book that may not be replaced or deleted, as it is open.
+    // The book that is open: it may not be deleted or renamed, and a write over it moves it
+    // aside first (replaced).
     void protect(const std::string &path);
+    // The open book, written over by a host: it was moved to REPLACED_COPY, where the reader
+    // goes on reading it, until the main loop reopens the book from its new file and calls
+    // replacedDone, which deletes the copy. Empty when none is.
+    std::string replaced();
+    void replacedDone();
+    extern const char *const REPLACED_COPY;
 }

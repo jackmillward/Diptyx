@@ -516,6 +516,7 @@ void main_task(void *param) {
     // The card is served over USB from here on, but the main loop names the open book only
     // once it runs; until then, the book the device will reopen is kept from being written.
     Ninep::protect(device.activeBookPath);
+    unlink(Ninep::REPLACED_COPY);   // an open book replaced before a crash or a pulled cable
     device.initADC();
     device.loadSettings();
     device.applyMenuFont();
@@ -977,15 +978,35 @@ void main_task(void *param) {
             // gone again, replaced and then deleted, say, is removed rather than read.
             std::map<std::string, bool> removed;
             for(auto &change : libraryChanges) removed[change.path] = change.removed;
+            // The open book, written over by a host and now in place: it is opened again from
+            // its new file, at the same place, once the library has it.
+            std::string replaced = Ninep::replaced();
+            bool reopen = false;
             for(auto &[path, gone] : removed)
             {
                 struct stat st;
                 if(gone || stat(path.c_str(), &st) != 0) bookHandler->removeBook(path);
-                else bookHandler->addBook(path);
+                else
+                {
+                    bookHandler->addBook(path);
+                    if(path == replaced) reopen = true;
+                }
             }
             libraryChanges.clear();
             bookHandler->organize();
             menuHandler->layoutLibraryMenu();
+            if(reopen)
+            {
+                Book *book = bookHandler->findBookByPath(replaced);
+                bool reading = device.state==Device::State::Reading && reader->book && reader->book->path == replaced;
+                ESP_LOGI(TAG, "The open book was replaced: %s%s", replaced.c_str(), reading ? ", opening it again" : "");
+                if(reading && book)
+                {
+                    device.saveAppState();
+                    menuHandler->openBook(book);   // the old file is let go here
+                }
+                Ninep::replacedDone();
+            }
             if(WebServer::running()) WebServer::publishLibrary(menuHandler->libraryJson());
             if(Calibre::running()) menuHandler->publishCardToCalibre();
             readyOwed = true;
