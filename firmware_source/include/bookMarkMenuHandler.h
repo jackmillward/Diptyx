@@ -59,9 +59,14 @@ class BookMarkMenuHandler
 
 
         void drawMenu();
-        // Move through the chapter or bookmark list, wrapping around at either end. A press
-        // moves one item, a held button more, and a double press a tenth of the list.
+        // Move through the chapter or bookmark list, which reads downward to the bar below
+        // it: direction 1 is down, to later items and then the bar, -1 up; it wraps around.
+        // A press moves one item, a held button more, and a double press a tenth of the list.
         void moveVertical(int direction, gpio_num_t pin);
+        // The first item the list shows, kept as the selection moves; -1 until it is drawn,
+        // when it is centered on the selection.
+        int listFirst = -1;
+        MenuElementID listShown = MenuElementID::Return;
 
         Renderer *renderer;
         Book *book;

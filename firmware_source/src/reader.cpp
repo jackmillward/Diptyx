@@ -477,7 +477,7 @@ void Reader::upButtonAction()
     }
     else if(state==State::BookMarkMenu)
     {
-        bookMarkMenuHandler->moveVertical(1, ARROW_UP_BUTTON);
+        bookMarkMenuHandler->moveVertical(-1, ARROW_UP_BUTTON);
         doWhileListening([&]() {bookMarkMenuHandler->drawMenu();});
     }
 }
@@ -499,7 +499,7 @@ void Reader::downButtonAction()
         // bookMarkMenuHandler->drawMenu();
         if(bookMarkMenuHandler->menuElements[bookMarkMenuHandler->currentMenuElementIndex].ID==BookMarkMenuHandler::MenuElementID::GotoChapter || bookMarkMenuHandler->menuElements[bookMarkMenuHandler->currentMenuElementIndex].ID==BookMarkMenuHandler::MenuElementID::GotoMark)
         {
-            bookMarkMenuHandler->moveVertical(-1, ARROW_DOWN_BUTTON);
+            bookMarkMenuHandler->moveVertical(1, ARROW_DOWN_BUTTON);
             doWhileListening([&]() {bookMarkMenuHandler->drawMenu();});
         }
         else
