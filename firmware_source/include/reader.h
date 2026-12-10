@@ -40,6 +40,11 @@ public:
     State state = State::Reading;
 
     bool imagePreviouslyPresent = false;
+    bool pictureRefresh() const;
+    bool needsPictureRefresh() const;
+    // In gray, a full update arriving at large pictures as well as leaving them (console
+    // "graypictures entry|exit").
+    static inline bool grayPictureEntry = false;
 
     //int currentPage = 0;
     int currentChapter = 0;

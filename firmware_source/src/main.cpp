@@ -2050,6 +2050,12 @@ static void cdcReceived(int itf, cdcacm_event_t *event)
                     continue;
                 }
             }
+            if(strcmp(line, "graypictures entry") == 0 || strcmp(line, "graypictures exit") == 0)
+            {
+                Reader::grayPictureEntry = line[14] == 'n';
+                printf("graypictures: %s\n", Reader::grayPictureEntry ? "entry and exit" : "exit");
+                continue;
+            }
             if(strcmp(line, "gray redraw") == 0)
             {
                 grayRedrawRequested = true;

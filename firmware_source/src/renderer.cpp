@@ -1247,6 +1247,7 @@ void Renderer::drawImage(Image& image,int startX, int startY)
     int w = image.imageWidth;
     int h = image.imageHeight;
     if (w >= EPD_HEIGHT && h >= EPD_WIDTH) fullBleed.insert(this->framebuffer);
+    imagePixels += (long)w * h;
     std::vector<uint8_t> pixels = image.imageData;
     for(int x=0;x<w;x++)
     {

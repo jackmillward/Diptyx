@@ -111,6 +111,7 @@ bool TxtParser::renderPageToBuffers(int pageNumber, unsigned char *leftScreenBuf
         //pageElementIndex[pageCacheIndex] = parser->currentElementIndex;
         pageChapterIndex[pageCacheIndex] = this->currentLineIndex;
         pageImagePresent[pageCacheIndex] = false;
+        pageImagePixels[pageCacheIndex] = 0;
         delete[] content;
         return true;
     }

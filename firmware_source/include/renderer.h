@@ -45,6 +45,7 @@ public:
     void drawPixel(int x, int y, bool ink);
     // A pixel at a level of ink: 0 white, 1 light gray, 2 dark gray, 3 black (frame.h).
     void drawLevel(int x, int y, int level);
+    long imagePixels = 0; // picture pixels drawn, counted per spread by the parsers
     int levelAt(int x, int y) const;
     // A glyph's pixel at a level of ink over what is there: ink (color) darkens it to the
     // level, white text on black lightens it to the level's inverse.

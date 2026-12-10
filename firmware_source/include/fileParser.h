@@ -39,6 +39,8 @@ public:
     std::vector <int> pageChapterIndex {0,0,0};
     std::vector <int> pageElementIndex {0,0,0};
     std::vector <bool> pageImagePresent {false,false,false};
+    // The picture pixels each spread draws, to tell a picture page from a decoration.
+    std::vector <long> pageImagePixels {0,0,0};
     // Where each spread's right page begins, as a text node of its chapter and a character
     // in that node. The element is -1 when the right page has no text.
     std::vector <int> pageRightElement {-1,-1,-1};

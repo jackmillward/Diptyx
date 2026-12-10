@@ -147,13 +147,33 @@ void Reader::refreshStatus()
     renderer->epd.idleRefreshPending = owed;
 }
 
+// Whether the shown spread's pictures call for a full update, as they and the spread before
+// them are compared: in black and white, any picture (partial updates ghost over dither);
+// in gray, pictures covering a quarter of a page or more, as a turn leaves a faint ghost of
+// a large picture, but small ones, such as initials and ornaments, turn cleanly.
+bool Reader::pictureRefresh() const
+{
+    if (!renderer->epd.grayActive()) return fileParser->pageImagePresent[1];
+    return fileParser->pageImagePixels[1] * 4 >= (long)EPD_WIDTH * EPD_HEIGHT;
+}
+
+// Whether this update is to be full for pictures: arriving at a spread with large pictures, or
+// leaving one; in gray, with grayPictureEntry off, only leaving one (the turn clears what came
+// before well enough; only a large picture leaves a ghost).
+bool Reader::needsPictureRefresh() const
+{
+    bool now = pictureRefresh();
+    if (renderer->epd.grayActive() && !grayPictureEntry) return imagePreviouslyPresent;
+    return imagePreviouslyPresent != now || now;
+}
+
 void Reader::openPage()
 {
     Device::getInstance().clearButtonLatches();
     Device::getInstance().setLatchTimeOut(100000);
     renderPages(leftPageFrameBuffer, rightPageFrameBuffer,1);
-    if((imagePreviouslyPresent!=fileParser->pageImagePresent[1]) || fileParser->pageImagePresent[1]) renderer->epd.forceRefresh();
-    imagePreviouslyPresent=fileParser->pageImagePresent[1];
+    if(needsPictureRefresh()) renderer->epd.forceRefresh();
+    imagePreviouslyPresent=pictureRefresh();
     if(!fileParser->blockPageOverlay()) renderer->drawBattery(rightPageFrameBuffer,Device::getInstance().getBatteryPercentage());
     this->renderer->epd.DisplayPictureBoth(
         leftPageFrameBuffer,
@@ -226,10 +246,11 @@ void Reader::nextPage()
     std::rotate(fileParser->pageChapterIndex.begin(), fileParser->pageChapterIndex.begin() + 1, fileParser->pageChapterIndex.end());
     std::rotate(fileParser->pageElementIndex.begin(), fileParser->pageElementIndex.begin() + 1, fileParser->pageElementIndex.end());
     std::rotate(fileParser->pageImagePresent.begin(), fileParser->pageImagePresent.begin() + 1, fileParser->pageImagePresent.end());
+    std::rotate(fileParser->pageImagePixels.begin(), fileParser->pageImagePixels.begin() + 1, fileParser->pageImagePixels.end());
     std::rotate(fileParser->pageRightElement.begin(), fileParser->pageRightElement.begin() + 1, fileParser->pageRightElement.end());
     std::rotate(fileParser->pageRightOffset.begin(), fileParser->pageRightOffset.begin() + 1, fileParser->pageRightOffset.end());
     std::rotate(fileParser->pageRightForced.begin(), fileParser->pageRightForced.begin() + 1, fileParser->pageRightForced.end());
-    if((imagePreviouslyPresent!=fileParser->pageImagePresent[1]) || fileParser->pageImagePresent[1]) 
+    if(needsPictureRefresh()) 
     {
         if(Device::getInstance().deviceSettings.smartImageDetect)
         {
@@ -244,7 +265,7 @@ void Reader::nextPage()
             renderer->epd.forceRefresh();
         }
     }
-    imagePreviouslyPresent=fileParser->pageImagePresent[1];
+    imagePreviouslyPresent=pictureRefresh();
 
     this->renderer->epd.DisplayPictureBoth(
         leftPageFrameBufferNext,
@@ -286,11 +307,12 @@ void Reader::prevPage()
         std::rotate(fileParser->pageChapterIndex.begin(), fileParser->pageChapterIndex.begin() + 2, fileParser->pageChapterIndex.end());
         std::rotate(fileParser->pageElementIndex.begin(), fileParser->pageElementIndex.begin() + 2, fileParser->pageElementIndex.end());
         std::rotate(fileParser->pageImagePresent.begin(), fileParser->pageImagePresent.begin() + 2, fileParser->pageImagePresent.end());
+        std::rotate(fileParser->pageImagePixels.begin(), fileParser->pageImagePixels.begin() + 2, fileParser->pageImagePixels.end());
         std::rotate(fileParser->pageRightElement.begin(), fileParser->pageRightElement.begin() + 2, fileParser->pageRightElement.end());
         std::rotate(fileParser->pageRightOffset.begin(), fileParser->pageRightOffset.begin() + 2, fileParser->pageRightOffset.end());
         std::rotate(fileParser->pageRightForced.begin(), fileParser->pageRightForced.begin() + 2, fileParser->pageRightForced.end());
         
-        if((imagePreviouslyPresent!=fileParser->pageImagePresent[1]) || fileParser->pageImagePresent[1]) 
+        if(needsPictureRefresh()) 
         {
             if(Device::getInstance().deviceSettings.smartImageDetect)
             {
@@ -305,7 +327,7 @@ void Reader::prevPage()
                 renderer->epd.forceRefresh();
             } 
         }
-        imagePreviouslyPresent=fileParser->pageImagePresent[1];
+        imagePreviouslyPresent=pictureRefresh();
 
         this->renderer->epd.DisplayPictureBoth(
             leftPageFrameBufferPrevious,
