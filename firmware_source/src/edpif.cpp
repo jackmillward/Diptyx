@@ -1,15 +1,40 @@
 #include "epdif.h"
 #include "esp_log.h"
+#include "esp_heap_caps.h"
+#include <string.h>
+#include <algorithm>
 
 spi_device_handle_t EpdIf::spi_handle;
 bool EpdIf::SPIactive = false;
 bool EpdIf::panelsOff = false;
+std::vector<uint8_t> *EpdIf::job = nullptr;
+TaskHandle_t EpdIf::displayTask = nullptr;
+void (*EpdIf::waitHook)(gpio_num_t, gpio_num_t, int) = nullptr;
+
+// A recorded job is a list of operations, each an opcode and its arguments.
+enum : uint8_t { OP_WRITE, OP_BYTE, OP_BLOCK, OP_DELAY, OP_WAIT, OP_INIT, OP_SHUTDOWN };
+
+bool EpdIf::recording()
+{
+    return job && xTaskGetCurrentTaskHandle() != displayTask;
+}
+
+static void put32(std::vector<uint8_t> &ops, uint32_t v)
+{
+    for (int i = 0; i < 4; i++) ops.push_back(v >> (8 * i));
+}
+
+static uint32_t get32(const uint8_t *p)
+{
+    return p[0] | p[1] << 8 | p[2] << 16 | (uint32_t)p[3] << 24;
+}
 
 EpdIf::EpdIf() {}
 
 EpdIf::~EpdIf() {}
 
 void EpdIf::DigitalWrite(gpio_num_t pin, int value) {
+    if (recording()) { job->insert(job->end(), {OP_WRITE, (uint8_t)pin, (uint8_t)value}); return; }
     gpio_set_level(pin, value);
 }
 
@@ -19,10 +44,12 @@ int EpdIf::DigitalRead(gpio_num_t pin) {
 }
 
 void EpdIf::DelayMs(unsigned int delaytime) {
+    if (recording()) { job->push_back(OP_DELAY); put32(*job, delaytime); return; }
     vTaskDelay(delaytime / portTICK_PERIOD_MS);
 }
 
 void EpdIf::SpiTransfer(uint8_t data,gpio_num_t cs_pin) {
+    if (recording()) { job->insert(job->end(), {OP_BYTE, (uint8_t)cs_pin, data}); return; }
     if (panelsOff) return;
     spi_transaction_t t = {};
     t.length = 8;
@@ -33,6 +60,12 @@ void EpdIf::SpiTransfer(uint8_t data,gpio_num_t cs_pin) {
 }
 
 void EpdIf::SpiTransfer(const unsigned char *data,gpio_num_t cs_pin,int length) {
+    if (recording()) {
+        job->insert(job->end(), {OP_BLOCK, (uint8_t)cs_pin});
+        put32(*job, length);
+        job->insert(job->end(), data, data + (length + 7) / 8);
+        return;
+    }
     if (panelsOff) return;
     spi_transaction_t t = {};
     t.length = length;
@@ -44,6 +77,7 @@ void EpdIf::SpiTransfer(const unsigned char *data,gpio_num_t cs_pin,int length) 
 
 
 int EpdIf::initSPI(void) {
+    if (recording()) { job->push_back(OP_INIT); return 0; }
     if(!SPIactive)
     {
         esp_err_t ret;
@@ -111,6 +145,7 @@ int EpdIf::initSPI(void) {
 
 void EpdIf::shutDownSPI()
 {
+    if (recording()) { job->push_back(OP_SHUTDOWN); return; }
     if(SPIactive)
     {
         if (spi_handle) {
@@ -132,5 +167,41 @@ void EpdIf::shutDownSPI()
         gpio_reset_pin(DC_PIN_RIGHT);
         gpio_reset_pin(CS_PIN_RIGHT);
         SPIactive = false;
+    }
+}
+void EpdIf::recordWait(gpio_num_t first, gpio_num_t second, int blinks)
+{
+    job->insert(job->end(), {OP_WAIT, (uint8_t)first, (uint8_t)second, (uint8_t)blinks});
+}
+
+// Do a recorded job, in the display task. Blocks go out through a DMA buffer of their own,
+// as the recording is in PSRAM.
+void EpdIf::runJob(const std::vector<uint8_t> &ops)
+{
+    static const size_t CHUNK = 4096;
+    static uint8_t *dma = (uint8_t *)heap_caps_malloc(CHUNK, MALLOC_CAP_DMA);
+    const uint8_t *p = ops.data(), *end = p + ops.size();
+    while (p < end) {
+        switch (*p++) {
+        case OP_WRITE: DigitalWrite((gpio_num_t)p[0], p[1]); p += 2; break;
+        case OP_BYTE: SpiTransfer(p[1], (gpio_num_t)p[0]); p += 2; break;
+        case OP_BLOCK: {
+            gpio_num_t cs = (gpio_num_t)p[0];
+            uint32_t bits = get32(p + 1);
+            p += 5;
+            for (uint32_t done = 0; done < bits; ) {
+                uint32_t n = std::min<uint32_t>(bits - done, CHUNK * 8);
+                memcpy(dma, p + done / 8, (n + 7) / 8);
+                SpiTransfer(dma, cs, n);
+                done += n;
+            }
+            p += (bits + 7) / 8;
+            break;
+        }
+        case OP_DELAY: DelayMs(get32(p)); p += 4; break;
+        case OP_WAIT: waitHook((gpio_num_t)(int8_t)p[0], (gpio_num_t)(int8_t)p[1], p[2]); p += 3; break;
+        case OP_INIT: initSPI(); break;
+        case OP_SHUTDOWN: shutDownSPI(); break;
+        }
     }
 }

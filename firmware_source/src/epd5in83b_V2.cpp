@@ -6,6 +6,15 @@
 #include "esp_log.h"
 #include "esp_timer.h"
 #include "device.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/semphr.h"
+
+// The display task (beginJob): every update is recorded by the code that asks for it, then done
+// here while that code goes on, so the panels' waits overlap with drawing the next pages.
+static std::vector<uint8_t> jobOps;
+static SemaphoreHandle_t jobReady, jobDone;
+static bool jobInFlight = false;
+static int jobDepth = 0;
 
 static const char *TAG = "EPD";
 // What partial updates must change before the interface cleans up as it goes idle: a
@@ -51,6 +60,75 @@ Epd::Epd() {
     tmpBuf = (uint8_t *)heap_caps_malloc(SEND_CHUNK, MALLOC_CAP_DMA);
 }
 
+// A busy wait, for one panel or both (second is GPIO_NUM_NC for one); after 100 s the
+// panels are taken to be stuck, and the device restarts after blinking `blinks` times.
+static void waitIdle(gpio_num_t first, gpio_num_t second, int blinks)
+{
+    ESP_LOGI(TAG, "%s", second == GPIO_NUM_NC ? "e-Paper busy..." : "e-Papers busy...");
+    int idleTimer = 0;
+    while (!(EpdIf::DigitalRead(first) == 1 && (second == GPIO_NUM_NC || EpdIf::DigitalRead(second) == 1))) {
+        EpdIf::DelayMs(20);
+        idleTimer += 20;
+        if (idleTimer > 100000) {
+            Device::getInstance().errorBlinkLED(blinks);
+            esp_restart();
+        }
+    }
+    if (second != GPIO_NUM_NC) EpdIf::DelayMs(20);
+    ESP_LOGI(TAG, "%s", second == GPIO_NUM_NC ? "e-Paper ready." : "e-Papers ready.");
+}
+
+// Start recording a display job, after the one before has been done, so what the update
+// decides from (what is shown, the panels' state) is settled. Jobs nest: the outermost
+// beginJob and endJob bound the job.
+void Epd::beginJob()
+{
+    if (xTaskGetCurrentTaskHandle() == EpdIf::displayTask) return;
+    if (jobDepth++ > 0) return;
+    waitJobs();
+    jobOps.clear();
+    EpdIf::job = &jobOps;
+}
+
+// Hand the job recorded to the display task, which does it while the caller goes on.
+void Epd::endJob()
+{
+    if (xTaskGetCurrentTaskHandle() == EpdIf::displayTask) return;
+    if (--jobDepth > 0) return;
+    EpdIf::job = nullptr;
+    if (jobOps.empty()) return;
+    if (!jobReady) {
+        EpdIf::waitHook = waitIdle;
+        jobReady = xSemaphoreCreateBinary();
+        jobDone = xSemaphoreCreateBinary();
+        if (!jobReady || !jobDone ||
+            xTaskCreate([](void *) {
+                for (;;) {
+                    xSemaphoreTake(jobReady, portMAX_DELAY);
+                    EpdIf::runJob(jobOps);
+                    xSemaphoreGive(jobDone);
+                }
+            }, "display", 4096, nullptr, uxTaskPriorityGet(nullptr), &EpdIf::displayTask) != pdPASS) {
+            ESP_LOGE(TAG, "No display task; updating in place");
+            if (jobReady) vSemaphoreDelete(jobReady);
+            jobReady = nullptr;
+            EpdIf::runJob(jobOps);
+            return;
+        }
+    }
+    jobInFlight = true;
+    xSemaphoreGive(jobReady);
+    if (synchronous) waitJobs();
+}
+
+// Wait until the display task has done the job it holds.
+void Epd::waitJobs()
+{
+    if (!jobInFlight || xTaskGetCurrentTaskHandle() == EpdIf::displayTask) return;
+    xSemaphoreTake(jobDone, portMAX_DELAY);
+    jobInFlight = false;
+}
+
 void Epd::activateDisplay(bool isLeft)
 {
     if(isLeft)
@@ -91,20 +169,8 @@ void Epd::SendData(unsigned char data) {
 }
 
 void Epd::WaitUntilIdle(void) {
-    ESP_LOGI(TAG, "e-Paper busy...");
-    int idleTimer = 0;
-    while (1) {
-        //SendCommand(0x71);
-        if (DigitalRead(busy_pin) == 1) break;
-        DelayMs(20);
-        idleTimer += 20;
-        if(idleTimer>100000) //if we stay in idle for more than 10 seconds, something has gone wrong and we reset
-        {
-            Device::getInstance().errorBlinkLED(4);
-            esp_restart();
-        }
-    }
-    ESP_LOGI(TAG, "e-Paper ready.");
+    if (EpdIf::recording()) { EpdIf::recordWait(busy_pin, GPIO_NUM_NC, 4); return; }
+    waitIdle(busy_pin, GPIO_NUM_NC, 4);
 }
 
 void Epd::Reset(void) {
@@ -124,6 +190,7 @@ UBYTE reverseByte(UBYTE b) {
 
 void Epd::Clear(bool isLeft) {
     finishRefresh();
+    Job job(*this);
     initSPI();
     DelayMs(10);
     InitNormal(isLeft);
@@ -141,6 +208,7 @@ void Epd::Clear(bool isLeft) {
 
 void Epd::Sleep(bool isLeft) {
     finishRefresh();
+    Job job(*this);
     activateDisplay(isLeft);
     SendCommand(0x02); // POWER_OFF
     WaitUntilIdle();
@@ -150,6 +218,7 @@ void Epd::Sleep(bool isLeft) {
 
 void Epd::SleepBoth() {
     finishRefresh();
+    Job job(*this);
     ESP_LOGI("EPD", "Shutting down displays...");
     activateDisplay(true);
     SendCommand(0x02); // POWER_OFF
@@ -164,6 +233,8 @@ void Epd::SleepBoth() {
 
 void Epd::DeepSleep(bool isLeft) {
     finishRefresh();
+    {
+    Job job(*this);
     initSPI();
     DelayMs(10);
     activateDisplay(isLeft);
@@ -174,6 +245,8 @@ void Epd::DeepSleep(bool isLeft) {
     shutDownSPI();
     // Out of deep sleep only through a reset, which the next update's initialization does.
     displaysPoweredOn = false;
+    }
+    waitJobs(); // asleep before the chip is
 }
 
 
@@ -418,6 +491,7 @@ void Epd::recordShown(bool isLeft, const unsigned char *image)
 
 void Epd::DisplayPicture(bool isLeft, const UBYTE *blackimage) {
     finishRefresh();
+    Job job(*this);
     (isLeft ? lastLeftBuffer : lastRightBuffer) = blackimage;
     recordShown(isLeft, blackimage);
     initSPI();
@@ -537,11 +611,21 @@ void Epd::startedRefresh(bool left, bool right, bool partial, After after)
     inFlightRight = right;
     inFlightPartial = partial;
     afterRefresh = after;
-    if (synchronous) finishRefresh();
+    // A job records the wait and what follows at once; the display task does them.
+    if (synchronous || EpdIf::recording()) finishInFlight();
 }
 
 // Wait for the refresh in flight to finish, then do what was to follow it.
 void Epd::finishRefresh()
+{
+    // Within a job, what it records is done in order anyway.
+    if (EpdIf::recording()) return;
+    waitJobs();
+    finishInFlight();
+}
+
+// Wait for a refresh started and do what was to follow it: recorded, within a job.
+void Epd::finishInFlight()
 {
     if (!refreshInFlight) return;
     refreshInFlight = false;
@@ -575,6 +659,7 @@ void Epd::forceDoubleRefresh()
 void Epd::DisplayPictureBoth(const unsigned char *leftScreenBuffer, const unsigned char *rightScreenBuffer)
 {
     finishRefresh();
+    Job job(*this);
     lastLeftBuffer = leftScreenBuffer;
     lastRightBuffer = rightScreenBuffer;
     recordShown(true, leftScreenBuffer);
@@ -623,6 +708,7 @@ void Epd::DisplayPictureBoth(const unsigned char *leftScreenBuffer, const unsign
 void Epd::DisplayPictureBoth(const unsigned char *leftScreenBuffer, const unsigned char *rightScreenBuffer,std::function<void()> callback )
 {
     finishRefresh();
+    beginJob();
     lastLeftBuffer = leftScreenBuffer;
     lastRightBuffer = rightScreenBuffer;
     recordShown(true, leftScreenBuffer);
@@ -651,8 +737,9 @@ void Epd::DisplayPictureBoth(const unsigned char *leftScreenBuffer, const unsign
     SendCommand(0x13);  // New image data for B/W panel
     sendScreenBuffer(rightScreenBuffer,false);
     SendCommand(0x12);  // Display refresh
-    callback(); // while the panels refresh
     startedRefresh(true, true, false, After::SleepBoth);
+    endJob();
+    callback(); // while the panels refresh
 }
 
 
@@ -661,41 +748,15 @@ void Epd::DisplayPictureBoth(const unsigned char *leftScreenBuffer, const unsign
 void Epd::WaitUntilIdleBoth(std::function<void()> callback)
 {
     callback();
-    int idleTimer = 0;
-    while (1) {
-        //SendCommand(0x71);
-        if (DigitalRead(BUSY_PIN_LEFT) == 1 && DigitalRead(BUSY_PIN_RIGHT) == 1) break;
-        DelayMs(20);
-        idleTimer += 20;
-        if(idleTimer>100000) //if we stay in idle for more than 10 seconds, something has gone wrong and we reset
-        {
-            Device::getInstance().errorBlinkLED(3);
-            esp_restart();
-        }
-    }
-    DelayMs(10);
-    ESP_LOGI(TAG, "e-Papers ready.");
+    WaitUntilIdleBoth();
 }
 
 
 
 void Epd::WaitUntilIdleBoth(void)
 {
-    ESP_LOGI(TAG, "e-Papers busy...");
-    int idleTimer = 0;
-    while (1) {
-        //SendCommand(0x71);
-        if (DigitalRead(BUSY_PIN_LEFT) == 1 && DigitalRead(BUSY_PIN_RIGHT) == 1) break;
-        DelayMs(20);
-        idleTimer += 20;
-        if(idleTimer>100000) //if we stay in idle for more than 10 seconds, something has gone wrong and we reset
-        {
-            Device::getInstance().errorBlinkLED(3);
-            esp_restart();
-        }
-    }
-    DelayMs(20);
-    ESP_LOGI(TAG, "e-Papers ready.");
+    if (EpdIf::recording()) { EpdIf::recordWait(BUSY_PIN_LEFT, BUSY_PIN_RIGHT, 3); return; }
+    waitIdle(BUSY_PIN_LEFT, BUSY_PIN_RIGHT, 3);
 }
 
 
@@ -703,6 +764,7 @@ void Epd::DisplayPicturePartial(bool isLeft, const UBYTE *blackimage,
                                 int partialMinX, int partialMinY,
                                 int partialMaxX, int partialMaxY) {
     finishRefresh();
+    Job job(*this);
     (isLeft ? lastLeftBuffer : lastRightBuffer) = blackimage;
     recordShown(isLeft, blackimage);
     initSPI();
@@ -826,6 +888,7 @@ void Epd::DisplayPicturePartialFast(bool isLeft, const UBYTE *blackimage,
                                     int partialMinX, int partialMinY,
                                     int partialMaxX, int partialMaxY) {
     finishRefresh();
+    Job job(*this);
     (isLeft ? lastLeftBuffer : lastRightBuffer) = blackimage;
     recordShown(isLeft, blackimage);
     initSPI();

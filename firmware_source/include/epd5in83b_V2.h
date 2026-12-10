@@ -81,6 +81,18 @@ public:
     bool synchronous = false;
     void waitForRefresh() { finishRefresh(); }
     void finishRefresh();
+    void finishInFlight();
+    // Every update is a job for the display task: recorded, with copies of what it sends,
+    // by the code asking for it, then done while that code goes on (EpdIf::job). Job
+    // brackets one; waitJobs waits until the task is done.
+    void beginJob();
+    void endJob();
+    void waitJobs();
+    struct Job {
+        Epd &epd;
+        Job(Epd &epd) : epd(epd) { epd.beginJob(); }
+        ~Job() { epd.endJob(); }
+    };
     enum class After { Nothing, SleepOne, SleepBoth };
     void startedRefresh(bool left, bool right, bool partial, After after);
     bool refreshInFlight = false;
