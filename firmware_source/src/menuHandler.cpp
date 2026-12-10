@@ -345,6 +345,15 @@ auto fileTransferButton = leading(std::make_shared<ActionElement>(
     deviceSettingsMenu->addChild(std::make_shared<ValueElement>(renderer, std::string("Time zone"), std::string("For the clock"),
                                                                 zones, zoneNames, &(Device::getInstance().deviceSettings.timeZone)));
     deviceSettingsMenu->addChild(storeDataOnSDBox);
+    // Every book's record and details read again, at a restart: the remedy for a library
+    // that looks wrong, and the step after running upstream's firmware.
+    deviceSettingsMenu->addChild(std::make_shared<ActionElement>(renderer, std::string("Refresh library"),
+                                                                 std::string("Read every book again"), []() {
+        Device &device = Device::getInstance();
+        device.saveAppState();
+        device.bookHandler->refreshAtRestart();
+        esp_restart();
+    }));
 
     einkSettingsMenu->addChild(displayRefreshBox);
     einkSettingsMenu->addChild(smartImageDetectBox);
@@ -2126,21 +2135,12 @@ void MenuHandler::SetBookElementActive(Book* book)
 
 
 void MenuHandler::updateSettingsValues() {
-    for(int i=0;i<readSettingsMenu->children.size();i++) //and update the values in the settings
-    {
-        if(readSettingsMenu->children[i]->getType()==UIElementType::Value)
-        {
-            std::static_pointer_cast<ValueElement>(readSettingsMenu->children[i])->ReadValue();
-        }
-    }
-    for(int i=0;i<deviceSettingsMenu->children.size();i++) //and update the values in the settings
-    {
-        std::static_pointer_cast<ValueElement>(deviceSettingsMenu->children[i])->ReadValue();
-    }
-    for(int i=0;i<einkSettingsMenu->children.size();i++) //and update the values in the settings
-    {
-        std::static_pointer_cast<ValueElement>(einkSettingsMenu->children[i])->ReadValue();
-    }
+    // Only values read settings: a menu's actions (such as Device settings' Refresh library)
+    // are no ValueElements, and casting one to read it fails at every start.
+    for (const auto &menu : {readSettingsMenu, deviceSettingsMenu, einkSettingsMenu})
+        for (const auto &child : menu->children)
+            if (child->getType() == UIElementType::Value)
+                std::static_pointer_cast<ValueElement>(child)->ReadValue();
     std::static_pointer_cast<DropdownElement>(librarySubMenuElement->children[0])->ReadValue();
 }
 

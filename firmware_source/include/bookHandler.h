@@ -154,6 +154,12 @@ public:
     bool loadIndex();
     void writeIndex();
     void invalidateIndex();
+    // "Refresh library": delete the index and have the next start, which the caller makes,
+    // read every book's record from its file and every book's details from the book again
+    // (keeping positions, bookmarks, and favorites), retrying books that could not be read.
+    // The remedy for a library that looks wrong, and after running upstream's firmware,
+    // which saves records without the journal.
+    void refreshAtRestart();
     void journal(const std::string &fileName);
     // The open book's reading position is written to a small file beside the book data once
     // the reader is idle after a page turn, so a restart, a crash, or a lost battery costs

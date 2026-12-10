@@ -76,6 +76,8 @@ static RTC_NOINIT_ATTR uint32_t debugStandbyMagic;
 static volatile bool debugStandbyRequested = false;
 // "standby": standby as the idle timeout enters it, light first, for tests
 static volatile bool consoleStandbyRequested = false;
+// "refresh library": as Device settings' "Refresh library", a restart that reads every book again
+static volatile bool consoleRefreshRequested = false;
 // A 38400 bps line coding change dumps the displayed screens from the main loop.
 static volatile bool debugDumpRequested = false;
 // A notice the host asked to see ("show NAME"), which the main loop draws.
@@ -1131,6 +1133,16 @@ void main_task(void *param) {
             else if(device.state==Device::State::Notes) NoteEditor::instance().redraw();
         }
 
+        if(consoleRefreshRequested)
+        {
+            ESP_LOGI(TAG, "refresh library: restarting");
+            device.saveAppState();
+            device.bookHandler->refreshAtRestart();
+            tud_disconnect();   // so the host sees the device go
+            vTaskDelay(pdMS_TO_TICKS(200));
+            esp_restart();
+        }
+
         //check if we wake because we need to enter deep sleep
         now = esp_timer_get_time();
         if (debugStandbyRequested || tapStandby || consoleStandbyRequested ||
@@ -1832,6 +1844,11 @@ static void cdcReceived(int itf, cdcacm_event_t *event)
                     free(command);
                     vTaskDelete(NULL);
                 }, "btConsole", 6144, strdup(line + 3), 5, NULL);
+                continue;
+            }
+            if(strcmp(line, "refresh library") == 0)
+            {
+                consoleRefreshRequested = true;
                 continue;
             }
             if(strcmp(line, "standby") == 0)

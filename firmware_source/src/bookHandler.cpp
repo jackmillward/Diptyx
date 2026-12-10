@@ -28,6 +28,10 @@ bool checkValidFileExtension(const char *filename) {
 }
 
 
+// Set by refreshAtRestart for the next start's listing; kept in RTC memory through the restart.
+static RTC_NOINIT_ATTR uint32_t refreshMagic;
+#define REFRESH_MAGIC 0x52464c42
+
 bool rtc_isCurrentlyParsing(const std::string& bookPath)
 {
     if (rtc_currently_parsing_book[0] == '\0') {
@@ -632,6 +636,12 @@ void BookHandler::writeIndex()
     ESP_LOGI(TAG, "Wrote the library index: %d books", (int)indexedBooks.size());
 }
 
+void BookHandler::refreshAtRestart()
+{
+    invalidateIndex();
+    refreshMagic = REFRESH_MAGIC;
+}
+
 // The book files changed, or may change (on the computer, during file transfer), so delete
 // the index and journal in both places book data can be kept.
 void BookHandler::invalidateIndex()
@@ -1050,6 +1060,14 @@ void BookHandler::listBooks(void)
     // if (dev.activeBookPath.empty()) dev.activeBookIndex = 0;
 
     // Step 1: Load all cached books from LittleFS
+    // Refreshing the library: the index unread, so every record comes from its own file, and
+    // every book's details read again below.
+    bool refreshAll = refreshMagic == REFRESH_MAGIC;
+    refreshMagic = 0;
+    if (refreshAll) {
+        ESP_LOGI(TAG, "Refreshing the library: every record from its file, every book read again");
+        unlink((std::string(bookDataPath()) + "/" INDEX_NAME).c_str());
+    }
     loadBooks();  // fills indexedBooks with any JSON files found
 
     // Build current render settings snapshot
@@ -1131,9 +1149,9 @@ void BookHandler::listBooks(void)
             auto it = indexedBooks.find(fullPath);
 
             // A failure cached by a different firmware version, or for a different copy of
-            // the file, gets another try.
+            // the file, gets another try, as every one does when the library is refreshed.
             auto staleFailure = [&](const Book *cached) {
-                return cached->badParse && cached->parseFingerprint != parseFingerprint(fullPath);
+                return cached->badParse && (refreshAll || cached->parseFingerprint != parseFingerprint(fullPath));
             };
             if (it != indexedBooks.end() && staleFailure(it->second))
             {
@@ -1160,7 +1178,7 @@ void BookHandler::listBooks(void)
                 // Incomplete metadata is read again under different firmware, and metadata
                 // cached before sort titles or series were read is read again, once, as is a
                 // book without a sort name read by earlier firmware.
-                else if ((incompleteMetadata(book) && book->parseFingerprint != parseFingerprint(fullPath)) ||
+                else if (refreshAll || (incompleteMetadata(book) && book->parseFingerprint != parseFingerprint(fullPath)) ||
                          (!book->sortTitleRead && !book->badParse) ||
                          (!book->seriesRead && !book->badParse) ||
                          ((book->sortAuthor.empty() || book->sortTitle.empty()) && !book->badParse &&
