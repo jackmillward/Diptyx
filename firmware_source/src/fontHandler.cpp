@@ -14,7 +14,6 @@
 #include <sys/stat.h>
 #include <map>
 #include <sstream>
-#include "esp_app_desc.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 
@@ -697,11 +696,17 @@ void FontHandler::indexFonts() {
 // listed on its own, with its style in the name. Unifont instead joins the fallback
 // chain, ahead of the built-in subsets.
 // The font index records what describing each font file found, so boot opens only fonts
-// that are new or changed. Its first line names its format and the firmware that wrote it.
+// that are new or changed. Its first line names its format and FONT_INDEX_VERSION, so it is
+// kept across firmware updates (each entry's size and time find the fonts changed since).
 // Then each file has a line of tab-separated fields: its name, size, and time, whether it
 // describes as a font, and, if so, its family, style, bold, italic, setsText, class, and
 // strikes. Boot writes it beside the book data when anything changed.
-#define FONT_INDEX_MAGIC "DIPTYX-FONTS 1"
+// Raise it whenever how a font file is described changes: what makes it usable, its family
+// and style names, bold and italic, whether it sets text, its class, its strikes. Version 1
+// named the firmware build instead, so every update indexed the fonts again (5.5 s for 24
+// families).
+#define FONT_INDEX_MAGIC "DIPTYX-FONTS"
+#define FONT_INDEX_VERSION 2
 
 struct FontIndexEntry {
     long size = 0;
@@ -723,9 +728,7 @@ static std::map<std::string, FontIndexEntry> readFontIndex()
     std::map<std::string, FontIndexEntry> index;
     FILE *f = fopen(fontIndexPath().c_str(), "r");
     if (!f) return index;
-    char firmware[9];
-    esp_app_get_elf_sha256(firmware, sizeof(firmware));
-    std::string header = std::string(FONT_INDEX_MAGIC " ") + firmware + "\n";
+    std::string header = std::string(FONT_INDEX_MAGIC " ") + std::to_string(FONT_INDEX_VERSION) + "\n";
     char line[512];
     if (!fgets(line, sizeof line, f) || header != line) {
         fclose(f);
@@ -766,9 +769,7 @@ static void writeFontIndex(const std::map<std::string, FontIndexEntry> &index)
     std::string path = fontIndexPath(), temp = path + ".tmp";
     FILE *f = fopen(temp.c_str(), "w");
     if (!f) return;
-    char firmware[9];
-    esp_app_get_elf_sha256(firmware, sizeof(firmware));
-    bool ok = fprintf(f, FONT_INDEX_MAGIC " %s\n", firmware) > 0;
+    bool ok = fprintf(f, FONT_INDEX_MAGIC " %d\n", FONT_INDEX_VERSION) > 0;
     for (const auto &[name, entry] : index) {
         std::string strikes;
         for (int strike : entry.strikes) strikes += (strikes.empty() ? "" : ",") + std::to_string(strike);
@@ -789,6 +790,7 @@ void FontHandler::indexOutlineFonts(const std::vector<std::string> &fileNames) {
     struct Face { std::string path, family, style; bool bold, italic, setsText; std::vector<int> strikes; int fontClass; };
     std::vector<Face> faces;
     std::map<std::string, FontIndexEntry> cached = readFontIndex(), index;
+    int described = 0;   // font files opened, being new, changed, or not in a current index
     int done = 0;
     for (const auto &fileName : fileNames) {
         // Fonts are the first tenth of the boot splash's progress.
@@ -803,6 +805,7 @@ void FontHandler::indexOutlineFonts(const std::vector<std::string> &fileNames) {
         if (known != cached.end() && known->second.size == (long)st.st_size && known->second.mtime == (long long)st.st_mtime) {
             entry = known->second;
         } else {
+            described++;
             entry.size = st.st_size;
             entry.mtime = st.st_mtime;
             entry.usable = OutlineFont::describe(face.path, entry.family, entry.style, entry.bold, entry.italic,
@@ -836,6 +839,7 @@ void FontHandler::indexOutlineFonts(const std::vector<std::string> &fileNames) {
         }
         faces.push_back(face);
     }
+    ESP_LOGI(TAG, "Font files: %d described, %d from the font index", described, (int)index.size() - described);
     bool changed = index.size() != cached.size();
     for (const auto &[name, entry] : index) {
         auto known = cached.find(name);
