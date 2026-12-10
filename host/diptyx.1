@@ -275,6 +275,16 @@ or
 or with
 .B \-\-read
 reads flash;
+.B dev core
+.RI [ file ]
+reads the core dump saved at the firmware's last crash into
+.I file
+.RB ( core.bin ),
+catching a Diptyx that crashes as it starts as soon as it appears on USB, and decodes it
+against the build's
+.I firmware.elf
+.RB ( \-\-elf
+names another);
 .B dev press
 .IR button ...
 presses buttons
