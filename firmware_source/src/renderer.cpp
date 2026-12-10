@@ -864,29 +864,35 @@ struct StatusText {
         }
         else renderer->fontHandler.uiLineMetrics(pixels, ascender, descender, lineHeight);
     }
-    int width(const std::string &text)
+    // Italics, over a book only (the interface font has none).
+    int width(const std::string &text, bool italic = false)
     {
         if (!book) return renderer->uiTextWidth(text, false, pixels);
+        FontHandler::TextStyle shape = style;
+        shape.italic = italic;
         int width = 0;
-        for (int codepoint : utf8ToCodePoints(text)) width += renderer->fontHandler.textWidth(codepoint, style);
+        for (int codepoint : utf8ToCodePoints(text)) width += renderer->fontHandler.textWidth(codepoint, shape);
         return width;
     }
-    void draw(int x, int baseline, const std::string &text, bool color = true)
+    int draw(int x, int baseline, const std::string &text, bool color = true, bool italic = false)
     {
         if (!book) {
             renderer->drawUiText(x, baseline, text, pixels, false, color);
-            return;
+            return x + width(text);
         }
-        for (int codepoint : utf8ToCodePoints(text)) x += renderer->drawTextCharacter(x, baseline, codepoint, style, color);
+        FontHandler::TextStyle shape = style;
+        shape.italic = italic;
+        for (int codepoint : utf8ToCodePoints(text)) x += renderer->drawTextCharacter(x, baseline, codepoint, shape, color);
+        return x;
     }
-    // Draw the text outlined in white, to stand out over an image.
-    void drawOutlined(int x, int baseline, const std::string &text)
+    // Draw the text outlined in white, to stand out over an image; returns where it ends.
+    int drawOutlined(int x, int baseline, const std::string &text, bool italic = false)
     {
-        draw(x - 1, baseline, text, false);
-        draw(x + 1, baseline, text, false);
-        draw(x, baseline - 1, text, false);
-        draw(x, baseline + 1, text, false);
-        draw(x, baseline, text);
+        draw(x - 1, baseline, text, false, italic);
+        draw(x + 1, baseline, text, false, italic);
+        draw(x, baseline - 1, text, false, italic);
+        draw(x, baseline + 1, text, false, italic);
+        return draw(x, baseline, text, true, italic);
     }
     // Returns the height of the digits, which the battery matches.
     int digitHeight()
@@ -1036,15 +1042,21 @@ void Renderer::drawBookMark(unsigned char* framebuffer,bool ink)
     drawUiCharacter(x, baseline, 0xE001, em, false, true);
 }
 
-void Renderer::drawPageOverlay(unsigned char* framebuffer,int currentPage,int totalPages)
+void Renderer::drawPageOverlay(unsigned char* framebuffer,int currentPage,int totalPages,bool pageEstimated,bool totalEstimated)
 {
     this->framebuffer = framebuffer;
-    std::string pageString;
     if(totalPages < 2 || fullBleed.count(framebuffer)) return;
-    if(!Device::getInstance().deviceSettings.showPagePercentage) pageString = std::to_string(currentPage) + "/" + std::to_string(totalPages);
-    else pageString = std::to_string(((currentPage-1)*100) / (totalPages-1)) + "%";
+    // The parts, each upright or in italics.
+    std::vector<std::pair<std::string, bool>> parts;
+    if(!Device::getInstance().deviceSettings.showPagePercentage)
+        parts = {{std::to_string(currentPage), pageEstimated}, {"/", false}, {std::to_string(totalPages), totalEstimated}};
+    else
+        parts = {{std::to_string(((currentPage-1)*100) / (totalPages-1)) + "%", pageEstimated || totalEstimated}};
     StatusText text(this, true);
-    text.drawOutlined((EPD_HEIGHT - text.width(pageString)) / 2, 1 - text.descender, pageString);
+    int width = 0;
+    for(const auto &[part, italic] : parts) width += text.width(part, italic);
+    int x = (EPD_HEIGHT - width) / 2;
+    for(const auto &[part, italic] : parts) x = text.drawOutlined(x, 1 - text.descender, part, italic);
 }
 
 void Renderer::drawVoltage(unsigned char* framebuffer,float voltage)

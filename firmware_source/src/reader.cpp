@@ -86,12 +86,32 @@ void Reader::doWhileListening(std::function<void()> func)
     Device::getInstance().setLatchTimeOut(100000);
 }
 
-bool Reader::renderPages(unsigned char* leftPageFrameBuffer,unsigned char* rightPageFrameBuffer,int pageCacheIndex)
+bool Reader::renderPages(unsigned char* leftPageFrameBuffer,unsigned char* rightPageFrameBuffer,int pageCacheIndex,int offset)
 {
-    if(fileParser->renderPageToBuffers(book->currentPage,leftPageFrameBuffer,rightPageFrameBuffer,pageCacheIndex))
+    // No page is drawn from an estimate: the chapter it falls in is counted first, which may
+    // move the reading position by the difference. A neighboring spread is found from the
+    // reading position's chapter, so that chapter is counted first: only its real count says
+    // whether the next spread is still in it.
+    if(offset && book->pagesEstimated())
     {
-        this->renderer->drawPageOverlay(leftPageFrameBuffer,book->currentPage+1,book->totalPageCount);
-        this->renderer->drawPageOverlay(rightPageFrameBuffer,book->currentPage+2,book->totalPageCount);
+        int chapter = fileParser->getCurrentChapter(book->currentPage);
+        if(chapter < (int)book->chapterEstimated.size() && book->chapterEstimated[chapter])
+            fileParser->countChapter(chapter, false);
+    }
+    for(int tries = 0; book->pagesEstimated() && tries < (int)book->chapterPageCounts.size(); tries++)
+    {
+        int chapter = fileParser->getCurrentChapter(book->currentPage + offset);
+        if(chapter >= (int)book->chapterEstimated.size() || !book->chapterEstimated[chapter]) break;
+        if(book->currentPage + offset == book->locatedPage) break;   // known to be there
+        fileParser->countChapter(chapter, false);
+    }
+    int page = book->currentPage + offset;
+    if(fileParser->renderPageToBuffers(page,leftPageFrameBuffer,rightPageFrameBuffer,pageCacheIndex))
+    {
+        // Numbers that rest on estimates are set in italics.
+        bool pageEstimated = !book->pagesKnownBefore(fileParser->getCurrentChapter(page));
+        this->renderer->drawPageOverlay(leftPageFrameBuffer,page+1,book->totalPageCount,pageEstimated,book->pagesEstimated());
+        this->renderer->drawPageOverlay(rightPageFrameBuffer,page+2,book->totalPageCount,pageEstimated,book->pagesEstimated());
         // if (Device::getInstance().deviceSettings.displayBattery) {
         //     int batteryLevel = Device::getInstance().getBatteryPercentage();;
         //     this->renderer->drawBattery(rightPageFrameBuffer,batteryLevel);
@@ -138,14 +158,10 @@ void Reader::openPage()
         leftPageFrameBuffer,
         rightPageFrameBuffer,
         [this]() {
-            book->currentPage += 2;
-            renderPages(leftPageFrameBufferNext, rightPageFrameBufferNext,2);
-            book->currentPage -= 2;
+            renderPages(leftPageFrameBufferNext, rightPageFrameBufferNext, 2, 2);
 
             if (book->currentPage >= 2) {
-                book->currentPage -= 2;
-                renderPages(leftPageFrameBufferPrevious, rightPageFrameBufferPrevious,0);
-                book->currentPage += 2;
+                renderPages(leftPageFrameBufferPrevious, rightPageFrameBufferPrevious, 0, -2);
             }
         }
     );
@@ -237,9 +253,7 @@ void Reader::nextPage()
             memcpy(rightPageFrameBufferPrevious, rightPageFrameBuffer, EPD_WIDTH * EPD_HEIGHT / 8);
             memcpy(leftPageFrameBuffer, leftPageFrameBufferNext, EPD_WIDTH * EPD_HEIGHT / 8);
             memcpy(rightPageFrameBuffer, rightPageFrameBufferNext, EPD_WIDTH * EPD_HEIGHT / 8);
-            book->currentPage += 2;
-            renderPages(leftPageFrameBufferNext, rightPageFrameBufferNext,2);
-            book->currentPage -= 2;
+            renderPages(leftPageFrameBufferNext, rightPageFrameBufferNext, 2, 2);
         }
     );
     book->currentPageElementIndex = fileParser->pageElementIndex[1]; //store what chapter and html element the current page is at
@@ -302,9 +316,7 @@ void Reader::prevPage()
                 memcpy(rightPageFrameBuffer, rightPageFrameBufferPrevious, EPD_WIDTH * EPD_HEIGHT / 8);
                 if(book->currentPage>=2)
                 {
-                    book->currentPage -= 2;
-                    renderPages(leftPageFrameBufferPrevious, rightPageFrameBufferPrevious,0);
-                    book->currentPage += 2;
+                    renderPages(leftPageFrameBufferPrevious, rightPageFrameBufferPrevious, 0, -2);
                 }
             }
         );
@@ -327,9 +339,38 @@ void Reader::prevPage()
     if(Device::getInstance().buttonLatchedStates[ARROW_UP_BUTTON]) {upButtonAction(); return;}
 }
 
+// Paginating a book: every chapter estimated, then the reading position found in its
+// chapter, laid out only that far, so the book opens; its chapter is counted when the next
+// spread is drawn, and the rest by paginateInBackground.
 void Reader::indexPages(void)
 {
-    fileParser->indexChapters();
+    fileParser->beginIndexing();
+    if(!book->pagesEstimated()) return;
+    int chapter = std::clamp(book->currentPageChapterIndex, 0, (int)book->chapterPageCounts.size() - 1);
+    fileParser->locatePosition(chapter);
+}
+
+bool Reader::paginateInBackground()
+{
+    if(!book || !fileParser || !book->pagesEstimated()) return false;
+    int chapters = (int)book->chapterEstimated.size();
+    int from = fileParser->getCurrentChapter(book->currentPage);
+    int chapter = -1;
+    for(int k = 0; k < chapters && chapter < 0; k++)
+        if(book->chapterEstimated[(from + k) % chapters]) chapter = (from + k) % chapters;
+    if(chapter < 0) return false;
+    bool counted = fileParser->countChapter(chapter, true);
+    // The record is saved as chapters are counted, so a book closed half-counted carries on
+    // where it stopped; at most every ten seconds, as each save writes the card.
+    static int64_t savedAt = 0;
+    int64_t now = esp_timer_get_time();
+    if(counted && (!book->pagesEstimated() || now - savedAt >= 10000000))
+    {
+        savedAt = now;
+        Device::getInstance().bookHandler->saveBook(book);
+        if(!book->pagesEstimated()) ESP_LOGI(TAG, "paginated: %d pages", book->totalPageCount);
+    }
+    return book->pagesEstimated();
 }
 
 void Reader::addBookMark()

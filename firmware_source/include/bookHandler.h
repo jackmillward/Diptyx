@@ -91,6 +91,17 @@ public:
     bool favorite = false;
     int wordCount = 0;
     std::vector<int> chapterPageCounts;
+    // Which chapters' page counts are estimates, made from their sizes when the book is
+    // paginated, until each is laid out in the background (EpubParser::countChapter); empty
+    // once every count is real. A record stores an estimate negated.
+    std::vector<bool> chapterEstimated;
+    bool pagesEstimated() const { return !chapterEstimated.empty(); }
+    // A spread known to exist in a chapter not yet counted: where opening found the reading
+    // position, laying out its chapter only that far. -1 when none. Not saved.
+    int locatedPage = -1;
+    // Whether the counts of the chapters before this one are all real, so the book-wide
+    // number of a page in it is.
+    bool pagesKnownBefore(int chapter) const;
     std::vector<BookMark> bookMarks;
     std::vector<cachedImage> cachedImages;
     RenderSettings renderSettings;

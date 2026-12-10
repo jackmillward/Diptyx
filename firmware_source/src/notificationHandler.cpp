@@ -95,42 +95,45 @@ void NotificationHandler::drawIndexingNotification(std::string bookTitle)
 // The notice is drawn at 0 percent, with the bar below the title. Later calls for the
 // same book redraw only the bar, at most once a second (and when it is full), refreshing it
 // partially and without waiting for the panel.
+// The manual's reader paginates every chapter at once, with this progress.
 void NotificationHandler::drawIndexingNotification(std::string bookTitle, int percent)
 {
+    if(bookTitle != indexingTitle || indexingBarY < 0) drawBookOpeningNotification(bookTitle);
+    bookProgress(bookTitle, percent);
+}
+
+void NotificationHandler::bookProgress(const std::string &bookTitle, int percent)
+{
     Device::startupProgress("paginating"); // a book reopened at boot may be paginated again
-    int barHeight = std::max(8, renderer->uiPixels() * 2 / 3);
-    if(percent > 0 && bookTitle == indexingTitle && indexingBarY >= 0)
-    {
-        if(percent < 100 && esp_timer_get_time() - indexingBarAt < 1000000) return;
-        indexingBarAt = esp_timer_get_time();
-        renderer->framebuffer = noticeLeft;
-        renderer->drawProgressBar(indexingBarY, percent);
-        renderer->epd.deferFullRefresh = true;
-        int barX, barWidth;
-        renderer->progressBarSpan(barX, barWidth);
-        renderer->epd.DisplayPicturePartial(true, renderer->framebuffer, barX, indexingBarY, barX + barWidth, indexingBarY + barHeight);
-        renderer->epd.deferFullRefresh = false;
-        shownUpdates = renderer->epd.updates; // the engraving is still shown
-        return;
-    }
-    ESP_LOGI(TAG, "busy: indexing %s", bookTitle.c_str());
-    int top = drawSplashNotice(ENGRAVING_BOOK_LEFT, ENGRAVING_BOOK_RIGHT, {{"Indexing book:", true}, {bookTitle, true}}, barHeight);
-    indexingTitle = bookTitle;
-    indexingBarY = top - barHeight;
+    if(bookTitle != indexingTitle || indexingBarY < 0) return;
+    // At most once a second, the first a second after the notice: most books open sooner.
+    if(esp_timer_get_time() - indexingBarAt < 1000000) return;
     indexingBarAt = esp_timer_get_time();
+    int barHeight = std::max(8, renderer->uiPixels() * 2 / 3);
+    renderer->framebuffer = noticeLeft;
     renderer->drawProgressBar(indexingBarY, percent);
-    showSplashNotice();
+    renderer->epd.deferFullRefresh = true;
+    int barX, barWidth;
+    renderer->progressBarSpan(barX, barWidth);
+    renderer->epd.DisplayPicturePartial(true, renderer->framebuffer, barX, indexingBarY, barX + barWidth, indexingBarY + barHeight);
+    renderer->epd.deferFullRefresh = false;
+    shownUpdates = renderer->epd.updates; // the engraving is still shown
 }
 
 void NotificationHandler::endIndexing()
 {
-    if (indexingBarY >= 0) ESP_LOGI(TAG, "done: indexing %s", indexingTitle.c_str());
+    if (indexingBarY >= 0) ESP_LOGI(TAG, "done: opening %s", indexingTitle.c_str());
     indexingBarY = -1;
 }
 
 void NotificationHandler::drawBookOpeningNotification(std::string bookTitle)
 {
-    drawSplashNotice(ENGRAVING_BOOK_LEFT, ENGRAVING_BOOK_RIGHT, {{"Opening book:", true}, {bookTitle, true}}, 0);
+    ESP_LOGI(TAG, "busy: opening %s", bookTitle.c_str());
+    int barHeight = std::max(8, renderer->uiPixels() * 2 / 3);
+    int top = drawSplashNotice(ENGRAVING_BOOK_LEFT, ENGRAVING_BOOK_RIGHT, {{"Opening book:", true}, {bookTitle, true}}, barHeight);
+    indexingTitle = bookTitle;
+    indexingBarY = top - barHeight;
+    indexingBarAt = esp_timer_get_time();
     showSplashNotice();
 }
 

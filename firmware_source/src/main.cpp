@@ -211,7 +211,7 @@ static void memoryCheckpoint(const char *where)
 // asleep, what woke it, and the passes that did not try because USB, a key repeat, Wi-Fi, or
 // Bluetooth kept it awake.
 static struct {
-    uint32_t taken, refused, byTimer, byGpio, byOther, keptByUsb, keptByRepeat, keptByWifi, keptByBluetooth;
+    uint32_t taken, refused, byTimer, byGpio, byOther, keptByUsb, keptByRepeat, keptByWifi, keptByBluetooth, keptByPaginating;
     int64_t asleepUs;
     esp_err_t lastRefusal;
 } sleepRecord;
@@ -626,12 +626,13 @@ void main_task(void *param) {
             // or the book would open with pages that no longer match its text.
             if(!book->matchesRenderSettings(book->getCurrentRenderSettings()) || book->chapterPageCounts.empty())
             {
-                notificationHandler->drawIndexingNotification(book->title,0);
+                notificationHandler->drawBookOpeningNotification(book->title);
                 bookHandler->reindexBook(book);
             }
             if(reader->init(book,renderer))
             {
                 reader->openPage();
+                notificationHandler->endIndexing();
                 device.recentBookPath = book->path;
                 menuHandler->SetBookElementActive(book);
             }
@@ -760,6 +761,11 @@ void main_task(void *param) {
                 else esp_sleep_enable_timer_wakeup(POSITION_IDLE_US);
             }
         }
+        // The open book is paginated a chapter at a time while the reader is idle; a press
+        // stops it, and the chapter is laid out again at the next pause.
+        bool paginating = false;
+        if(device.state==Device::State::Reading && reader->book && !anyButtonDown && !device.inputPending())
+            paginating = reader->paginateInBackground();
         // Light sleep would drop the Wi-Fi connection while a feature has the radio up, and a
         // Bluetooth keyboard's connection, whose keys would not wake the loop either (light
         // sleep with Bluetooth needs ESP-IDF's power management, with its tickless idle; done
@@ -768,7 +774,7 @@ void main_task(void *param) {
         bool usbPowered = gpio_get_level(GPIO_NUM_16), repeating = device.repeatUnfinished();
         bool wifiUp = Wifi::connected(), bluetoothUp = Bluetooth::running();
         if(bluetoothUp) Bluetooth::maintain();
-        if(!usbPowered && !repeating && !wifiUp && !bluetoothUp) // if USB is not connected we go into light sleep, unless a repeat's end is yet to be seen
+        if(!usbPowered && !repeating && !wifiUp && !bluetoothUp && !paginating) // if USB is not connected we go into light sleep, unless a repeat's end is yet to be seen
         {
             int64_t before = esp_timer_get_time();
             esp_err_t slept = esp_light_sleep_start();
@@ -790,7 +796,8 @@ void main_task(void *param) {
         else if(usbPowered) sleepRecord.keptByUsb++;
         else if(repeating) sleepRecord.keptByRepeat++;
         else if(wifiUp) sleepRecord.keptByWifi++;
-        else sleepRecord.keptByBluetooth++;
+        else if(bluetoothUp) sleepRecord.keptByBluetooth++;
+        else sleepRecord.keptByPaginating++;
         esp_sleep_disable_wakeup_source(ESP_SLEEP_WAKEUP_TIMER);  
         esp_sleep_enable_timer_wakeup(device.deviceSettings.standbyTimeout*60000000 + 100000); //reset the timers
 
@@ -1598,13 +1605,13 @@ static void printStatus(void *param)
            (unsigned)crashBoots, (unsigned)(appMainAt / 1000), step, (unsigned)startupCount, esp_app_get_description()->version);
     int64_t up = esp_timer_get_time();
     printf("sleep: up %lld s, asleep %lld s (%d%%), %u light sleeps (woken by timer %u, gpio %u, other %u), "
-           "%u refused (last %s), passes kept awake by usb %u, repeat %u, wifi %u, bluetooth %u\n",
+           "%u refused (last %s), passes kept awake by usb %u, repeat %u, wifi %u, bluetooth %u, paginating %u\n",
            (long long)(up / 1000000), (long long)(sleepRecord.asleepUs / 1000000),
            up > 0 ? (int)(100 * sleepRecord.asleepUs / up) : 0, (unsigned)sleepRecord.taken,
            (unsigned)sleepRecord.byTimer, (unsigned)sleepRecord.byGpio, (unsigned)sleepRecord.byOther,
            (unsigned)sleepRecord.refused, sleepRecord.refused ? esp_err_to_name(sleepRecord.lastRefusal) : "none",
            (unsigned)sleepRecord.keptByUsb, (unsigned)sleepRecord.keptByRepeat, (unsigned)sleepRecord.keptByWifi,
-           (unsigned)sleepRecord.keptByBluetooth);
+           (unsigned)sleepRecord.keptByBluetooth, (unsigned)sleepRecord.keptByPaginating);
     // Internal RAM, which Wi-Fi needs about 50 KB of (its receive buffers DMA-capable), and
     // the lowest it has been since boot
     printf("memory: internal %u free, largest %u, DMA largest %u, lowest %u; PSRAM %u free, largest %u\n",

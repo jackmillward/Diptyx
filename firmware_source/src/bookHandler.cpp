@@ -134,6 +134,7 @@ Book::Book(const Book& other)
     this->totalPageCount = other.totalPageCount;
     this->chapterCount = other.chapterCount;
     this->chapterPageCounts = other.chapterPageCounts;
+    this->chapterEstimated = other.chapterEstimated;
     this->currentPage = other.currentPage;
     this->renderSettings = other.renderSettings;
     this->wordCount = other.wordCount;
@@ -217,8 +218,9 @@ std::string Book::toJSON() const {
 
     // chapters
     cJSON *chapters = cJSON_CreateArray();
-    for (int v : chapterPageCounts) {
-        cJSON_AddItemToArray(chapters, cJSON_CreateNumber(v));
+    for (size_t i = 0; i < chapterPageCounts.size(); i++) {
+        bool estimated = i < chapterEstimated.size() && chapterEstimated[i];
+        cJSON_AddItemToArray(chapters, cJSON_CreateNumber(estimated ? -chapterPageCounts[i] : chapterPageCounts[i]));
     }
     cJSON_AddItemToObject(root, "chapterPageCounts", chapters);
 
@@ -340,8 +342,14 @@ Book *Book::fromJSON(const std::string &json) {
     // chapterPageCounts
     if (jchapterPages && cJSON_IsArray(jchapterPages)) {
         cJSON *item;
-        cJSON_ArrayForEach(item, jchapterPages)
-            book->chapterPageCounts.push_back(cJSON_IsNumber(item) ? item->valueint : 0);
+        bool anyEstimated = false;
+        cJSON_ArrayForEach(item, jchapterPages) {
+            int count = cJSON_IsNumber(item) ? item->valueint : 0;
+            book->chapterPageCounts.push_back(count < 0 ? -count : count);
+            book->chapterEstimated.push_back(count < 0);
+            anyEstimated |= count < 0;
+        }
+        if (!anyEstimated) book->chapterEstimated.clear();
     }
 
     // bookmarks (supports both new array and old int formats)
@@ -421,6 +429,13 @@ Book *Book::fromJSON(const std::string &json) {
 }
 
 
+
+bool Book::pagesKnownBefore(int chapter) const
+{
+    for (int i = 0; i < chapter && i < (int)chapterEstimated.size(); i++)
+        if (chapterEstimated[i]) return false;
+    return true;
+}
 
 bool Book::matchesRenderSettings(const RenderSettings &current) const {
     return renderSettings.fontSize == current.fontSize &&

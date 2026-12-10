@@ -776,22 +776,20 @@ void MenuHandler::openBook(Book *book)
         drawMenu();
         return;
     }
+    Device::getInstance().notificationHandler->drawBookOpeningNotification(book->title);
     // A book with no page counts was paginated while its chapters could not be read;
     // paginate it again in case they can be read now.
     if(!book->matchesRenderSettings(book->getCurrentRenderSettings()) || book->chapterPageCounts.empty())
-    {
-        Device::getInstance().notificationHandler->drawIndexingNotification(book->title,0);
         Device::getInstance().bookHandler->reindexBook(book);
-    }
     Reader *reader = Device::getInstance().reader;
     if(book->badParse || !reader->init(book,renderer))
     {
+        Device::getInstance().notificationHandler->endIndexing();
         Device::getInstance().notificationHandler->drawErrorNotification(book->title, book->parseError);
         vTaskDelay(500);
         drawMenu();
         return;
     }
-    Device::getInstance().notificationHandler->drawBookOpeningNotification(book->title);
 
     renderer->epd.forceRefresh();
     Device::getInstance().state=Device::State::Reading;
@@ -799,6 +797,7 @@ void MenuHandler::openBook(Book *book)
     Device::getInstance().recentBookPath = book->path;
     Device::getInstance().saveAppState();
     reader->openPage();
+    Device::getInstance().notificationHandler->endIndexing();
 }
 
 // Open Book settings from the reader. Leaving them returns to the book, and the menu that

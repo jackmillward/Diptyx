@@ -79,6 +79,14 @@ public:
   bool renderPageToBuffers(int pageNumber, unsigned char *leftScreenBuffer, unsigned char *rightScreenBuffer, int pageCacheIndex=1) override;
   bool renderPreview(int chapter, int element, int offset, bool forced, unsigned char *buffer) override;
   bool indexChapters() override;
+  void beginIndexing() override;
+  bool countChapter(int chapter, bool abandonOnInput) override;
+  void locatePosition(int chapter) override;
+  // The spine items' sizes, for estimating their page counts.
+  std::vector<size_t> m_chapterSizes;
+  const std::vector<size_t> &chapterSizes();
+  // Set a chapter's page count, moving the reading position and the bookmarks after it.
+  void setChapterPages(int chapter, int pages);
   int getTOCLength() override; 
   int getChapterIndexFromTOCindex(int TOCitemIndex) override;
   int getTocIndexFromChapterindex(int chapterIndex) override;

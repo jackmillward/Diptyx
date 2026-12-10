@@ -273,6 +273,14 @@ public:
     int buttonEventHead = 0, buttonEventCount = 0;
     uint32_t buttonEventNumber = 0;
     portMUX_TYPE buttonEventLock = portMUX_INITIALIZER_UNLOCKED;
+    // Whether a press waits to be acted on, for work done between presses to give way to.
+    bool inputPending() const
+    {
+        if (buttonEventCount > 0) return true;
+        for (int i = 0; i < 7; i++)
+            if (buttonLatchedStates[i]) return true;
+        return false;
+    }
     bool buttonDown[7] = {false};     // each button's level as the poller last took it
     int64_t buttonEdgeAt[7] = {0};    // when it last changed, to ignore contact bounce
 

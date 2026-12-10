@@ -136,6 +136,16 @@ public:
     int currentChapterIndex = 0; //the current chapter
     int currentChapterStartPageIndex = 0; //at what page does the chapter start
     bool indexingMode = false; //are we currently indexing a book
+    // Stop laying out once a press waits, as background pagination gives way to the reader;
+    // abandoned says it did, and the chapter's count is not to be used.
+    bool abandonOnInput = false;
+    bool abandoned = false;
+    // Stop laying out at this text node, once its page is known; reachedStop says it was.
+    int stopAtElement = -1;
+    bool reachedStop = false;
+    // The book whose opening notice shows how far through the chapter layout has got; empty
+    // when none does.
+    std::string progressTitle;
     std::vector<Book::BookMark> bookMarks; //list of bookmarks for bookmark retention
     std::vector<Style> styleHierarchy; //the hierarchical list of styles
     std::vector<Book::cachedImage> cachedImages;

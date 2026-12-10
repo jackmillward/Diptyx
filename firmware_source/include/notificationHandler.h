@@ -27,7 +27,10 @@ class NotificationHandler
         int64_t splashBarAt = 0;
         void drawIndexingNotification(std::string bookTitle);
         void drawIndexingNotification(std::string bookTitle,int percent);
+        // Opening a book, with room below its title for a progress bar, which bookProgress
+        // draws once laying out the book's first page has taken a second.
         void drawBookOpeningNotification(std::string bookTitle);
+        void bookProgress(const std::string &bookTitle, int percent);
         void drawNotification(std::string notificationText);
         // A book that cannot be read; reason says why, when the reader knows.
         void drawErrorNotification(std::string bookTitle, const std::string &reason = "");

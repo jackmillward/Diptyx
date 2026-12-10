@@ -139,6 +139,10 @@ static const size_t PARSE_RESERVE = 256 * 1024;
 
 bool HtmlParser::outOfMemory()
 {
+  if (abandonOnInput && Device::getInstance().inputPending()) {
+    abandoned = doneParsing = true;
+    return true;
+  }
   if (heap_caps_get_free_size(MALLOC_CAP_SPIRAM) >= PARSE_RESERVE) return false;
   ESP_LOGE(TAG, "Memory is low, so the rest of the chapter is left out");
   doneParsing = true;
@@ -739,6 +743,15 @@ bool HtmlParser::Visit(const tinyxml2::XMLText &text)
   }
   textValue += text.Value();
 
+  // The chapter is parsed in place, so a text node's place in the buffer says how far
+  // through it layout has got.
+  if(!progressTitle.empty())
+  {
+    const char *at = text.Value();
+    if(at >= htmlRaw && at < htmlRaw + htmlLength)
+      Device::getInstance().notificationHandler->bookProgress(progressTitle, (int)(100LL * (at - htmlRaw) / htmlLength));
+  }
+
   if(this->indexingMode)
   {
     for(Book::BookMark &bookMark : this->bookMarks)
@@ -750,6 +763,7 @@ bool HtmlParser::Visit(const tinyxml2::XMLText &text)
       }
 
     }
+    if(stopAtElement >= 0 && currentElementIndex == stopAtElement) reachedStop = doneParsing = true;
 
   }
   if(this->currentPage<this->targetPage || this->indexingMode) currentElementIndex++;

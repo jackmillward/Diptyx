@@ -12,6 +12,16 @@ public:
     virtual bool load(Book *activeBook) = 0;
     virtual bool renderPageToBuffers(int pageNumber, unsigned char *leftScreenBuffer, unsigned char *rightScreenBuffer, int pageCacheIndex=1) = 0;
     virtual bool indexChapters() = 0;
+    // Paginating in the background: beginIndexing gives every chapter an estimated page
+    // count (or, for formats that paginate quickly, counts them all), then countChapter lays
+    // out one chapter for its real count, shifting the position and bookmarks after it by
+    // the difference. With abandonOnInput, a press waiting stops it, leaving the chapter's
+    // estimate; it returns whether the chapter was counted.
+    virtual void beginIndexing() { indexChapters(); }
+    virtual bool countChapter(int chapter, bool abandonOnInput) { return true; }
+    // Find the reading position's spread in its chapter, laying it out only as far as the
+    // position, so the book opens before the chapter is counted (Book::locatedPage).
+    virtual void locatePosition(int chapter) { countChapter(chapter, false); }
 
     virtual int getCurrentChapter(int currentPage) = 0;
     virtual int getCurrentPageInChapter(int currentPage) = 0;
