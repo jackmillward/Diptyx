@@ -105,6 +105,7 @@ void Device::saveSettings() {
     cJSON_AddNumberToObject(render, "fontBold", renderSettings.fontBold);
     cJSON_AddNumberToObject(render, "fontUsage", renderSettings.fontUsage);
     cJSON_AddNumberToObject(render, "hyphenation", renderSettings.hyphenation);
+    cJSON_AddNumberToObject(render, "grayText", renderSettings.grayText);
     cJSON_AddNumberToObject(render, "fontPoints", renderSettings.fontPoints);
     cJSON_AddNumberToObject(render, "lineHeight", spacingToJSON(renderSettings.lineHeight));
     cJSON_AddNumberToObject(render, "paragraphSpace", spacingToJSON(renderSettings.paragraphSpacing));
@@ -139,6 +140,7 @@ void Device::saveSettings() {
     cJSON_AddNumberToObject(device, "vcomLeft", deviceSettings.vcomLeft);
     cJSON_AddNumberToObject(device, "vcomRight", deviceSettings.vcomRight);
     cJSON_AddNumberToObject(device, "doubleTapMs", deviceSettings.doubleTapMs);
+    cJSON_AddNumberToObject(device, "grayMenus", deviceSettings.grayMenus);
     cJSON_AddNumberToObject(device, "bookSortingMethod", static_cast<int> (deviceSettings.bookSortingMethod));
     cJSON_AddItemToObject(root, "deviceSettings", device);
 
@@ -197,6 +199,8 @@ void Device::loadSettings() {
                     renderSettings.fontUsage = j->valueint;
                 if ((j = cJSON_GetObjectItem(render, "hyphenation")) && cJSON_IsNumber(j))
                     renderSettings.hyphenation = j->valueint;
+                if ((j = cJSON_GetObjectItem(render, "grayText")) && cJSON_IsNumber(j))
+                    renderSettings.grayText = j->valueint;
                 if ((j = cJSON_GetObjectItem(render, "fontPoints")) && cJSON_IsNumber(j))
                     renderSettings.fontPoints = j->valueint;
                 // Line spacing added a fraction of a line to the font's; it becomes the line height
@@ -277,6 +281,8 @@ void Device::loadSettings() {
                 if ((j = cJSON_GetObjectItem(device, "vcomRight")) && cJSON_IsNumber(j))
                     deviceSettings.vcomRight = j->valueint;
                 // "doubleTap" was on or off, at a fixed 350 ms, before the time could be chosen.
+                if ((j = cJSON_GetObjectItem(device, "grayMenus")) && cJSON_IsNumber(j))
+                    deviceSettings.grayMenus = j->valueint;
                 if ((j = cJSON_GetObjectItem(device, "doubleTapMs")) && cJSON_IsNumber(j))
                     deviceSettings.doubleTapMs = j->valueint;
                 else if ((j = cJSON_GetObjectItem(device, "doubleTap")) && cJSON_IsNumber(j))

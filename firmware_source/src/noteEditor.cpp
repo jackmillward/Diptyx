@@ -20,6 +20,7 @@
  * DEALINGS IN THE SOFTWARE.
  */
 
+#include "frame.h"
 #include "noteEditor.h"
 
 #include <stdio.h>
@@ -40,7 +41,7 @@ static const char *TAG = "NOTES";
 
 // A page, upright: the panels are 648 by 480, turned.
 static const int PAGE_W = EPD_HEIGHT, PAGE_H = EPD_WIDTH;
-static const int PAGE_BYTES = EPD_WIDTH * EPD_HEIGHT / 8;
+static const int PAGE_BYTES = FRAME_BYTES;
 static const int MARGIN_X = 28, MARGIN_TOP = 28, MARGIN_BOTTOM = 44;  // the bottom holds the page number
 static const int TEXT_W = PAGE_W - 2 * MARGIN_X;
 static const int64_t SAVE_PAUSE_US = 5 * 1000000LL;

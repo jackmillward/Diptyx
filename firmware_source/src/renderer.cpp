@@ -1,3 +1,4 @@
+#include "frame.h"
 #include <cmath>
 #include "lineBreak.h"
 #include "ninep.h"
@@ -622,7 +623,11 @@ int Renderer::drawTextCharacter(int x, int baseline, int index, const FontHandle
     bool realBold, realItalic;
     int scale;
     OutlineFont &face = fontHandler.textFace(style, realBold, realItalic, scale);
-    const OutlineFont::Glyph &glyph = face.glyph(index);
+    // Book text in gray when the reader asks for it (a family's own interface text, drawn
+    // through here over a book, follows the menus' choice).
+    bool gray = scale == 1 && (style.family == FontHandler::BOOK_FAMILY || style.family == FontHandler::MONO_FAMILY
+                               ? Device::getInstance().renderSettings.grayText : Device::getInstance().deviceSettings.grayMenus);
+    const OutlineFont::Glyph &glyph = face.glyph(index, gray);
     int height = face.ascender - face.descender;
     bool overstrike = style.bold && !realBold;
     for (int r = 0; r < glyph.rows; r++)
@@ -631,9 +636,13 @@ int Renderer::drawTextCharacter(int x, int baseline, int index, const FontHandle
         int slant = (style.italic && !realItalic) ? (k - face.descender - height / 2) / 2 : 0;
         for (int c = 0; c < glyph.width; c++)
         {
-            if (!glyph.pixel(r, c)) continue;
+            int level = glyph.level(r, c);
+            if (!level) continue;
             for (int pass = 0; pass <= overstrike; pass++)
-                drawRectangle(x + (glyph.left + c + slant + pass) * scale, baseline + k * scale, scale, scale, color);
+            {
+                if (glyph.depth == 2) inkLevel(x + glyph.left + c + slant + pass, baseline + k, level, color);
+                else drawRectangle(x + (glyph.left + c + slant + pass) * scale, baseline + k * scale, scale, scale, color);
+            }
         }
     }
     return (glyph.advance + overstrike) * scale;
@@ -701,14 +710,21 @@ int Renderer::uiTextWidth(const std::string &utf8String, bool bold, int pixels)
 int Renderer::drawUiCharacter(int x, int baseline, int codepoint, int pixels, bool bold, bool color)
 {
     bool realBold;
-    const OutlineFont::Glyph *glyph = fontHandler.uiGlyph(codepoint, bold, pixels, realBold);
+    const OutlineFont::Glyph *glyph = fontHandler.uiGlyph(codepoint, bold, pixels, realBold, Device::getInstance().deviceSettings.grayMenus);
     if(glyph)
     {
         bool overstrike = bold && !realBold;
         for(int r=0;r<glyph->rows;r++)
             for(int c=0;c<glyph->width;c++)
-                if(glyph->pixel(r,c))
-                    for(int pass=0;pass<=overstrike;pass++) drawPixel(x + glyph->left + c + pass, baseline + glyph->top - 1 - r, color);
+            {
+                int level = glyph->level(r, c);
+                if (!level) continue;
+                for(int pass=0;pass<=overstrike;pass++)
+                {
+                    if (glyph->depth == 2) inkLevel(x + glyph->left + c + pass, baseline + glyph->top - 1 - r, level, color);
+                    else drawPixel(x + glyph->left + c + pass, baseline + glyph->top - 1 - r, color);
+                }
+            }
         return glyph->advance + overstrike;
     }
     const OutlineFont::Glyph &fallback = fontHandler.fallbackGlyph(codepoint);
@@ -1014,10 +1030,46 @@ void Renderer::drawPixel(int x, int y, bool ink)
     int byteLoc = (flippedY / 8) + flippedX * (EPD_WIDTH / 8);
     int bitLoc = 7 - (flippedY % 8);
 
-    if (ink)
+    // Both planes: black or white.
+    if (ink) {
         framebuffer[byteLoc] |= (1 << bitLoc);
-    else
+        framebuffer[PLANE_BYTES + byteLoc] |= (1 << bitLoc);
+    } else {
         framebuffer[byteLoc] &= ~(1 << bitLoc);
+        framebuffer[PLANE_BYTES + byteLoc] &= ~(1 << bitLoc);
+    }
+}
+
+int Renderer::levelAt(int x, int y) const
+{
+    if (x < 0 || x >= EPD_HEIGHT || y < 0 || y >= EPD_WIDTH) return 0;
+    int flippedX = (EPD_HEIGHT - 1) - x;
+    int flippedY = (EPD_WIDTH  - 1) - y;
+    int byteLoc = (flippedY / 8) + flippedX * (EPD_WIDTH / 8);
+    unsigned char bit = 1 << (7 - (flippedY % 8));
+    bool low = framebuffer[byteLoc] & bit, high = framebuffer[PLANE_BYTES + byteLoc] & bit;
+    return low ? (high ? 3 : 2) : (high ? 1 : 0);
+}
+
+void Renderer::inkLevel(int x, int y, int level, bool color)
+{
+    if (level <= 0) return;
+    int now = levelAt(x, y);
+    drawLevel(x, y, color ? std::max(now, level) : std::min(now, 3 - level));
+}
+
+void Renderer::drawLevel(int x, int y, int level)
+{
+    if (x < 0 || x >= EPD_HEIGHT) return;
+    if (y < 0 || y >= EPD_WIDTH) return;
+    int flippedX = (EPD_HEIGHT - 1) - x;
+    int flippedY = (EPD_WIDTH  - 1) - y;
+    int byteLoc = (flippedY / 8) + flippedX * (EPD_WIDTH / 8);
+    unsigned char bit = 1 << (7 - (flippedY % 8));
+    // Low plane: dark gray and black; high plane: light gray and black.
+    bool low = level >= 2, high = level == 1 || level == 3;
+    if (low) framebuffer[byteLoc] |= bit; else framebuffer[byteLoc] &= ~bit;
+    if (high) framebuffer[PLANE_BYTES + byteLoc] |= bit; else framebuffer[PLANE_BYTES + byteLoc] &= ~bit;
 }
 
 // A bookmarked page's dog-ear: the interface font's U+E001, the flap of the bar's U+E000
@@ -1160,7 +1212,7 @@ void Renderer::drawBattery(unsigned char* framebuffer,int level,bool overBook)
 void Renderer::clearScreenBuffer(void)
 {
     fullBleed.erase(this->framebuffer);
-    for(int i=0;i<EPD_WIDTH*EPD_HEIGHT/8;i++)
+    for(int i=0;i<FRAME_BYTES;i++)
     {
         this->framebuffer[i] = 0x00;
     }
@@ -1169,7 +1221,7 @@ void Renderer::clearScreenBuffer(void)
 void Renderer::clearScreenBuffer(unsigned char* framebuffer)
 {
     fullBleed.erase(framebuffer);
-    for(int i=0;i<EPD_WIDTH*EPD_HEIGHT/8;i++)
+    for(int i=0;i<FRAME_BYTES;i++)
     {
         framebuffer[i] = 0x00;
     }

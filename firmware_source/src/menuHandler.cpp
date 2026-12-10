@@ -1,3 +1,4 @@
+#include "frame.h"
 #include "esp_app_desc.h"
 #include <climits>
 #include <strings.h>
@@ -78,8 +79,8 @@ static std::shared_ptr<ActionElement> leading(std::shared_ptr<ActionElement> ite
 MenuHandler::MenuHandler(Renderer *renderer)
 {
     this->renderer = renderer;
-    this->leftPageFrameBuffer = (unsigned char*)calloc(EPD_WIDTH * EPD_HEIGHT / 8,sizeof(unsigned char));
-    this->rightPageFrameBuffer = (unsigned char*)calloc(EPD_WIDTH * EPD_HEIGHT / 8,sizeof(unsigned char));
+    this->leftPageFrameBuffer = (unsigned char*)calloc(FRAME_BYTES,sizeof(unsigned char));
+    this->rightPageFrameBuffer = (unsigned char*)calloc(FRAME_BYTES,sizeof(unsigned char));
     mainMenu = std::make_shared<MenuElement>(renderer, std::string("Diptyx E-reader"),std::string(""));
     libraryMenu = std::make_shared<MenuElement>(renderer, std::string("Library"),std::string("Open & read books"));
     settingsMenu = std::make_shared<MenuElement>(renderer, std::string("Settings"),std::string("Edit main settings, render settings, etc."));
@@ -2281,7 +2282,7 @@ void MenuHandler::drawMenu()
         {
             if(bookToReturnTo->matchesRenderSettings(bookToReturnTo->getCurrentRenderSettings()))
             {
-                memcpy(rightPageFrameBuffer, reader->rightPageFrameBuffer, EPD_WIDTH * EPD_HEIGHT / 8);
+                memcpy(rightPageFrameBuffer, reader->rightPageFrameBuffer, FRAME_BYTES);
                 shown = bookPage = true;
             }
             else

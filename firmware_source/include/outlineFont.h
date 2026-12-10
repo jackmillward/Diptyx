@@ -43,8 +43,15 @@ public:
         uint16_t width = 0;
         uint16_t rows = 0;
         uint16_t pitch = 0;
-        uint8_t *bits = nullptr;  // rows of pitch bytes, leftmost pixel in the high bit
-        bool pixel(int row, int col) const { return bits[row * pitch + (col >> 3)] & (0x80 >> (col & 7)); }
+        uint8_t *bits = nullptr;  // rows of pitch bytes, leftmost pixel in the high bit(s)
+        uint8_t depth = 1;        // bits a pixel: 1, inked or not, or 2, a level of ink
+        bool pixel(int row, int col) const { return level(row, col) != 0; }
+        // The pixel's ink, 0 (none) to 3 (black).
+        int level(int row, int col) const
+        {
+            if (depth == 1) return bits[row * pitch + (col >> 3)] & (0x80 >> (col & 7)) ? 3 : 0;
+            return (bits[row * pitch + (col >> 2)] >> (6 - 2 * (col & 3))) & 3;
+        }
     };
 
     OutlineFont() = default;
@@ -73,7 +80,9 @@ public:
 
     bool hasGlyph(int codepoint);
     // This returns the glyph for a code point, or the font's .notdef glyph when it has none.
-    const Glyph &glyph(int codepoint);
+    // With gray, the glyph is the same hinted outline rendered as coverage, in four levels of
+    // ink (frame.h) rather than inked or not; a bitmap font's glyphs are as they are.
+    const Glyph &glyph(int codepoint, bool gray = false);
     // This returns a code point's advance in pixels, as glyph() would give it, but for an
     // outline font without loading the glyph: laying out text needs only advances.
     int advance(int codepoint);

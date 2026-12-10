@@ -1,3 +1,4 @@
+#include "frame.h"
 #include "reader.h"
 #include "esp_log.h"
 #include <stdio.h>
@@ -14,12 +15,12 @@ static const char *TAG = "reader";
 
 Reader::Reader()
 {
-    leftPageFrameBuffer = (unsigned char*)calloc(EPD_WIDTH * EPD_HEIGHT / 8,sizeof(unsigned char));
-    leftPageFrameBufferNext = (unsigned char*)calloc(EPD_WIDTH * EPD_HEIGHT / 8,sizeof(unsigned char));
-    leftPageFrameBufferPrevious = (unsigned char*)calloc(EPD_WIDTH * EPD_HEIGHT / 8,sizeof(unsigned char));
-    rightPageFrameBuffer = (unsigned char*)calloc(EPD_WIDTH * EPD_HEIGHT / 8,sizeof(unsigned char));
-    rightPageFrameBufferNext = (unsigned char*)calloc(EPD_WIDTH * EPD_HEIGHT / 8,sizeof(unsigned char));
-    rightPageFrameBufferPrevious = (unsigned char*)calloc(EPD_WIDTH * EPD_HEIGHT / 8,sizeof(unsigned char));
+    leftPageFrameBuffer = (unsigned char*)calloc(FRAME_BYTES,sizeof(unsigned char));
+    leftPageFrameBufferNext = (unsigned char*)calloc(FRAME_BYTES,sizeof(unsigned char));
+    leftPageFrameBufferPrevious = (unsigned char*)calloc(FRAME_BYTES,sizeof(unsigned char));
+    rightPageFrameBuffer = (unsigned char*)calloc(FRAME_BYTES,sizeof(unsigned char));
+    rightPageFrameBufferNext = (unsigned char*)calloc(FRAME_BYTES,sizeof(unsigned char));
+    rightPageFrameBufferPrevious = (unsigned char*)calloc(FRAME_BYTES,sizeof(unsigned char));
 }
 
 Reader::~Reader()
@@ -249,10 +250,10 @@ void Reader::nextPage()
         leftPageFrameBufferNext,
         rightPageFrameBufferNext,
         [this]() {
-            memcpy(leftPageFrameBufferPrevious, leftPageFrameBuffer, EPD_WIDTH * EPD_HEIGHT / 8);
-            memcpy(rightPageFrameBufferPrevious, rightPageFrameBuffer, EPD_WIDTH * EPD_HEIGHT / 8);
-            memcpy(leftPageFrameBuffer, leftPageFrameBufferNext, EPD_WIDTH * EPD_HEIGHT / 8);
-            memcpy(rightPageFrameBuffer, rightPageFrameBufferNext, EPD_WIDTH * EPD_HEIGHT / 8);
+            memcpy(leftPageFrameBufferPrevious, leftPageFrameBuffer, FRAME_BYTES);
+            memcpy(rightPageFrameBufferPrevious, rightPageFrameBuffer, FRAME_BYTES);
+            memcpy(leftPageFrameBuffer, leftPageFrameBufferNext, FRAME_BYTES);
+            memcpy(rightPageFrameBuffer, rightPageFrameBufferNext, FRAME_BYTES);
             renderPages(leftPageFrameBufferNext, rightPageFrameBufferNext, 2, 2);
         }
     );
@@ -310,10 +311,10 @@ void Reader::prevPage()
             leftPageFrameBufferPrevious,
             rightPageFrameBufferPrevious,
             [this]() {
-                memcpy(leftPageFrameBufferNext, leftPageFrameBuffer, EPD_WIDTH * EPD_HEIGHT / 8);
-                memcpy(rightPageFrameBufferNext, rightPageFrameBuffer, EPD_WIDTH * EPD_HEIGHT / 8);
-                memcpy(leftPageFrameBuffer, leftPageFrameBufferPrevious, EPD_WIDTH * EPD_HEIGHT / 8);
-                memcpy(rightPageFrameBuffer, rightPageFrameBufferPrevious, EPD_WIDTH * EPD_HEIGHT / 8);
+                memcpy(leftPageFrameBufferNext, leftPageFrameBuffer, FRAME_BYTES);
+                memcpy(rightPageFrameBufferNext, rightPageFrameBuffer, FRAME_BYTES);
+                memcpy(leftPageFrameBuffer, leftPageFrameBufferPrevious, FRAME_BYTES);
+                memcpy(rightPageFrameBuffer, rightPageFrameBufferPrevious, FRAME_BYTES);
                 if(book->currentPage>=2)
                 {
                     renderPages(leftPageFrameBufferPrevious, rightPageFrameBufferPrevious, 0, -2);

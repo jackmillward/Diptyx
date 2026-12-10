@@ -20,6 +20,7 @@
  * DEALINGS IN THE SOFTWARE.
  */
 
+#include "frame.h"
 #include "choiceBar.h"
 #include <string.h>
 #include "UIElements.h"
@@ -66,7 +67,7 @@ void ChoiceBar::draw()
 
 void ChoiceBar::show()
 {
-    under.assign(leftPage, leftPage + EPD_WIDTH * EPD_HEIGHT / 8);
+    under.assign(leftPage, leftPage + FRAME_BYTES);
     draw();
 }
 

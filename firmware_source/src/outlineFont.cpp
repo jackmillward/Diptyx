@@ -346,19 +346,44 @@ int OutlineFont::advance(int codepoint)
     return pixels;
 }
 
-const OutlineFont::Glyph &OutlineFont::glyph(int codepoint)
+const OutlineFont::Glyph &OutlineFont::glyph(int codepoint, bool gray)
 {
-    auto found = cache.find(codepoint);
+    gray = gray && face && FT_IS_SCALABLE(face);
+    int key = gray ? codepoint | (1 << 30) : codepoint;   // code points are below 2^21
+    auto found = cache.find(key);
     if (found != cache.end()) return found->second;
     int scaled = face && FT_IS_SCALABLE(face) ? advance(codepoint) : 0;
-    Glyph &glyph = cache[codepoint];
+    Glyph &glyph = cache[key];
     if (!face) return glyph;
     // The target mode lets FreeType choose the font's hints, or the auto-hinter for a
-    // TrueType font without hinting instructions.
+    // TrueType font without hinting instructions. Gray glyphs keep the same hints: the
+    // outline hinted for black and white, rendered as coverage.
     activate();
-    if (FT_Load_Glyph(face, glyphIndex(codepoint), FT_LOAD_RENDER | FT_LOAD_TARGET_MONO) != 0)
+    if (FT_Load_Glyph(face, glyphIndex(codepoint), gray ? FT_LOAD_TARGET_MONO : FT_LOAD_RENDER | FT_LOAD_TARGET_MONO) != 0)
         return glyph;
     FT_GlyphSlot slot = face->glyph;
+    if (gray && FT_Render_Glyph(slot, FT_RENDER_MODE_NORMAL) != 0) return glyph;
+    if (gray && slot->bitmap.pixel_mode == FT_PIXEL_MODE_GRAY)
+    {
+        // Each pixel's coverage, 0 to 255, to the nearest of four levels of ink.
+        glyph.advance = scaled;
+        glyph.left = slot->bitmap_left;
+        glyph.top = slot->bitmap_top;
+        glyph.width = slot->bitmap.width;
+        glyph.rows = slot->bitmap.rows;
+        glyph.depth = 2;
+        glyph.pitch = (glyph.width + 3) / 4;
+        size_t bytes = (size_t)glyph.pitch * glyph.rows;
+        if (bytes) glyph.bits = (uint8_t *)heap_caps_calloc(1, bytes, MALLOC_CAP_SPIRAM);
+        if (!glyph.bits) { glyph.width = glyph.rows = 0; return glyph; }
+        int stride = slot->bitmap.pitch > 0 ? slot->bitmap.pitch : -slot->bitmap.pitch;
+        for (int r = 0; r < glyph.rows; r++)
+            for (int c = 0; c < glyph.width; c++) {
+                int level = (slot->bitmap.buffer[r * stride + c] * 3 + 127) / 255;
+                glyph.bits[r * glyph.pitch + c / 4] |= level << (6 - 2 * (c & 3));
+            }
+        return glyph;
+    }
     // A bitmap strike's advance is its own; an outline's is outlineAdvance's.
     glyph.advance = FT_IS_SCALABLE(face) ? scaled : (slot->advance.x + 32) >> 6;
     glyph.left = slot->bitmap_left;

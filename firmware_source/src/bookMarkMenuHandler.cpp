@@ -1,3 +1,4 @@
+#include "frame.h"
 #include "bookMarkMenuHandler.h"
 #include "esp_log.h"
 #include "device.h"
@@ -10,8 +11,8 @@ BookMarkMenuHandler::BookMarkMenuHandler(Book *book, Renderer *renderer,FilePars
     this->fileParser = fileParser;
     this->leftPageFrameBuffer = leftPageFrameBuffer;
     this->rightPageFrameBuffer = rightPageFrameBuffer;
-    this->preservedFramebuffer = (unsigned char*)calloc(EPD_WIDTH * EPD_HEIGHT / 8,sizeof(unsigned char));
-    memcpy(preservedFramebuffer, leftPageFrameBuffer, EPD_WIDTH * EPD_HEIGHT / 8);
+    this->preservedFramebuffer = (unsigned char*)calloc(FRAME_BYTES,sizeof(unsigned char));
+    memcpy(preservedFramebuffer, leftPageFrameBuffer, FRAME_BYTES);
 }
 
 BookMarkMenuHandler::~BookMarkMenuHandler()
@@ -52,7 +53,7 @@ std::string BookMarkMenuHandler::label(int index, bool brief) const
 
 void BookMarkMenuHandler::drawMenu()
 {
-    memcpy(leftPageFrameBuffer, preservedFramebuffer, EPD_WIDTH * EPD_HEIGHT / 8);
+    memcpy(leftPageFrameBuffer, preservedFramebuffer, FRAME_BYTES);
 
     renderer->framebuffer = leftPageFrameBuffer;
     int ascender, descender, lineHeight;

@@ -43,6 +43,12 @@ public:
     void drawRectangle(int startx, int starty, int lengthx, int lengthy, bool ink);
     void drawPaddedBox(int startx, int starty, int lengthx, int lengthy, int padding, bool value);
     void drawPixel(int x, int y, bool ink);
+    // A pixel at a level of ink: 0 white, 1 light gray, 2 dark gray, 3 black (frame.h).
+    void drawLevel(int x, int y, int level);
+    int levelAt(int x, int y) const;
+    // A glyph's pixel at a level of ink over what is there: ink (color) darkens it to the
+    // level, white text on black lightens it to the level's inverse.
+    void inkLevel(int x, int y, int level, bool color);
     // Draw a page-sized 1-bit image, given as rows from the top with the leftmost pixel in
     // the high bit and 1 for black.
     void drawBitmap(const uint8_t *bits);

@@ -68,7 +68,7 @@ public:
     // This returns the interface's glyph for a character at a pixel size, or nullptr when
     // neither its text nor its icon font has one. realBold says whether bold came from a bold
     // face rather than overstriking.
-    const OutlineFont::Glyph *uiGlyph(int index, bool bold, int pixels, bool &realBold);
+    const OutlineFont::Glyph *uiGlyph(int index, bool bold, int pixels, bool &realBold, bool gray = false);
     // Set interface text in a family rather than Vera Sans, a bitmap family at its strike
     // nearest each size. An empty or unknown name restores Vera Sans (or the files
     // overriding it).

@@ -20,6 +20,7 @@
  * DEALINGS IN THE SOFTWARE.
  */
 
+#include "frame.h"
 #include "textEntry.h"
 #include <ctype.h>
 #include <string.h>
@@ -118,8 +119,8 @@ void TextEntry::redraw(bool text, bool keys)
 // The panel rises over the page as it is, keeping a copy of the page to draw it on.
 void TextEntry::show()
 {
-    leftUnder.assign(leftPage, leftPage + EPD_WIDTH * EPD_HEIGHT / 8);
-    rightUnder.assign(rightPage, rightPage + EPD_WIDTH * EPD_HEIGHT / 8);
+    leftUnder.assign(leftPage, leftPage + FRAME_BYTES);
+    rightUnder.assign(rightPage, rightPage + FRAME_BYTES);
     redraw(true, true);
 }
 

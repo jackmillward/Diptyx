@@ -53,6 +53,7 @@ public:
         int paragraphIndent = -1; // first-line indent of each paragraph in em, or negative to follow the book
         int fontUsage = 1; // the text set in the reader's font, rather than the book's (FontHandler::Usage)
         int hyphenation = 0; // HYPHENATE_ALWAYS, HYPHENATE_BOOK (the book's hyphens), or HYPHENATE_OFF
+        int grayText = 0;    // book text antialiased in four levels of gray (frame.h); not layout
     };
 
     struct DeviceSettings {
@@ -73,6 +74,7 @@ public:
         int vcomLeft = 23;
         int vcomRight = 23;
         int doubleTapMs = 333; // a second press within this many ms is a double press; 0: off
+        int grayMenus = 0;     // the interface's text antialiased in four levels of gray
         int menuPixels = 15;  // the menu text size, in pixels per em (15 is 8 pt)
         int menuFont = -1;    // the family index of the interface text, -1 until set (Vera Sans); saved by name
         int repeatDelay = 500; // milliseconds a button is held before it repeats, 0 for never

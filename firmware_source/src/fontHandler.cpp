@@ -270,17 +270,17 @@ void FontHandler::uiLineMetrics(int pixels, int &ascender, int &descender, int &
     lineHeight = text->lineHeight;
 }
 
-const OutlineFont::Glyph *FontHandler::uiGlyph(int index, bool bold, int pixels, bool &realBold)
+const OutlineFont::Glyph *FontHandler::uiGlyph(int index, bool bold, int pixels, bool &realBold, bool gray)
 {
     OutlineFont *text = uiFont(uiFonts[bold ? 1 : 0], pixels);
     if (text->hasGlyph(index))
     {
         realBold = bold && !uiBoldSynthetic;
-        return &text->glyph(index);
+        return &text->glyph(index, gray);
     }
     OutlineFont *icons = uiFont(uiFonts[2], pixels);
     realBold = false;
-    if (icons->hasGlyph(index)) return &icons->glyph(index);
+    if (icons->hasGlyph(index)) return &icons->glyph(index, gray);
     return nullptr;
 }
 
