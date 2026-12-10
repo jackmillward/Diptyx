@@ -74,7 +74,9 @@ the panel keeps more of its shading than thresholding, though thresholding keeps
 crisper. --threshold NAME thresholds that image instead, for comparison. Each page is
 written as NAME_left.png and NAME_right.png, 1-bit grayscale PNGs (480 by 648 pixels),
 1 for white, which Renderer::drawBitmap draws; dithered as they are, they are about a tenth
-smaller than the bare bits.
+smaller than the bare bits. Each of IMAGES is also written in four levels of gray, dithered in
+linear light to the panels' measured grays, as NAME_left_gray.png and NAME_right_gray.png,
+2-bit grayscale PNGs, which are drawn in their place while the panels show gray.
 
     make_splash.py [--threshold NAME]...
 
@@ -134,6 +136,46 @@ def convert(image, output, threshold, size=(WIDTH, HEIGHT)):
     write_png(output, width, height, 1, [bits[y * width // 8:(y + 1) * width // 8] for y in range(height)])
 
 
+# The panels' grays as fine dither shows them, in linear light (imageHandler.cpp's
+# grayReflectance): white, light gray, dark gray, black.
+REFLECTANCE = (1.0, 0.60, 0.33, 0.0)
+
+
+def convert_gray(image, output, size=(WIDTH, HEIGHT)):
+    """Write a page in four levels of gray, as the firmware dithers pictures: in linear light,
+    each pixel to the nearest level, the error spread by Floyd and Steinberg's weights on
+    serpentine rows, written as a 2-bit grayscale PNG."""
+    width, height = size
+    if image.size != size:
+        image = image.resize(size, Image.LANCZOS)
+    src = image.load()
+    value = [[((v / 255) / 12.92 if v / 255 <= 0.04045 else (((v / 255) + 0.055) / 1.055) ** 2.4)
+              for v in (src[x, y] for x in range(width))] for y in range(height)]
+    level = [[0] * width for _ in range(height)]
+    for y in range(height):
+        xs = range(width) if y % 2 == 0 else range(width - 1, -1, -1)
+        step = 1 if y % 2 == 0 else -1
+        for x in xs:
+            v = value[y][x]
+            k = min(range(4), key=lambda k: abs(v - REFLECTANCE[k]))
+            level[y][x] = k
+            error = v - REFLECTANCE[k]
+            for dx, dy, weight in ((step, 0, 7), (-step, 1, 3), (0, 1, 5), (step, 1, 1)):
+                if 0 <= x + dx < width and y + dy < height:
+                    value[y + dy][x + dx] += error * weight / 16
+    # PNG gray runs from black to white: 3 is white, 0 black.
+    rows = []
+    for y in range(height):
+        row = bytearray()
+        for x0 in range(0, width, 4):
+            byte = 0
+            for k in range(4):
+                byte |= (3 - level[y][x0 + k]) << (6 - 2 * k)
+            row.append(byte)
+        rows.append(bytes(row))
+    write_png(output, width, height, 2, rows)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--threshold", action="append", choices=list(IMAGES) + list(PAGES) + list(INSETS), default=[],
@@ -143,6 +185,11 @@ def main():
     for name in IMAGES:
         for side, page in zip(("left", "right"), pages(name)):
             convert(page, os.path.join(OUTPUT, f"{name}_{side}.png"), name in args.threshold)
+            # The spreads also in gray, shown while the panels show gray. The insets, small on
+            # a page otherwise white, stay black and white: leaving a gray inset by a turn
+            # would leave a ghost of it.
+            if name not in args.threshold:
+                convert_gray(page, os.path.join(OUTPUT, f"{name}_{side}_gray.png"))
     for name, file in PAGES.items():
         page = Image.open(os.path.join(ART, file)).convert("L")
         convert(page, os.path.join(OUTPUT, f"{name}.png"), name in args.threshold)

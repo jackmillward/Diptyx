@@ -1003,6 +1003,9 @@ void Renderer::drawPaddedBox(int startx, int starty, int lengthx, int lengthy, i
 
 void Renderer::drawBitmap(const Engraving *engraving)
 {
+    if (epd.grayActive())
+        for (const auto &spread : GRAY_ENGRAVINGS)
+            if (spread.mono == engraving) engraving = spread.gray;
     drawBitmap(engraving, 0, EPD_WIDTH - 1);
 }
 
