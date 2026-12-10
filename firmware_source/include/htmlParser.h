@@ -143,6 +143,17 @@ public:
     // Stop laying out at this text node, once its page is known; reachedStop says it was.
     int stopAtElement = -1;
     bool reachedStop = false;
+    // While counting, where each page begins is added here; see Book::pageStarts.
+    std::vector<Book::PageStart> *pageStarts = nullptr;
+    // A spread drawn from its left page's start, as a preview of two pages.
+    bool previewSpread = false;
+    // Whether a block's first letter may still be set where the preview starts: not when the
+    // page it starts was found with that letter already set.
+    bool previewFirstLetter = true;
+    // Whether the preview's first text node begins with a joining space: -1 when no start
+    // recorded it. nodeLeadingSpace says whether the text node being laid out did.
+    int previewLeadingSpace = -1;
+    bool nodeLeadingSpace = false;
     // The book whose opening notice shows how far through the chapter layout has got; empty
     // when none does.
     std::string progressTitle;

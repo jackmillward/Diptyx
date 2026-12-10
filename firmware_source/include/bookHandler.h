@@ -96,6 +96,21 @@ public:
     // once every count is real. A record stores an estimate negated.
     std::vector<bool> chapterEstimated;
     bool pagesEstimated() const { return !chapterEstimated.empty(); }
+    // Where each page of each counted chapter begins: its first text node, the characters of
+    // it on the page before, and whether a forced break began it. A page is drawn from its
+    // start, rather than by laying out its chapter from the beginning. Kept while the book is
+    // open, not saved; the first entry of each chapter stands for its start.
+    // A page that begins otherwise than in text (an image, a rule, a forced break), or with
+    // floats from the pages before still to place, is not usable: it is drawn by laying out
+    // its chapter from the beginning.
+    struct PageStart {
+        int element = 0, offset = 0;
+        bool forced = false;
+        bool usable = false;
+        bool firstLetter = false;   // a block's ::first-letter is still to be set
+        bool leadingSpace = false;  // the text node began with a space joining it to the text before
+    };
+    std::vector<std::vector<PageStart>> pageStarts;
     // A spread known to exist in a chapter not yet counted: where opening found the reading
     // position, laying out its chapter only that far. -1 when none. Not saved.
     int locatedPage = -1;

@@ -56,6 +56,8 @@ public:
     void addSpace(int pixels);
     // Return whether anything is set on this page yet.
     bool pageHasContent() const { return currentLine > 0 || !line.empty() || !floats.empty(); }
+    // Whether floats set beside the lines are still in place.
+    bool hasFloats() const { return !floats.empty(); }
     // Return the width of the lines of a block in a style.
     int lineRoom(const Style &style) const;
     // Continue the line at x pixels from its start, as a tab stop does for a table's column.

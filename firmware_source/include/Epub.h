@@ -81,6 +81,8 @@ public:
   bool indexChapters() override;
   void beginIndexing() override;
   bool countChapter(int chapter, bool abandonOnInput) override;
+  // Whether spreads are drawn from their pages' starts (Book::pageStarts); off, for testing.
+  static bool drawFromPageStarts;
   void locatePosition(int chapter) override;
   // The spine items' sizes, for estimating their page counts.
   std::vector<size_t> m_chapterSizes;

@@ -712,12 +712,13 @@ bool HtmlParser::VisitEnter(const tinyxml2::XMLElement &element, const tinyxml2:
         const char *start = element.Attribute("start");
         listCounters.push_back(start ? atoi(start) - 1 : 0);
       }
-      if (strcasecmp(tag_name, "li") == 0 && !(previewElement >= 0 && !previewStarted))
+      // Items are counted even before a preview's page, so its numbers continue the list.
+      if (strcasecmp(tag_name, "li") == 0)
       {
         int number = listCounters.empty() ? 1 : ++listCounters.back();
         if (const char *value = element.Attribute("value")) number = atoi(value);
         std::vector<int> marker = listMarker(style.listStyle, number);
-        if (!marker.empty()) contentParser->parseMarker(marker, style);
+        if (!marker.empty() && !(previewElement >= 0 && !previewStarted)) contentParser->parseMarker(marker, style);
       }
     }
     styleHierarchy.push_back(style);
@@ -736,11 +737,14 @@ bool HtmlParser::Visit(const tinyxml2::XMLText &text)
   // The text is copied into a buffer kept between nodes, so it is rarely allocated.
   std::string &textValue = this->textValue;
   textValue.clear();
-  if(this->precedingWhiteSpace)
-  {
-    this->precedingWhiteSpace = false;
-    if(!this->isNewLine) textValue += ' ';
-  }
+  // A space joins this text to what came before, unless it begins a line. A preview's first
+  // text node takes it as its page's start recorded it, as skipping the text before keeps no
+  // account of the white space.
+  nodeLeadingSpace = this->precedingWhiteSpace && !this->isNewLine;
+  if(previewElement >= 0 && !previewStarted && previewLeadingSpace >= 0 && textNodeIndex + 1 == previewElement)
+    nodeLeadingSpace = previewLeadingSpace;
+  this->precedingWhiteSpace = false;
+  if(nodeLeadingSpace) textValue += ' ';
   textValue += text.Value();
 
   // The chapter is parsed in place, so a text node's place in the buffer says how far
@@ -828,6 +832,7 @@ bool HtmlParser::visitText(std::string_view textValue)
     {
       // The preview's page begins with this float.
       previewStarted = true;
+      if(!previewFirstLetter) firstLetterBlock = nullptr;
       currentPage = targetPage;
       contentParser->finishPage();
     }
@@ -853,6 +858,7 @@ bool HtmlParser::visitText(std::string_view textValue)
     }
     // The preview's page begins here, empty, partway into this text if it continues a line.
     previewStarted = true;
+    if(!previewFirstLetter) firstLetterBlock = nullptr;
     currentPage = targetPage;
     contentParser->finishPage();
     contentParser->forcedBreak = previewForcedBreak;
@@ -1052,6 +1058,21 @@ void HtmlParser::parse()
 void HtmlParser::nextPage(int remaining)
 {
   this->currentPage++;
+  // Where the new page begins, as the right page's start is recorded below.
+  if(pageStarts && indexingMode)
+  {
+    Book::PageStart start;
+    start.forced = contentParser->forcedBreak;
+    start.element = remaining < 0 ? textNodeIndex + 1 : textNodeIndex;
+    start.offset = remaining < 0 ? 0 : textNodeLength - remaining;
+    // The text carried over is the end of a line, which may begin in an earlier text node
+    // (an opening quote before an italic word); such a start is not usable.
+    start.firstLetter = firstLetterBlock != nullptr;
+    start.leadingSpace = nodeLeadingSpace;
+    start.usable = remaining >= 0 && remaining <= textNodeLength && contentParser->line.empty() &&
+                   contentParser->pageFloats.empty() && !contentParser->hasFloats();
+    pageStarts->push_back(start);
+  }
   struct PlaceFloats {
     HtmlParser *parser;
     ~PlaceFloats() {
@@ -1061,10 +1082,14 @@ void HtmlParser::nextPage(int remaining)
   } placeFloats{this};
   if(previewElement >= 0)
   {
-    // A preview is one page. Before it starts, the pages skipped are not counted.
-    if(!previewStarted) currentPage = targetPage;
-    else if(!indexingMode) doneParsing = true;
-    return;
+    // A preview is one page, or a spread. Before it starts, the pages skipped are not
+    // counted.
+    if(!previewStarted) { currentPage = targetPage; return; }
+    if(!previewSpread)
+    {
+      if(!indexingMode) doneParsing = true;
+      return;
+    }
   }
   if(this->currentPage==this->targetPage+1)
   {
@@ -1086,6 +1111,6 @@ void HtmlParser::nextPage(int remaining)
 
 bool HtmlParser::drawingPage() const
 {
-  if(previewElement >= 0) return previewStarted && currentPage == targetPage;
+  if(previewElement >= 0) return previewStarted && (currentPage == targetPage || (previewSpread && currentPage == targetPage + 1));
   return currentPage == targetPage || currentPage == targetPage + 1;
 }

@@ -352,7 +352,21 @@ void Reader::indexPages(void)
 
 bool Reader::paginateInBackground()
 {
-    if(!book || !fileParser || !book->pagesEstimated()) return false;
+    if(!book || !fileParser) return false;
+    if(!book->pagesEstimated())
+    {
+        // Every chapter counted: the pages' starts of the chapter being read and the next,
+        // when this session has not laid them out, so turning through them is quick.
+        int from = fileParser->getCurrentChapter(book->currentPage);
+        for(int chapter = from; chapter <= from + 1 && chapter < (int)book->chapterPageCounts.size(); chapter++)
+        {
+            if(book->chapterPageCounts[chapter] <= 2) continue;   // one spread: drawn from its start anyway
+            if(chapter < (int)book->pageStarts.size() && !book->pageStarts[chapter].empty()) continue;
+            fileParser->countChapter(chapter, true);
+            return true;
+        }
+        return false;
+    }
     int chapters = (int)book->chapterEstimated.size();
     int from = fileParser->getCurrentChapter(book->currentPage);
     int chapter = -1;
