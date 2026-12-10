@@ -1,5 +1,13 @@
 #include "imageHandler.h"
+#include "device.h"
 #include "esp_heap_caps.h"  // for heap_caps_get_free_size
+
+// The light and dark grays' reflectance, in thousandths of white's, as dithering takes them:
+// measured on the panels against black-and-white dither (the console's "graytest"), light
+// gray matching 60% white pixels and dark 33%. As fine dither, which is what a picture is,
+// black pixels spread less than solid black, so these are the grays' worth in a picture
+// rather than their reflectance as large areas. The console's "grayreflect" changes them.
+int grayReflectance[2] = {600, 330};
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include <algorithm>
@@ -1078,6 +1086,10 @@ void Image::floydSteinbergDither() {
     }
 
     constexpr int WHITE = 4095;
+    // With gray, four levels: the panels' grays, as reflectances in linear light, by level
+    // of ink (frame.h), as grayReflectance gives them.
+    const int REFLECTANCE[4] = {WHITE, WHITE * grayReflectance[0] / 1000, WHITE * grayReflectance[1] / 1000, 0};
+    bool gray = Device::getInstance().renderSettings.grayText;
     static int16_t linear[256];
     if (linear[255] == 0)
         for (int v = 0; v < 256; v++) {
@@ -1100,8 +1112,17 @@ void Image::floydSteinbergDither() {
             int x = reverse ? width - 1 - i : i;
             uint8_t &pixel = imageData[y * width + x];
             int value = linear[pixel] + currLine[x + 1];
-            int quantized = value < WHITE / 2 ? 0 : WHITE;
-            pixel = quantized ? 255 : 0;
+            int quantized, level;   // the level's reflectance, and its ink (0 white to 3 black)
+            if (gray) {
+                level = 3;
+                for (int k = 0; k < 4; k++)
+                    if (abs(value - REFLECTANCE[k]) < abs(value - REFLECTANCE[level])) level = k;
+                quantized = REFLECTANCE[level];
+            } else {
+                quantized = value < WHITE / 2 ? 0 : WHITE;
+                level = quantized ? 0 : 3;
+            }
+            pixel = 255 - level * 85;   // white 255, light gray 170, dark gray 85, black 0
 
             // Spread the error, in sixteenths, ahead on this row and to the row below.
             int error = value - quantized;

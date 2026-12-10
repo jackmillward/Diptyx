@@ -1252,8 +1252,8 @@ void Renderer::drawImage(Image& image,int startX, int startY)
     {
         for(int y=0;y<h;y++)
         {
-            bool pixelVal = !(pixels[x+y*w]>250);
-            this->drawPixel(x+startX,EPD_WIDTH-y-startY,pixelVal);
+            // The dither's levels: white 255, light gray 170, dark gray 85, black 0.
+            this->drawLevel(x+startX,EPD_WIDTH-y-startY,(255 - pixels[x+y*w] + 42) / 85);
         }
 
     }
