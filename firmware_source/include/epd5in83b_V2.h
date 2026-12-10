@@ -118,6 +118,8 @@ public:
     void beginJob();
     void endJob();
     void waitJobs();
+    // Whether the display task is still doing the last job: the panels do not yet show it.
+    bool updating() const;
     struct Job {
         Epd &epd;
         Job(Epd &epd) : epd(epd) { epd.beginJob(); }

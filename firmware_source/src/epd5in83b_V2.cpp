@@ -135,6 +135,11 @@ void Epd::waitJobs()
     jobInFlight = false;
 }
 
+bool Epd::updating() const
+{
+    return jobInFlight && uxSemaphoreGetCount(jobDone) == 0;
+}
+
 void Epd::activateDisplay(bool isLeft)
 {
     if(isLeft)

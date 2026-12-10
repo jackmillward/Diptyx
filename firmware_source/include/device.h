@@ -162,11 +162,11 @@ public:
     // held, first the repeat delay after the first action finished (a redraw can take longer
     // than the delay), then each repeat interval after the previous repeat started.
     bool buttonFires(gpio_num_t pin);
-    // How far the action buttonFires last allowed should move a picker or list. While
-    // repeating, it is the number of repeat intervals since the previous step, since a redraw
-    // can take longer than one.
+    // How far the action buttonFires last allowed should move a long list: one item for a
+    // press, REPEAT_STEPS for each repeat while held. A fixed step a redraw, however long the
+    // redraws take, is predictable, and what is shown is where the selection is.
+    static const int REPEAT_STEPS = 5;
     int actionSteps = 1;
-    int lastSteps = 0; // the previous repeat's steps; the next may take at most one more
     // Whether the list a repeating button moves through is long enough (more than
     // LONG_LIST entries) for the fast refresh and value skipping. The action sets it.
     static const int LONG_LIST = 9;

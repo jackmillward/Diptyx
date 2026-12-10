@@ -583,14 +583,14 @@ bool Device::buttonFires(gpio_num_t pin)
         return true;
     }
     if (!buttonStates[pin] || deviceSettings.repeatDelay <= 0 || buttonDoneAt[pin] == 0) return false;
+    // A repeat waits for the panels to show the last step, so each starts from what is seen
+    // and letting go stops where the panels stopped: updates are asynchronous, and one still
+    // drawing when the next step was taken showed a step after the button was released.
+    if (renderer && renderer->epd.updating()) return false;
     int64_t now = esp_timer_get_time();
     if (buttonRepeats[pin] == 0 ? now - buttonDoneAt[pin] < deviceSettings.repeatDelay * 1000LL
                                 : now - buttonStartAt[pin] < deviceSettings.repeatInterval * 1000LL) return false;
-    // Step by the intervals since the previous step, at most 10 and at most one more than
-    // the previous step, so a slow redraw does not end in a long jump.
-    actionSteps = buttonRepeats[pin] == 0 ? 1
-                : std::max(1, std::min({10, lastSteps + 1, int((now - buttonStartAt[pin]) / (deviceSettings.repeatInterval * 1000LL))}));
-    lastSteps = actionSteps;
+    actionSteps = REPEAT_STEPS;
     buttonRepeats[pin]++;
     buttonStartAt[pin] = now;
     buttonPending[pin] = true;
@@ -616,7 +616,6 @@ void Device::restartRepeatTiming()
     int64_t now = esp_timer_get_time();
     for (int i = 0; i < NUM_BUTTONS; i++)
         if (buttonStates[button_pins[i]] && buttonRepeats[button_pins[i]] > 0) buttonStartAt[button_pins[i]] = now;
-    lastSteps = 0;
 }
 
 bool Device::buttonRepeating()
