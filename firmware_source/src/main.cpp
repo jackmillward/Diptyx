@@ -1472,20 +1472,25 @@ static void serveRebootNotice()
 // A notice the host named is drawn first, if the main loop or the boot question draws it
 // within a few seconds; the reboot does not wait longer, so a busy or wedged firmware is
 // still reached.
-static void rebootToBootloader(void *param)
+// Enters the ROM bootloader, with the blue LED held lit so the reader can tell it waits for
+// a computer (the ROM leaves held pins alone; app_main releases the hold). usbStarted says
+// whether TinyUSB has the bus, which must be left first. The ROM bootloader keeps the board
+// powered even unplugged: in download mode it routes the USB controller's external PHY
+// signals to their default pins, and GPIO38, the power latch, becomes USB_EXTPHY_VMO,
+// whatever the firmware set or held there; only the button's 10 s cutoff ends it.
+[[noreturn]] static void enterRomBootloader(bool usbStarted)
 {
-    vTaskDelay(pdMS_TO_TICKS(100)); // let TinyUSB finish the host's control transfer
-    if(rebootNotice >= 0)
-    {
-        rebootNoticeShown = false;
-        rebootNoticeRequested = true;
-        for(int i = 0; i < 40 && !rebootNoticeShown; i++) vTaskDelay(pdMS_TO_TICKS(100));
-    }
+    gpio_hold_dis(GPIO_NUM_48);
+    gpio_set_level(GPIO_NUM_48, 1);
+    gpio_set_direction(GPIO_NUM_48, GPIO_MODE_OUTPUT);
+    gpio_hold_en(GPIO_NUM_48);
     // Leave the bus first, so the host sees the firmware's device go: handed straight to the
     // USB-Serial/JTAG controller, the pull-up never drops, and the host keeps talking to a
     // device that is gone without ever finding the ROM bootloader's.
-    tud_disconnect();
-    vTaskDelay(pdMS_TO_TICKS(200));
+    if (usbStarted) {
+        tud_disconnect();
+        vTaskDelay(pdMS_TO_TICKS(200));
+    }
     // Hand the USB PHY back to the USB-Serial/JTAG controller, which the ROM bootloader uses.
     CLEAR_PERI_REG_MASK(RTC_CNTL_USB_CONF_REG, RTC_CNTL_SW_HW_USB_PHY_SEL | RTC_CNTL_SW_USB_PHY_SEL | RTC_CNTL_USB_PAD_ENABLE);
     // Startup disabled the USB-Serial/JTAG pad and clock, since no console uses it, and only
@@ -1499,6 +1504,19 @@ static void rebootToBootloader(void *param)
     // esp_restart() resets only the CPUs, leaving the OTG controller as TinyUSB configured
     // it. A system reset clears the controller but keeps the RTC registers set above.
     esp_rom_software_reset_system();
+    while (true) {}
+}
+
+static void rebootToBootloader(void *param)
+{
+    vTaskDelay(pdMS_TO_TICKS(100)); // let TinyUSB finish the host's control transfer
+    if(rebootNotice >= 0)
+    {
+        rebootNoticeShown = false;
+        rebootNoticeRequested = true;
+        for(int i = 0; i < 40 && !rebootNoticeShown; i++) vTaskDelay(pdMS_TO_TICKS(100));
+    }
+    enterRomBootloader(true);
 }
 
 static void printSdDiagnostics(void *param)
@@ -1846,6 +1864,13 @@ static void cdcReceived(int itf, cdcacm_event_t *event)
                 }, "btConsole", 6144, strdup(line + 3), 5, NULL);
                 continue;
             }
+            // "crash": a panic, for testing the crash guard and reading core dumps; its dump
+            // replaces the one saved at the last real crash.
+            if(strcmp(line, "crash") == 0)
+            {
+                ESP_LOGE(TAG, "crash: aborting, as asked");
+                abort();
+            }
             if(strcmp(line, "refresh library") == 0)
             {
                 consoleRefreshRequested = true;
@@ -1997,6 +2022,34 @@ static const char *usbStrings[] = {
     "Diptyx files",
 };
 
+// USB: the console's port, and with everything, the console's commands and log and the 9P
+// server; without, only its line coding commands, for the crash guard (the 1200 bps touch).
+// The 9P port's class driver answers only transfers the server starts, so it is safe idle.
+static void startUsb(bool everything)
+{
+    ESP_LOGI(TAG, "USB initialization");
+    tinyusb_config_t tusb_cfg = TINYUSB_DEFAULT_CONFIG();
+    tusb_cfg.phy.self_powered = true;
+    tusb_cfg.phy.vbus_monitor_io = GPIO_NUM_16;
+    tusb_cfg.descriptor.device = &usbDevice;
+    tusb_cfg.descriptor.full_speed_config = usbConfiguration;
+    tusb_cfg.descriptor.string = usbStrings;
+    tusb_cfg.descriptor.string_count = sizeof usbStrings / sizeof usbStrings[0];
+    ESP_ERROR_CHECK(tinyusb_driver_install(&tusb_cfg));
+    memoryCheckpoint("USB");
+    tinyusb_config_cdcacm_t acm_cfg = {
+        .cdc_port = TINYUSB_CDC_ACM_0,
+        .callback_rx = everything ? cdcReceived : nullptr,
+        .callback_line_coding_changed = cdcLineCodingChanged,
+    };
+    ESP_ERROR_CHECK(tinyusb_cdcacm_init(&acm_cfg));
+    if (!everything) return;
+    ESP_ERROR_CHECK(tinyusb_console_init(TINYUSB_CDC_ACM_0));
+    Ninep::start();
+    memoryCheckpoint("9P");
+    ESP_LOGI(TAG, "USB initialization DONE");
+}
+
 extern "C" void app_main(void)
 {
     appMainAt = rtc_time_slowclk_to_us(rtc_time_get(), esp_clk_slowclk_cal_get());
@@ -2022,6 +2075,20 @@ extern "C" void app_main(void)
     //startup procedure:
     //configure the power pin, rumble, and status led
     //power pin
+    // The USB detect pin, read before anything else has configured it.
+    auto usbPowered = []() {
+        gpio_hold_dis(GPIO_NUM_16);
+        gpio_set_direction(GPIO_NUM_16, GPIO_MODE_INPUT);
+        gpio_pulldown_en(GPIO_NUM_16);
+        vTaskDelay(pdMS_TO_TICKS(10));
+        return gpio_get_level(GPIO_NUM_16) != 0;
+    };
+    auto releaseLatch = []() {
+        gpio_hold_dis(GPIO_NUM_38);
+        gpio_reset_pin(GPIO_NUM_38);
+        gpio_set_direction(GPIO_NUM_38, GPIO_MODE_OUTPUT);
+        gpio_set_level(GPIO_NUM_38, 0);
+    };
     switch(esp_reset_reason()) {
     case ESP_RST_PANIC: case ESP_RST_INT_WDT: case ESP_RST_TASK_WDT: case ESP_RST_WDT:
         crashBoots++;
@@ -2032,6 +2099,7 @@ extern "C" void app_main(void)
     }
     if(crashBoots >= CRASH_BOOTS_MAX) { // give up and release the latch, powering off unless on USB
         crashBoots = 0;
+        gpio_hold_dis(GPIO_NUM_48);
         // The blue LED flashes first, about 4.5 times a second for 5 s, as a fast busy signal
         // does: the only sign of the failure a user can see.
         gpio_reset_pin(GPIO_NUM_48);
@@ -2041,10 +2109,17 @@ extern "C" void app_main(void)
             vTaskDelay(pdMS_TO_TICKS(110));
         }
         gpio_set_level(GPIO_NUM_48, 0);
-        gpio_hold_dis(GPIO_NUM_38);
-        gpio_reset_pin(GPIO_NUM_38);
-        gpio_set_direction(GPIO_NUM_38, GPIO_MODE_OUTPUT);
-        gpio_set_level(GPIO_NUM_38, 0);
+        releaseLatch();
+        // On USB power, which the latch does not cut, it waits with the LED lit and only the
+        // console's port on USB, whose 1200 bps touch takes it to the ROM bootloader, where a
+        // computer can read the core dump and install a fix without anyone touching the
+        // device (diptyx dev core, dev flash). Unplugged, it is off, the latch released.
+        // Nothing else starts: not the 9P server, the card, or the console's commands.
+        if (usbPowered()) {
+            ESP_LOGE(TAG, "%d crash boots in a row: waiting for a computer", CRASH_BOOTS_MAX);
+            gpio_set_level(GPIO_NUM_48, 1);
+            startUsb(false);
+        }
         while(true) vTaskDelay(portMAX_DELAY);
     }
     // The bootloader set the latch already (bootloader_components/power_latch), so a
@@ -2055,7 +2130,8 @@ extern "C" void app_main(void)
     gpio_hold_en(GPIO_NUM_38);
     //gpio_deep_sleep_hold_en();
 
-    //led pin
+    //led pin (held lit by a trip to the ROM bootloader)
+    gpio_hold_dis(GPIO_NUM_48);
     gpio_reset_pin(GPIO_NUM_48);
     gpio_set_direction(GPIO_NUM_48, GPIO_MODE_OUTPUT);
     gpio_set_level(GPIO_NUM_48, 1);
@@ -2077,26 +2153,7 @@ extern "C" void app_main(void)
     
 
     //init the usb cdc serial
-    ESP_LOGI(TAG, "USB initialization");
-    tinyusb_config_t tusb_cfg = TINYUSB_DEFAULT_CONFIG();
-    tusb_cfg.phy.self_powered = true;
-    tusb_cfg.phy.vbus_monitor_io = GPIO_NUM_16;
-    tusb_cfg.descriptor.device = &usbDevice;
-    tusb_cfg.descriptor.full_speed_config = usbConfiguration;
-    tusb_cfg.descriptor.string = usbStrings;
-    tusb_cfg.descriptor.string_count = sizeof usbStrings / sizeof usbStrings[0];
-    ESP_ERROR_CHECK(tinyusb_driver_install(&tusb_cfg));
-    memoryCheckpoint("USB");
-    tinyusb_config_cdcacm_t acm_cfg = {
-        .cdc_port = TINYUSB_CDC_ACM_0,
-        .callback_rx = cdcReceived,
-        .callback_line_coding_changed = cdcLineCodingChanged,
-    };
-    ESP_ERROR_CHECK(tinyusb_cdcacm_init(&acm_cfg));
-    ESP_ERROR_CHECK(tinyusb_console_init(TINYUSB_CDC_ACM_0));
-    Ninep::start();
-    memoryCheckpoint("9P");
-    ESP_LOGI(TAG, "USB initialization DONE");
+    startUsb(true);
     ESP_LOGI(TAG, "booting");
     ESP_ERROR_CHECK(nvs_flash_init());
     Wifi::restoreClock(); // the clock is no earlier than when it was last set
