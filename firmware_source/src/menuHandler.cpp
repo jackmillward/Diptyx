@@ -321,6 +321,10 @@ auto fileTransferButton = leading(std::make_shared<ActionElement>(
     readSettingsMenu->addChild(textBoldBox);
     readSettingsMenu->addChild(fontUsageBox);
     readSettingsMenu->addChild(hyphenationBox);
+    // Four gray levels (frame.h): book text antialiased and pictures in gray; the panels are
+    // then sent gray updates (Epd::displayGray).
+    readSettingsMenu->addChild(std::make_shared<ValueElement>(renderer, std::string("Gray text"), std::string("Antialiased, with gray pictures"),
+        std::vector<int> {0,1}, std::vector<std::string> {std::string("Off"),std::string("On")}, &(Device::getInstance().renderSettings.grayText)));
     readSettingsMenu->addChild(showPagePercentageBox);
     // Dark and sunlight modes are the whole device's, in Device settings; they are here too,
     // as the in-book menu opens Book settings, so they can be changed while reading.
@@ -334,6 +338,8 @@ auto fileTransferButton = leading(std::make_shared<ActionElement>(
     deviceSettingsMenu->addChild(doubleTapBox);
     deviceSettingsMenu->addChild(nightModeBox);
     deviceSettingsMenu->addChild(sunlightModeBox);
+    deviceSettingsMenu->addChild(std::make_shared<ValueElement>(renderer, std::string("Gray menus"), std::string("The interface's text antialiased"),
+        std::vector<int> {0,1}, std::vector<std::string> {std::string("Off"),std::string("On")}, &(Device::getInstance().deviceSettings.grayMenus)));
     deviceSettingsMenu->addChild(standbyTimeoutBox);
     deviceSettingsMenu->addChild(standbyScreenBox);
     deviceSettingsMenu->addChild(standbyShutdownBox);

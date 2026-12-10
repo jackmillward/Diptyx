@@ -36,7 +36,9 @@ public:
     void DisplayPicture(bool isLeft, const UBYTE *blackimage);
     void DisplayPictureBoth(const unsigned char *leftScreenBuffer, const unsigned char *rightScreenBuffer);
     void DisplayPictureBoth(const unsigned char *leftScreenBuffer, const unsigned char *rightScreenBuffer,std::function<void()> callback);
-    void sendScreenBuffer(const unsigned char *screenBuffer,bool isFlipped);
+    // Inverted in dark mode unless told otherwise (invert false: a gray pass's masks).
+    void sendScreenBuffer(const unsigned char *screenBuffer, bool isFlipped, bool invert);
+    void sendScreenBuffer(const unsigned char *screenBuffer, bool isFlipped);
     void SendCommand(unsigned char command);
     void SendData(unsigned char data);
     void InitPartial(bool isLeft);
@@ -51,9 +53,37 @@ public:
     void SetFullLUT(void);
     void Sleep(bool isLeft);
     void SleepBoth();
+    void powerOffBoth();   // SleepBoth's commands, within a job
     void DeepSleep(bool isLeft);
     void Clear(bool isLeft);
     void forceRefresh(void);
+    // Four gray levels (frame.h): pages are shown in gray while either gray preference is on.
+    // A full update draws the black pixels with the full waveform, as a black-and-white page
+    // is drawn, the rest white; then a pass drives the gray pixels alone, KW toward black for
+    // light frames and WK for dark (whiten is unused there).
+    // A turn is two partial passes over the pixels that change: toward white for clear frames,
+    // then from white to their levels. The frame counts are set from the console (graytiming).
+    // Black takes 30 frames, as the full waveform's last phase does: at 20, a partial update's,
+    // thin strokes came out faint in patches across the panel.
+    // mode chooses a full update's waveform (console "graymode"): ours, or Good Display's
+    // 4-gray tables at 100 Hz, as they were made, or at 50 Hz, twice the drive.
+    struct GrayTiming {
+        int light = 6, dark = 12, black = 30, whiten = 10, clear = 35;
+        enum Mode { Ours, GoodDisplay, GoodDisplay50 } mode = GoodDisplay;
+        // Good Display's grays: the last group's white, black, white, and black frames, and
+        // black's last pulse (console "gdtiming").
+        int gdLight[4] = {7, 4, 4, 1}, gdDark[4] = {8, 1, 3, 4}, gdBlack = 19;
+        // Turns at 100 Hz, or 50 for twice the drive (console "grayturn 50|100").
+        bool fastTurns = true;
+        // A turn's clearing of the old grays (console "grayclear LIGHT DARK BLACK", black
+        // being clear above).
+        int clearLight = 10, clearDark = 20;
+    } grayTiming;
+    bool grayActive() const;
+    void displayGray(const unsigned char *left, const unsigned char *right, bool full);
+    void runGray(const unsigned char *left, const unsigned char *right, bool full);
+    // The frame a panel shows in gray (frame.h), or null when none has been drawn.
+    const unsigned char *grayFrame(bool isLeft) const;
     void DisplayPicturePartial(bool isLeft, const UBYTE *blackimage,int partialMinX,int partialMinY,int partialMaxX,int partialMaxY);
     void DisplayPicturePartialFast(bool isLeft, const UBYTE *blackimage,int partialMinX,int partialMinY,int partialMaxX,int partialMaxY);
     int partialUpdatesRemaining[2] = {0,0};

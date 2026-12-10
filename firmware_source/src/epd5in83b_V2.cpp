@@ -1,3 +1,4 @@
+#include "frame.h"
 #include <stdlib.h>
 #include "epd5in83b_V2.h"
 #include "esp_log.h"
@@ -21,6 +22,11 @@ static const char *TAG = "EPD";
 // quarter of a panel. Moving a menu's selection changes about 28,000 pixels, so a move or
 // two leave the screen as it is, and a third cleans it up.
 static const long IDLE_CLEANUP_PIXELS = 75000;
+// A gray turn taking away inked pixels over more than this fraction of a panel (1/3) is a
+// full update instead: an engraving's ink covers about 45% of a panel, a page of text's,
+// gray edges and all, about 15%. Pictures, at 15 to 25%, are the reader's to judge, by
+// their area (Reader::pictureRefresh).
+static const int DENSE_INK = 3;
 
 #define T1 20
 #define T2 1
@@ -219,6 +225,11 @@ void Epd::Sleep(bool isLeft) {
 void Epd::SleepBoth() {
     finishRefresh();
     Job job(*this);
+    powerOffBoth();
+}
+
+void Epd::powerOffBoth()
+{
     ESP_LOGI("EPD", "Shutting down displays...");
     activateDisplay(true);
     SendCommand(0x02); // POWER_OFF
@@ -494,6 +505,12 @@ void Epd::DisplayPicture(bool isLeft, const UBYTE *blackimage) {
     Job job(*this);
     (isLeft ? lastLeftBuffer : lastRightBuffer) = blackimage;
     recordShown(isLeft, blackimage);
+    if (grayActive()) {
+        // In gray, a panel's update is a gray turn of that panel: only the pixels that change
+        // are driven, so a window needs no special handling.
+        displayGray(isLeft ? blackimage : nullptr, isLeft ? nullptr : blackimage, false);
+        return;
+    }
     initSPI();
     DelayMs(10);
 
@@ -521,7 +538,11 @@ void Epd::DisplayPicture(bool isLeft, const UBYTE *blackimage) {
 // rows at a time through tmpBuf.
 void Epd::sendScreenBuffer(const unsigned char *screenBuffer, bool isFlipped)
 {
-    bool invert = Device::getInstance().deviceSettings.nightMode;
+    sendScreenBuffer(screenBuffer, isFlipped, Device::getInstance().deviceSettings.nightMode);
+}
+
+void Epd::sendScreenBuffer(const unsigned char *screenBuffer, bool isFlipped, bool invert)
+{
     const int rowBytes = (int)width, rowCount = (int)height;
     const int chunkRows = std::max(1, (int)SEND_CHUNK / rowBytes);
     DigitalWrite(dc_pin, 1);
@@ -660,6 +681,19 @@ void Epd::DisplayPictureBoth(const unsigned char *leftScreenBuffer, const unsign
 {
     finishRefresh();
     Job job(*this);
+    if (grayActive()) {
+        lastLeftBuffer = leftScreenBuffer;
+        lastRightBuffer = rightScreenBuffer;
+        recordShown(true, leftScreenBuffer);
+        recordShown(false, rightScreenBuffer);
+        bool full = chooseFullRefresh(true);
+        if (full) {
+            if(!forcedDoubleRefresh) partialUpdatesRemaining[true] = Device::getInstance().deviceSettings.displayRefresh;
+            forcedDoubleRefresh = forcedFullRefresh = quickMode = false;
+        } else if (partialUpdatesRemaining[true] > 0) partialUpdatesRemaining[true]--;
+        displayGray(leftScreenBuffer, rightScreenBuffer, full);
+        return;
+    }
     lastLeftBuffer = leftScreenBuffer;
     lastRightBuffer = rightScreenBuffer;
     recordShown(true, leftScreenBuffer);
@@ -708,6 +742,11 @@ void Epd::DisplayPictureBoth(const unsigned char *leftScreenBuffer, const unsign
 void Epd::DisplayPictureBoth(const unsigned char *leftScreenBuffer, const unsigned char *rightScreenBuffer,std::function<void()> callback )
 {
     finishRefresh();
+    if (grayActive()) {
+        DisplayPictureBoth(leftScreenBuffer, rightScreenBuffer);
+        callback();
+        return;
+    }
     beginJob();
     lastLeftBuffer = leftScreenBuffer;
     lastRightBuffer = rightScreenBuffer;
@@ -767,6 +806,12 @@ void Epd::DisplayPicturePartial(bool isLeft, const UBYTE *blackimage,
     Job job(*this);
     (isLeft ? lastLeftBuffer : lastRightBuffer) = blackimage;
     recordShown(isLeft, blackimage);
+    if (grayActive()) {
+        // In gray, a panel's update is a gray turn of that panel: only the pixels that change
+        // are driven, so a window needs no special handling.
+        displayGray(isLeft ? blackimage : nullptr, isLeft ? nullptr : blackimage, false);
+        return;
+    }
     initSPI();
     DelayMs(10);
 
@@ -891,6 +936,12 @@ void Epd::DisplayPicturePartialFast(bool isLeft, const UBYTE *blackimage,
     Job job(*this);
     (isLeft ? lastLeftBuffer : lastRightBuffer) = blackimage;
     recordShown(isLeft, blackimage);
+    if (grayActive()) {
+        // In gray, a panel's update is a gray turn of that panel: only the pixels that change
+        // are driven, so a window needs no special handling.
+        displayGray(isLeft ? blackimage : nullptr, isLeft ? nullptr : blackimage, false);
+        return;
+    }
     initSPI();
     DelayMs(10);
 
@@ -982,4 +1033,271 @@ void Epd::DisplayPicturePartialFast(bool isLeft, const UBYTE *blackimage,
     // ---- refresh ----
     SendCommand(0x12); // REFRESH
     startedRefresh(isLeft, !isLeft, true, After::Nothing);
+}
+
+bool Epd::grayActive() const
+{
+    const Device &device = Device::getInstance();
+    return device.renderSettings.grayText || device.deviceSettings.grayMenus;
+}
+
+// What the panels show in gray, a frame for each: the next turn's starting point. Null until
+// a gray update has drawn the panel, whose next update is then full.
+static unsigned char *grayShown[2] = {nullptr, nullptr};
+
+const unsigned char *Epd::grayFrame(bool isLeft) const
+{
+    return grayActive() ? grayShown[isLeft] : nullptr;
+}
+
+
+void Epd::displayGray(const unsigned char *left, const unsigned char *right, bool full)
+{
+    Job job(*this);
+    runGray(left, right, full);
+    // As in black and white: the panels are powered off after each update but the
+    // interface's, which follow each other quickly, and after those too in sunlight mode;
+    // never while a held button repeats, whose updates follow each other more quickly still.
+    Device &device = Device::getInstance();
+    if (!device.buttonRepeating() && (!uiActive() || device.deviceSettings.sunlightMode)) powerOffBoth();
+}
+
+void Epd::runGray(const unsigned char *left, const unsigned char *right, bool full)
+{
+    initSPI();
+    DelayMs(10);
+    DisplayPowerTimer = esp_timer_get_time();
+    static unsigned char *old = nullptr, *fresh = nullptr;
+    if (!old) old = (unsigned char *)heap_caps_malloc(PLANE_BYTES, MALLOC_CAP_SPIRAM);
+    if (!fresh) fresh = (unsigned char *)heap_caps_malloc(PLANE_BYTES, MALLOC_CAP_SPIRAM);
+    for (int side = 0; side < 2; side++)
+        if (!grayShown[side]) {
+            grayShown[side] = (unsigned char *)heap_caps_calloc(1, FRAME_BYTES, MALLOC_CAP_SPIRAM);
+            full = true;
+        }
+    if (!old || !fresh || !grayShown[0] || !grayShown[1]) return;
+    // In dark mode each page's levels are inverted here, white for black and light gray for
+    // dark: every pass below works from the levels the panels are to show, and sends its
+    // planes as they are, since most are masks of the pixels to drive rather than pages.
+    static unsigned char *inverted[2] = {nullptr, nullptr};
+    if (Device::getInstance().deviceSettings.nightMode) {
+        const unsigned char *given[2] = {right, left};
+        for (int side = 0; side < 2; side++) {
+            if (!given[side]) continue;
+            if (!inverted[side]) inverted[side] = (unsigned char *)heap_caps_malloc(FRAME_BYTES, MALLOC_CAP_SPIRAM);
+            if (!inverted[side]) return;
+            for (size_t i = 0; i < FRAME_BYTES; i++) inverted[side][i] = ~given[side][i];
+        }
+        if (left) left = inverted[1];
+        if (right) right = inverted[0];
+    }
+    const GrayTiming &t = grayTiming;
+    // Each table: one phase at a level (0x40 toward black, 0x80 toward white) for frames,
+    // then a frame at ground.
+    auto table = [&](unsigned char command, int frames, unsigned char level) {
+        SendCommand(command);
+        unsigned char row[6] = {(unsigned char)(frames ? level : 0x00), (unsigned char)std::max(frames, 1), 0x01, 0x00, 0x00, 0x01};
+        for (unsigned char b : row) SendData(b);
+        for (int i = 0; i < 42 - 6; i++) SendData(0x00);
+    };
+    auto tables = [&](int ww, unsigned char wwLevel, int kw, int wk, int kk, unsigned char kkLevel) {
+        table(0x20, 0, 0);          // VCOM at ground
+        table(0x21, ww, wwLevel);
+        table(0x22, kw, 0x40);
+        table(0x23, wk, 0x40);
+        table(0x24, kk, kkLevel);
+    };
+    auto pass = [&](bool isLeft, const unsigned char *oldPlane, const unsigned char *newPlane) {
+        activateDisplay(isLeft);
+        SendCommand(0x10);
+        sendScreenBuffer(oldPlane, isLeft, false);
+        SendCommand(0x13);
+        sendScreenBuffer(newPlane, isLeft, false);
+        SendCommand(0x12);
+    };
+    // Either page may be null, for a panel left as it is.
+    const unsigned char *pages[2] = {right, left};   // indexed by isLeft
+    std::vector<bool> sides;
+    for (bool isLeft : {true, false})
+        if (pages[isLeft]) sides.push_back(isLeft);
+    if (sides.empty()) return;
+    auto waitSides = [&]() {
+        if (sides.size() == 2) WaitUntilIdleBoth();
+        else { activateDisplay(sides[0]); WaitUntilIdle(); }
+    };
+    // A turn that would take away dense ink, such as leaving an engraving or a large picture,
+    // is a full update: a turn leaves a ghost of it. Text's ink covers far less of a panel.
+    if (!full)
+        for (bool isLeft : sides) {
+            const unsigned char *page = pages[isLeft], *shownPage = grayShown[isLeft];
+            long leaving = 0;
+            for (size_t i = 0; i < PLANE_BYTES; i++) {
+                unsigned char changed = (page[i] ^ shownPage[i]) | (page[PLANE_BYTES + i] ^ shownPage[PLANE_BYTES + i]);
+                leaving += __builtin_popcount(changed & (shownPage[i] | shownPage[PLANE_BYTES + i]));
+            }
+            if (leaving > (long)PLANE_BYTES * 8 / DENSE_INK) {
+                ESP_LOGI(TAG, "gray turn leaves %ld inked pixels; updating fully", leaving);
+                full = true;
+            }
+        }
+    // A page with no grays, such as an engraving's splash or a black-and-white menu, takes the
+    // black-and-white full waveform (our own full update, whose gray pass it then skips):
+    // Good Display's tables leave black dither faint.
+    bool pagesGray = false;
+    for (bool isLeft : sides)
+        for (size_t i = 0; i < PLANE_BYTES && !pagesGray; i++)
+            pagesGray = pages[isLeft][i] != pages[isLeft][PLANE_BYTES + i];
+    if (full && pagesGray && grayTiming.mode != GrayTiming::Ours) {
+        // Good Display's 4-gray tables, as Waveshare's EPD_4in2.c (MIT) loads them for the
+        // UC8176: every pixel shaken white and black, ending black; then black pixels driven
+        // on and the rest toward white; then each level settled, the grays from black by short
+        // alternating pulses. Each table is our order's: white, light, dark, black.
+        static const unsigned char gdVcom[42] = {
+            0x00, 0x0A, 0x00, 0x00, 0x00, 0x01, 0x60, 0x14, 0x14, 0x00, 0x00, 0x01,
+            0x00, 0x14, 0x00, 0x00, 0x00, 0x01, 0x00, 0x13, 0x0A, 0x01, 0x00, 0x01};
+        static const unsigned char gdWhite[42] = {
+            0x40, 0x0A, 0x00, 0x00, 0x00, 0x01, 0x90, 0x14, 0x14, 0x00, 0x00, 0x01,
+            0x10, 0x14, 0x0A, 0x00, 0x00, 0x01, 0xA0, 0x13, 0x01, 0x00, 0x00, 0x01};
+        static const unsigned char gdLight[42] = {
+            0x40, 0x0A, 0x00, 0x00, 0x00, 0x01, 0x90, 0x14, 0x14, 0x00, 0x00, 0x01,
+            0x00, 0x14, 0x0A, 0x00, 0x00, 0x01, 0x99, 0x0B, 0x04, 0x04, 0x01, 0x01};
+        static const unsigned char gdDark[42] = {
+            0x40, 0x0A, 0x00, 0x00, 0x00, 0x01, 0x90, 0x14, 0x14, 0x00, 0x00, 0x01,
+            0x00, 0x14, 0x0A, 0x00, 0x00, 0x01, 0x99, 0x0C, 0x01, 0x03, 0x04, 0x01};
+        static const unsigned char gdBlack[42] = {
+            0x80, 0x0A, 0x00, 0x00, 0x00, 0x01, 0x90, 0x14, 0x14, 0x00, 0x00, 0x01,
+            0x20, 0x14, 0x0A, 0x00, 0x00, 0x01, 0x50, 0x13, 0x01, 0x00, 0x00, 0x01};
+        // The grays' last group (white, black, white, black frames) and black's last pulse
+        // come from grayTiming, for tuning on the panels.
+        unsigned char light[42], dark[42], black[42];
+        memcpy(light, gdLight, 42);
+        memcpy(dark, gdDark, 42);
+        memcpy(black, gdBlack, 42);
+        for (int f = 0; f < 4; f++) {
+            light[19 + f] = grayTiming.gdLight[f];
+            dark[19 + f] = grayTiming.gdDark[f];
+        }
+        black[19] = grayTiming.gdBlack;
+        const unsigned char *gd[5] = {gdVcom, gdWhite, light, dark, black};
+        if (sides.size() == 2) InitNormalBoth();
+        else InitNormal(sides[0]);
+        for (bool isLeft : sides) {
+            activateDisplay(isLeft);
+            for (int n = 0; n < 5; n++) {
+                SendCommand(0x20 + n);
+                for (int b = 0; b < 42; b++) SendData(gd[n][b]);
+            }
+            SendCommand(0x30);
+            SendData(grayTiming.mode == GrayTiming::GoodDisplay ? FAST_PLL : NORMAL_PLL);
+            pass(isLeft, pages[isLeft] + PLANE_BYTES, pages[isLeft]);
+        }
+        waitSides();
+    } else if (full) {
+        // The black pixels with the full waveform, as a black-and-white page is drawn (a
+        // single pulse toward black leaves fine detail faint), the rest white; then the gray
+        // pixels alone from white to their levels.
+        if (sides.size() == 2) InitNormalBoth();
+        else InitNormal(sides[0]);
+        for (bool isLeft : sides) {
+            const unsigned char *page = pages[isLeft];
+            for (size_t i = 0; i < PLANE_BYTES; i++) fresh[i] = page[i] & page[PLANE_BYTES + i];
+            activateDisplay(isLeft);
+            SendCommand(0x13);
+            sendScreenBuffer(fresh, isLeft, false);
+            SendCommand(0x12);
+        }
+        waitSides();
+        bool anyGray = false;
+        for (bool isLeft : sides) {
+            const unsigned char *page = pages[isLeft];
+            for (size_t i = 0; i < PLANE_BYTES; i++) {
+                old[i] = page[PLANE_BYTES + i] & ~page[i];   // light: KW
+                fresh[i] = page[i] & ~page[PLANE_BYTES + i]; // dark: WK
+                anyGray = anyGray || old[i] || fresh[i];
+            }
+            if (!anyGray) continue;
+            activateDisplay(isLeft);
+            initPhase2();
+            tables(0, 0, t.light, t.dark, 0, 0);
+            pass(isLeft, old, fresh);
+        }
+        waitSides();
+    } else {
+        if (sides.size() == 2) InitPartialBoth();
+        else InitPartial(sides[0]);
+        // The turns' frame rate: 50 Hz, or 100 Hz for turns in half the time, half as strong.
+        for (bool isLeft : sides) {
+            activateDisplay(isLeft);
+            SendCommand(0x30);
+            SendData(grayTiming.fastTurns ? FAST_PLL : NORMAL_PLL);
+        }
+        // When no changed pixel goes to a gray, as with a progress bar or a black-and-white
+        // menu, one pass does: those going white driven toward white (KW), those going black
+        // toward black (WK), from whatever level they were at.
+        bool toGray = false;
+        for (bool isLeft : sides) {
+            const unsigned char *page = pages[isLeft], *shownPage = grayShown[isLeft];
+            for (size_t i = 0; i < PLANE_BYTES && !toGray; i++) {
+                unsigned char changed = (page[i] ^ shownPage[i]) | (page[PLANE_BYTES + i] ^ shownPage[PLANE_BYTES + i]);
+                toGray = (page[i] ^ page[PLANE_BYTES + i]) & changed;
+            }
+        }
+        if (!toGray) {
+            for (bool isLeft : sides) {
+                const unsigned char *page = pages[isLeft], *shownPage = grayShown[isLeft];
+                for (size_t i = 0; i < PLANE_BYTES; i++) {
+                    unsigned char changed = (page[i] ^ shownPage[i]) | (page[PLANE_BYTES + i] ^ shownPage[PLANE_BYTES + i]);
+                    old[i] = ~page[i] & changed;      // to white
+                    fresh[i] = page[i] & changed;     // to black
+                }
+                activateDisplay(isLeft);
+                table(0x20, 0, 0);
+                table(0x21, 0, 0);
+                table(0x22, t.clear, 0x80);
+                table(0x23, t.black, 0x40);
+                table(0x24, 0, 0);
+                pass(isLeft, old, fresh);
+            }
+            waitSides();
+        } else {
+        // Pass 1: the pixels whose level changes toward white, each by as much as its old
+        // level needs, the old level choosing the table (its high bit as old data, its low as
+        // new): black for clear frames, the grays for clearLight and clearDark, white not at
+        // all. Driven alike, grays came out whiter than white, and white pixels, driven at
+        // all, fell short of black in the next pass: either way the old page showed through.
+        for (bool isLeft : sides) {
+            const unsigned char *page = pages[isLeft], *shownPage = grayShown[isLeft];
+            for (size_t i = 0; i < PLANE_BYTES; i++) {
+                unsigned char changed = (page[i] ^ shownPage[i]) | (page[PLANE_BYTES + i] ^ shownPage[PLANE_BYTES + i]);
+                old[i] = shownPage[PLANE_BYTES + i] & changed;
+                fresh[i] = shownPage[i] & changed;
+            }
+            activateDisplay(isLeft);
+            table(0x20, 0, 0);
+            table(0x21, 0, 0);
+            table(0x22, t.clearLight, 0x80);
+            table(0x23, t.clearDark, 0x80);
+            table(0x24, t.clear, 0x80);
+            pass(isLeft, old, fresh);
+        }
+        waitSides();
+        // Pass 2: those pixels from white to their levels; the others not driven at all.
+        for (bool isLeft : sides) {
+            const unsigned char *page = pages[isLeft], *shownPage = grayShown[isLeft];
+            for (size_t i = 0; i < PLANE_BYTES; i++) {
+                unsigned char changed = (page[i] ^ shownPage[i]) | (page[PLANE_BYTES + i] ^ shownPage[PLANE_BYTES + i]);
+                old[i] = page[PLANE_BYTES + i] & changed;
+                fresh[i] = page[i] & changed;
+            }
+            activateDisplay(isLeft);
+            tables(0, 0, t.light, t.dark, t.black, 0x40);
+            pass(isLeft, old, fresh);
+        }
+        waitSides();
+        }
+    }
+    if (left) memcpy(grayShown[1], left, FRAME_BYTES);
+    if (right) memcpy(grayShown[0], right, FRAME_BYTES);
+    loadedPartialFrames = 0;   // the partial tables are to be loaded again
+    ESP_LOGI(TAG, "gray %s update", full ? "full" : "turn");
 }

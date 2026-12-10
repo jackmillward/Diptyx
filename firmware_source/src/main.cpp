@@ -2,6 +2,7 @@
 #include <sys/stat.h>
 #include <stdio.h>
 #include <string.h>
+#include "frame.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "driver/spi_master.h"
@@ -76,6 +77,48 @@ static RTC_NOINIT_ATTR uint32_t debugStandbyMagic;
 static volatile bool debugStandbyRequested = false;
 // "standby": standby as the idle timeout enters it, light first, for tests
 static volatile bool consoleStandbyRequested = false;
+// "gray redraw": the main loop redraws what the panels show with a full gray update.
+static volatile bool grayRedrawRequested = false;
+// "graytest": the main loop draws the gray calibration page. "reopen": it draws the book's
+// spread again, as after a setting changes.
+static volatile bool grayTestRequested = false, reopenRequested = false;
+// The test cells' percentages of white, light gray's ten then dark gray's ("graytest P...").
+static int grayTestPercents[20] = {20, 25, 30, 35, 40, 45, 50, 55, 60, 65, 2, 4, 6, 8, 10, 12, 15, 18, 22, 26};
+extern int grayReflectance[2];
+
+// A calibration page for each gray: a patch of it, and cells of black-and-white dither at
+// known fractions of white beside it, each half dither and half the gray, labeled with
+// the fraction. The fraction of the cell that matches is the gray's reflectance as fine
+// dither shows it, which is what pictures are dithered with.
+static void drawGrayTest(Renderer *renderer, unsigned char *page, int level, const char *name, const int *percents)
+{
+    static const uint8_t BAYER[8][8] = {
+        {0, 32, 8, 40, 2, 34, 10, 42}, {48, 16, 56, 24, 50, 18, 58, 26},
+        {12, 44, 4, 36, 14, 46, 6, 38}, {60, 28, 52, 20, 62, 30, 54, 22},
+        {3, 35, 11, 43, 1, 33, 9, 41}, {51, 19, 59, 27, 49, 17, 57, 25},
+        {15, 47, 7, 39, 13, 45, 5, 37}, {63, 31, 55, 23, 61, 29, 53, 21}};
+    renderer->framebuffer = page;
+    renderer->clearScreenBuffer();
+    int pixels = renderer->uiPixels();
+    std::string title = std::string(name) + ": which cell's halves match?";
+    renderer->drawUiText((EPD_HEIGHT - renderer->uiTextWidth(title, true, pixels)) / 2, EPD_WIDTH - 40, title, pixels, true);
+    // The gray alone (y runs up from the page's foot).
+    for (int y = EPD_WIDTH - 220; y < EPD_WIDTH - 60; y++)
+        for (int x = 160; x < 320; x++) renderer->drawLevel(x, y, level);
+    const int CELL = 80, GAP = 12, LEFT = (EPD_HEIGHT - (5 * CELL + 4 * GAP)) / 2;
+    for (int i = 0; i < 10; i++) {
+        int x0 = LEFT + (i % 5) * (CELL + GAP);
+        int top = (i < 5 ? 400 : 250);
+        int threshold = (percents[i] * 64 + 50) / 100;
+        for (int y = top - CELL; y < top; y++)
+            for (int x = x0; x < x0 + CELL; x++) {
+                if (x < x0 + CELL / 2) renderer->drawLevel(x, y, BAYER[y % 8][x % 8] < threshold ? 0 : 3);
+                else renderer->drawLevel(x, y, level);
+            }
+        std::string label = std::to_string(percents[i]) + "%";
+        renderer->drawUiText(x0 + (CELL - renderer->uiTextWidth(label, false, pixels)) / 2, top - CELL - 24, label, pixels, false);
+    }
+}
 // "refresh library": as Device settings' "Refresh library", a restart that reads every book again
 static volatile bool consoleRefreshRequested = false;
 // A 38400 bps line coding change dumps the displayed screens from the main loop.
@@ -1171,6 +1214,38 @@ void main_task(void *param) {
             esp_restart();
         }
 
+        if (grayTestRequested) {
+            grayTestRequested = false;
+            drawGrayTest(renderer, reader->leftPageFrameBuffer, 1, "Light gray", grayTestPercents);
+            drawGrayTest(renderer, reader->rightPageFrameBuffer, 2, "Dark gray", grayTestPercents + 10);
+            renderer->epd.forceRefresh();
+            renderer->epd.DisplayPictureBoth(reader->leftPageFrameBuffer, reader->rightPageFrameBuffer);
+            printf("graytest: shown\n");
+        }
+        if (reopenRequested) {
+            reopenRequested = false;
+            if (device.state == Device::State::Reading && reader->book) reader->openPage();
+            printf("reopen: done\n");
+        }
+        if (grayRedrawRequested) {
+            grayRedrawRequested = false;
+            // Copies of what is shown, as the reader may draw into the buffers it sent.
+            static unsigned char *redraw[2] = {nullptr, nullptr};
+            Epd &epd = renderer->epd;
+            for (int side = 0; side < 2; side++)
+                if (!redraw[side]) redraw[side] = (unsigned char *)heap_caps_malloc(FRAME_BYTES, MALLOC_CAP_SPIRAM);
+            if (redraw[0] && redraw[1] && epd.grayFrame(true) && epd.grayFrame(false)) {
+                memcpy(redraw[1], epd.grayFrame(true), FRAME_BYTES);
+                memcpy(redraw[0], epd.grayFrame(false), FRAME_BYTES);
+                const unsigned char *left = epd.lastLeftBuffer, *right = epd.lastRightBuffer;
+                epd.forceRefresh();
+                epd.DisplayPictureBoth(redraw[1], redraw[0]);
+                epd.lastLeftBuffer = left;
+                epd.lastRightBuffer = right;
+            }
+            printf("gray redraw: done\n");
+        }
+
         //check if we wake because we need to enter deep sleep
         now = esp_timer_get_time();
         if (debugStandbyRequested || tapStandby || consoleStandbyRequested ||
@@ -1902,6 +1977,82 @@ static void cdcReceived(int itf, cdcacm_event_t *event)
             if(strcmp(line, "refresh library") == 0)
             {
                 consoleRefreshRequested = true;
+                continue;
+            }
+            // "graytiming LIGHT DARK BLACK WHITEN CLEAR": the gray updates' frame counts
+            // (Epd::GrayTiming), for tuning them on the panels.
+            {
+                Epd::GrayTiming t = renderer->epd.grayTiming;
+                if(sscanf(line, "graytiming %d %d %d %d %d", &t.light, &t.dark, &t.black, &t.whiten, &t.clear) == 5)
+                {
+                    renderer->epd.grayTiming = t;
+                    printf("graytiming: light %d, dark %d, black %d, whiten %d, clear %d\n", t.light, t.dark, t.black, t.whiten, t.clear);
+                    continue;
+                }
+            }
+            // "graymode lut|gd|gd50": full gray updates by our waveform or Good Display's.
+            if(strncmp(line, "graymode ", 9) == 0)
+            {
+                const char *m = line + 9;
+                Epd::GrayTiming &g = renderer->epd.grayTiming;
+                g.mode = strcmp(m, "gd") == 0 ? Epd::GrayTiming::GoodDisplay
+                       : strcmp(m, "gd50") == 0 ? Epd::GrayTiming::GoodDisplay50 : Epd::GrayTiming::Ours;
+                printf("graymode: %d\n", (int)g.mode);
+                continue;
+            }
+            // "gdtiming LW LB LW LB DW DB DW DB BLACK": Good Display's grays' last frames.
+            {
+                Epd::GrayTiming &g = renderer->epd.grayTiming;
+                int v[9];
+                if(sscanf(line, "gdtiming %d %d %d %d %d %d %d %d %d", &v[0], &v[1], &v[2], &v[3], &v[4], &v[5], &v[6], &v[7], &v[8]) == 9)
+                {
+                    for (int f = 0; f < 4; f++) { g.gdLight[f] = v[f]; g.gdDark[f] = v[4 + f]; }
+                    g.gdBlack = v[8];
+                    printf("gdtiming: light %d %d %d %d, dark %d %d %d %d, black %d\n", v[0], v[1], v[2], v[3], v[4], v[5], v[6], v[7], v[8]);
+                    continue;
+                }
+            }
+            if(strcmp(line, "grayturn 50") == 0 || strcmp(line, "grayturn 100") == 0)
+            {
+                renderer->epd.grayTiming.fastTurns = line[9] == '1';
+                printf("grayturn: %s Hz\n", renderer->epd.grayTiming.fastTurns ? "100" : "50");
+                continue;
+            }
+            if(strncmp(line, "graytest", 8) == 0 && (line[8] == 0 || line[8] == ' '))
+            {
+                int p[20], n = 0, used;
+                const char *q = line + 8;
+                while (n < 20 && sscanf(q, "%d%n", &p[n], &used) == 1) { q += used; n++; }
+                if (n == 20) memcpy(grayTestPercents, p, sizeof p);
+                grayTestRequested = true;
+                continue;
+            }
+            if(strcmp(line, "reopen") == 0) { reopenRequested = true; continue; }
+            {
+                int light, dark;
+                if(sscanf(line, "grayreflect %d %d", &light, &dark) == 2)
+                {
+                    grayReflectance[0] = light;
+                    grayReflectance[1] = dark;
+                    printf("grayreflect: light %d, dark %d\n", light, dark);
+                    continue;
+                }
+            }
+            {
+                int light, dark, black;
+                if(sscanf(line, "grayclear %d %d %d", &light, &dark, &black) == 3)
+                {
+                    Epd::GrayTiming &g = renderer->epd.grayTiming;
+                    g.clearLight = light;
+                    g.clearDark = dark;
+                    g.clear = black;
+                    printf("grayclear: light %d, dark %d, black %d\n", light, dark, black);
+                    continue;
+                }
+            }
+            if(strcmp(line, "gray redraw") == 0)
+            {
+                grayRedrawRequested = true;
                 continue;
             }
             if(strcmp(line, "standby") == 0)
