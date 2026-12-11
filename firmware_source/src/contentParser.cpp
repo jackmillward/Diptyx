@@ -275,9 +275,10 @@ int ContentParser::lineRoom(const Style &style) const
     return EPD_HEIGHT - 2 * horizontalMargin() - style.left - style.right;
 }
 
-void ContentParser::tabTo(int x, const Style &style)
+void ContentParser::tabTo(int x, const Style &style, bool fresh)
 {
-    if(line.empty() || lineBufferWidth >= x) return;
+    if(fresh && !lineStarted) startLine(style, false);
+    if((!fresh && line.empty()) || lineBufferWidth >= x) return;
     bool wordStart = false;
     Character tab = character('\t', style, wordStart);
     tab.advance = x - lineBufferWidth;

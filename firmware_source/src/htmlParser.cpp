@@ -192,16 +192,29 @@ int HtmlParser::cellWidth(const tinyxml2::XMLElement &cell, const Style &style)
   int width = 0;
   for (const tinyxml2::XMLNode *node = cell.FirstChild(); node; node = node->NextSibling())
   {
-    if (const tinyxml2::XMLElement *child = node->ToElement()) width += cellWidth(*child, style);
+    // Each element's text in its own style (a <small> page heading, say), computed beneath
+    // this one's, as the cascade will set it.
+    if (const tinyxml2::XMLElement *child = node->ToElement())
+    {
+      styleHierarchy.push_back(style);
+      bool block;
+      Style childStyle = elementStyle(*child, block);
+      styleHierarchy.pop_back();
+      width += cellWidth(*child, childStyle);
+    }
     else if (node->ToText())
       for (int c : decodeHtmlEntities(utf8ToCodePoints(node->Value()))) width += renderer->fontHandler.textWidth(c == 0x00A0 ? ' ' : c, text);
   }
   return width;
 }
 
-// Return where a table's columns begin, from its widest cells, an em apart. The list is
-// empty when the table has fewer than two columns or they do not fit a line.
-std::vector<int> HtmlParser::measureColumns(const tinyxml2::XMLElement &table, const Style &style)
+// Return a table's columns, each as wide as its widest cell, an em apart, as CSS's automatic
+// table layout sets them when they fit. A table with a set width (width: 100%, say) shares the
+// room left over among its columns in proportion to their widths. When they do not fit a
+// line, the first column's text wraps, and the others are set against the table's right edge,
+// so a list's page numbers stay flush right. The columns are empty when the table has fewer
+// than two, or the first would be left less than a third of the line.
+TableColumns HtmlParser::measureColumns(const tinyxml2::XMLElement &table, const Style &style)
 {
   std::vector<int> widths;
   std::vector<const tinyxml2::XMLElement *> rows;
@@ -210,26 +223,58 @@ std::vector<int> HtmlParser::measureColumns(const tinyxml2::XMLElement &table, c
     if (strcasecmp(child->Name(), "tr") == 0) rows.push_back(child);
     else for (const tinyxml2::XMLElement *row = child->FirstChildElement("tr"); row; row = row->NextSiblingElement("tr")) rows.push_back(row);
   }
+  // Each cell in its own style beneath the table's and its row's, as they will be set (the
+  // table not yet among the open elements' styles as it is measured).
+  styleHierarchy.push_back(style);
   for (const tinyxml2::XMLElement *row : rows)
   {
+    bool block;
+    styleHierarchy.push_back(elementStyle(*row, block));
     size_t column = 0;
     for (const tinyxml2::XMLElement *cell = row->FirstChildElement(); cell; cell = cell->NextSiblingElement(), column++)
     {
-      bool block;
       Style cellStyle = elementStyle(*cell, block);
       int width = cellWidth(*cell, cellStyle) + 1;
       if (column >= widths.size()) widths.push_back(0);
       widths[column] = std::max(widths[column], width);
     }
+    styleHierarchy.pop_back();
   }
-  std::vector<int> columns;
+  styleHierarchy.pop_back();
+  TableColumns columns;
+  if (widths.size() < 2) return columns;
+  int room = contentParser->lineRoom(style), gap = style.pixels;
+  int natural = -gap;
+  for (int width : widths) natural += width + gap;
+  int tableWidth = style.widthSet && style.width > 0 ? std::min(style.width, room) : 0;
+  if (natural <= room)
+  {
+    // Room to spare, shared out up to the table's set width.
+    int extra = std::max(0, tableWidth - natural), sum = natural - gap * ((int)widths.size() - 1);
+    int given = 0;
+    for (size_t i = 0; i < widths.size(); i++)
+    {
+      int share = sum > 0 ? (int)((int64_t)extra * widths[i] / sum) : 0;
+      if (i + 1 == widths.size()) share = extra - given;
+      given += share;
+      widths[i] += share;
+    }
+  }
+  else
+  {
+    // The first column takes what the others leave, and wraps.
+    int rest = 0;
+    for (size_t i = 1; i < widths.size(); i++) rest += widths[i] + gap;
+    widths[0] = room - rest;
+    if (widths[0] < room / 3) return columns;
+  }
   int x = 0;
   for (int width : widths)
   {
-    columns.push_back(x);
-    x += width + style.pixels;
+    columns.start.push_back(x);
+    columns.width.push_back(width);
+    x += width + gap;
   }
-  if (widths.size() < 2 || x - style.pixels > contentParser->lineRoom(style)) columns.clear();
   return columns;
 }
 
@@ -751,7 +796,26 @@ bool HtmlParser::VisitEnter(const tinyxml2::XMLElement &element, const tinyxml2:
       {
         int column = 0;
         for (const tinyxml2::XMLElement *cell = element.PreviousSiblingElement(); cell; cell = cell->PreviousSiblingElement()) column++;
-        if (!tableColumns.empty() && column < (int)tableColumns.back().size()) contentParser->tabTo(tableColumns.back()[column], style);
+        if (!tableColumns.empty() && column < (int)tableColumns.back().start.size())
+        {
+          // The cell's text set in its column by its own text-align.
+          const TableColumns &columns = tableColumns.back();
+          int x = columns.start[column];
+          if (style.align == RIGHT_ALIGN || style.align == CENTERED)
+          {
+            int room = columns.width[column] - cellWidth(element, style);
+            if (room > 0) x += style.align == RIGHT_ALIGN ? room : room / 2;
+          }
+          // A cell whose column the line has passed (a long title before its page number)
+          // begins a new line of the row, there, as print sets a list's wrapped entries.
+          if (!contentParser->line.empty() && contentParser->lineBufferWidth > x - style.pixels / 4)
+          {
+            int align = styleHierarchy.back().align;
+            contentParser->finishLine(drawingPage(), align == JUSTIFIED ? LEFT_ALIGN : align);
+            contentParser->tabTo(x, style, true);
+          }
+          else contentParser->tabTo(x, style);
+        }
         else contentParser->parseTextBlock({0x2003}, false, style, drawPage);
         precedingWhiteSpace = false;
       }

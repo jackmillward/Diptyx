@@ -21,6 +21,12 @@ enum Encoding {
     ISO8859_1
 };
 
+// A table's columns, as its rows are set: where each begins and how wide it is, in pixels
+// from the line's start. Empty when the cells are set an em space apart instead.
+struct TableColumns {
+    std::vector<int> start, width;
+};
+
 class HtmlParser : public tinyxml2::XMLVisitor
 {
 private:
@@ -36,8 +42,8 @@ private:
         bool block, heading, list, table;
     };
     // Each open table's column positions, empty when its columns do not fit a line.
-    std::vector<std::vector<int>> tableColumns;
-    std::vector<int> measureColumns(const tinyxml2::XMLElement &table, const Style &style);
+    std::vector<TableColumns> tableColumns;
+    TableColumns measureColumns(const tinyxml2::XMLElement &table, const Style &style);
     int cellWidth(const tinyxml2::XMLElement &cell, const Style &style);
     std::vector<OpenElement> openElements;
     std::vector<int> listCounters; // the last number of each open list
@@ -99,7 +105,7 @@ private:
       std::vector<Style> styleHierarchy;
       std::vector<OpenElement> openElements;
       std::vector<int> listCounters;
-      std::vector<std::vector<int>> tableColumns;
+      std::vector<TableColumns> tableColumns;
       std::vector<Book::BookMark> bookMarks;
       unsigned char *framebuffer;
       ContentParser content;

@@ -61,7 +61,8 @@ public:
     // Return the width of the lines of a block in a style.
     int lineRoom(const Style &style) const;
     // Continue the line at x pixels from its start, as a tab stop does for a table's column.
-    void tabTo(int x, const Style &style);
+    // On a fresh line (after a cell's column was passed), the line is begun there.
+    void tabTo(int x, const Style &style, bool fresh = false);
     // Set a list item's marker, hanging before its first line in the list's indent.
     void parseMarker(const std::vector<int> &marker, const Style &style);
     // Set a horizontal rule as a line of its own. Returns false, drawing nothing, when this
