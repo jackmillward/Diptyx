@@ -772,15 +772,16 @@ void main_task(void *param) {
         readyOwed |= device.finishButtonActions();
         readyOwed |= device.lastPress != readiedPress;
         if(device.lastPress != readiedPress) noticeShown = false;   // the press draws the screen
-        if(renderer->epd.displaysPoweredOn)
-        {
-            esp_sleep_enable_timer_wakeup(displayTimeOut*1000000 + 100000); //if the displays are powered on, we will wakeup  in 10 seconds to turn them off
-        }
         Device::getInstance().resetLatchTimeOut(10000);
         Device::getInstance().clearButtonLatches();
         // With no button down, let the refresh in flight finish and the panels power down.
         bool anyButtonDown = false;
         for(int i=0;i<NUM_BUTTONS;i++) anyButtonDown |= device.buttonStates[button_pins[i]];
+        // When the next thing the loop does by the clock is due: the loop waits until then,
+        // awake or in light sleep, unless input comes first.
+        int64_t due = INT64_MAX;
+        auto dueBy = [&due](int64_t at) { if(at < due) due = at; };
+        if(renderer->epd.displaysPoweredOn) dueBy(renderer->epd.DisplayPowerTimer + displayTimeOut*1000000LL + 100000);
         // The menus list the libraries and networks found as their searches answer.
         if(device.state==Device::State::Menu)
         {
@@ -794,9 +795,9 @@ void main_task(void *param) {
             menuHandler->updateWebTransferItem();
             menuHandler->drawMenu();
         }
-        // The Wi-Fi menu's clock is redrawn as the minute changes, waking for it.
-        if(device.state==Device::State::Menu && !anyButtonDown && menuHandler->tickClock() && !renderer->epd.displaysPoweredOn)
-            esp_sleep_enable_timer_wakeup((60 - time(nullptr) % 60) * 1000000ULL + 100000);
+        // The menus' clock is redrawn as the minute changes, waking for it.
+        if(device.state==Device::State::Menu && menuHandler->tickClock())
+            dueBy(esp_timer_get_time() + (60 - time(nullptr) % 60) * 1000000LL + 100000);
         if(!anyButtonDown) {
             renderer->epd.finishRefresh();
             if(readyOwed) {
@@ -827,7 +828,7 @@ void main_task(void *param) {
                     bookHandler->savePosition(reader->book);
                     savedPage = seenPage;
                 }
-                else esp_sleep_enable_timer_wakeup(POSITION_IDLE_US);
+                else dueBy(turnedAt + POSITION_IDLE_US);
             }
         }
         // The open book is paginated a chapter at a time while the reader is idle; a press
@@ -847,10 +848,21 @@ void main_task(void *param) {
         // stop in light sleep, and a held button's pin wakes the chip only as it is let go,
         // so a held button would not repeat.
         bool inputBusy = Device::inputSettlingNow() || device.inputPending() || anyButtonDown;
+        // The rest of what is due: standby after the chosen idle minutes, a note's save after
+        // a pause in typing, the USB question once its grace period passes without a computer
+        // attaching, and Bluetooth's stop after its idle minutes.
+        dueBy(last_interaction_time + device.deviceSettings.standbyTimeout*60000000LL + 100000);
+        dueBy(NoteEditor::instance().saveDue());
+        if(device.usb_state==Device::usbState::Query && !usbQuestionShown) dueBy(usbPluggedAt + USB_QUESTION_GRACE_US);
+        if(bluetoothUp && device.deviceSettings.bluetoothIdle > 0)
+            dueBy(Bluetooth::lastKey() + device.deviceSettings.bluetoothIdle * 60000000LL + 100000);
+        int64_t untilDue = due == INT64_MAX ? INT64_MAX : std::max<int64_t>(due - esp_timer_get_time(), 1000);
         if(!usbPowered && !repeating && !wifiUp && !bluetoothUp && !paginating && !inputBusy) // if USB is not connected we go into light sleep, unless a repeat's end is yet to be seen
         {
+            if(untilDue != INT64_MAX) esp_sleep_enable_timer_wakeup(untilDue);
             int64_t before = esp_timer_get_time();
             esp_err_t slept = esp_light_sleep_start();
+            if(untilDue != INT64_MAX) esp_sleep_disable_wakeup_source(ESP_SLEEP_WAKEUP_TIMER);
             if(slept == ESP_OK)
             {
                 sleepRecord.taken++;
@@ -874,10 +886,20 @@ void main_task(void *param) {
         else if(wifiUp) sleepRecord.keptByWifi++;
         else if(bluetoothUp) sleepRecord.keptByBluetooth++;
         else if(paginating) sleepRecord.keptByPaginating++;
-        esp_sleep_disable_wakeup_source(ESP_SLEEP_WAKEUP_TIMER);  
-        esp_sleep_enable_timer_wakeup(device.deviceSettings.standbyTimeout*60000000 + 100000); //reset the timers
 
-        vTaskDelay(pdMS_TO_TICKS(20)); //short delay for debouncing
+        // Wait for input or the next thing due. Input (a button's change, a key, the console, USB
+        // power coming or going, the power button, a computer attaching over 9P) wakes the loop
+        // at once. Briefly while a button is held or repeating, a press or a change is being
+        // taken, a key held in a note repeats, or a book is being paginated; at most a second
+        // while Wi-Fi, Bluetooth, the web server, Calibre, or a 9P session runs, whose changes
+        // the loop looks for; otherwise until the next thing due, or a minute at most, a
+        // fallback while the loop's sources of events are proved. Light sleep, above, has
+        // already waited on battery.
+        bool quick = anyButtonDown || repeating || paginating || Device::inputSettlingNow() ||
+                     device.inputPending() || NoteEditor::instance().keyHeld();
+        bool active = wifiUp || bluetoothUp || WebServer::running() || Calibre::running() || Ninep::attached();
+        int64_t wait = quick ? 20000 : active ? 1000000 : 60000000;
+        Device::waitForInput(std::min<int64_t>(wait, untilDue == INT64_MAX ? wait : std::max<int64_t>(due - esp_timer_get_time(), 0)));
         // The input task reads the buttons as they change; the next press it queued is
         // latched here, if it has not been already.
         device.latchQueued();
@@ -2193,6 +2215,8 @@ static void cdcReceived(int itf, cdcacm_event_t *event)
             else ESP_LOGI(TAG, "%s: no such button", line);
         }
     }
+    // A command may have asked the main loop for something: it looks at once.
+    Device::wake();
 }
 
 static void cdcLineCodingChanged(int itf, cdcacm_event_t *event)
@@ -2224,6 +2248,7 @@ static void cdcLineCodingChanged(int itf, cdcacm_event_t *event)
             debugDumpRequested = true;
             break;
     }
+    Device::wake();   // for the main loop to act on what was asked
 }
 
 

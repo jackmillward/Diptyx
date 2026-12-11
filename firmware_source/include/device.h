@@ -275,6 +275,10 @@ public:
     void rearmButtons();
     // Whether the input task is reading changes the main loop must not sleep through.
     static bool inputSettlingNow();
+    // Wait, in the main loop, until an input event is queued or something calls wake (the
+    // console, after a line), or at most microseconds.
+    static void waitForInput(int64_t microseconds);
+    static void wake();
     void monitorDoubleTap(int buttonPin);
     void clearDoubleTap();
     volatile bool monitoringDoubleTap = false;

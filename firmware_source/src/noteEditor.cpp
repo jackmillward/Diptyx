@@ -173,6 +173,11 @@ void NoteEditor::deleteNote()
     close();
 }
 
+int64_t NoteEditor::saveDue() const
+{
+    return opened && unsaved ? lastEdit + SAVE_PAUSE_US + 1000 : INT64_MAX;
+}
+
 bool NoteEditor::takeKey(const Bluetooth::KeyEvent &e)
 {
     if (!opened) return false;

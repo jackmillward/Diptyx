@@ -29,6 +29,7 @@
 // instead of losing data. Error numbers in replies are Linux's, as v9fs expects, mapped from
 // picolibc's where they differ.
 
+#include "device.h"
 #include "ninep.h"
 
 #include <algorithm>
@@ -410,6 +411,7 @@ static void driverReset(uint8_t)
     epOut = epIn = 0;
     isAttached = false;     // TinyUSB resets the drivers when the cable is pulled, and at a bus reset
     holdsFiles = false;
+    Device::wake();         // the main loop looks at USB power
     generation++;
     if (received) xSemaphoreGive(received);
     if (sentSem) xSemaphoreGive(sentSem);
@@ -645,6 +647,7 @@ static void handle(In &in, Out &o, uint8_t type, uint16_t tag)
         struct stat st;
         describe(ROOT, st);
         isAttached = true;
+        Device::wake();   // the attach answers the USB question
         ESP_LOGI(TAG, "attached as %s (%u)", uname.c_str(), (unsigned)uid);
         begin(o, type + 1, tag);
         o.qid(qidOf(ROOT, st));
@@ -1068,7 +1071,10 @@ static void serve(void *)
         uint16_t tag = inBuf[5] | inBuf[6] << 8;
         Out out{outBuf, 0, MAX_MSIZE};
         handle(in, out, type, tag);
-        holdsFiles = !fids.empty();
+        if (holdsFiles != !fids.empty()) {
+            holdsFiles = !fids.empty();
+            Device::wake();   // the status line's USB mark changes
+        }
         consumeMessage(size);
         if (!out.ok) error(out, tag, L_EIO);
         uint32_t n = out.pos;

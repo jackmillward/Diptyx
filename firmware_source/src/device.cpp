@@ -491,6 +491,36 @@ bool Device::inputSettlingNow()
     return inputSettling;
 }
 
+// The main loop waits on this between passes, given as input arrives.
+static SemaphoreHandle_t inputArrived()
+{
+    static SemaphoreHandle_t semaphore = xSemaphoreCreateBinary();
+    return semaphore;
+}
+
+// The power button (GPIO42) wakes the main loop too, which acts on it; it is no button of the
+// input events. USB power's pin (GPIO16) is TinyUSB's to watch (vbus_monitor_io), whose own
+// interrupt handler another would replace, leaving USB never connecting: USB power arriving
+// wakes the chip from light sleep (USB_POWER_TRIGGER), and leaving resets TinyUSB's drivers,
+// whose 9P reset wakes the loop.
+static void IRAM_ATTR wakeInterrupt(void *)
+{
+    BaseType_t woken = pdFALSE;
+    xSemaphoreGiveFromISR(inputArrived(), &woken);
+    portYIELD_FROM_ISR(woken);
+}
+
+void Device::waitForInput(int64_t microseconds)
+{
+    TickType_t ticks = pdMS_TO_TICKS(microseconds / 1000);
+    xSemaphoreTake(inputArrived(), ticks ? ticks : 1);
+}
+
+void Device::wake()
+{
+    xSemaphoreGive(inputArrived());
+}
+
 void Device::configureButtons()
 {
     for (int i = 0; i < NUM_BUTTONS; i++) {
@@ -507,6 +537,10 @@ void Device::configureButtons()
     if (inputTask) return;
     gpio_install_isr_service(0);
     for (int i = 0; i < NUM_BUTTONS; i++) gpio_isr_handler_add(button_pins[i], buttonInterrupt, (void *)(intptr_t)button_pins[i]);
+    inputArrived();   // made before any interrupt gives it
+    gpio_set_intr_type(GPIO_NUM_42, GPIO_INTR_ANYEDGE);
+    gpio_isr_handler_add(GPIO_NUM_42, wakeInterrupt, nullptr);
+    gpio_intr_enable(GPIO_NUM_42);
     xTaskCreatePinnedToCore(inputTaskMain, "input", 3072, NULL, 5, &inputTask, 0);
     xTaskNotifyGive(inputTask);   // where the buttons are now, and their interrupts armed
 }
@@ -582,6 +616,7 @@ uint32_t Device::queueButton(gpio_num_t pin, bool down, bool jump, int64_t time)
     buttonEventCount++;
     taskEXIT_CRITICAL(&buttonEventLock);
     if (dropped) ESP_LOGW("Device", "button events full: the oldest dropped");
+    wake();
     return number;
 }
 
@@ -635,6 +670,7 @@ uint32_t Device::queueKey(uint16_t page, uint16_t usage, uint8_t modifiers, bool
     buttonEventCount++;
     taskEXIT_CRITICAL(&buttonEventLock);
     if (dropped) ESP_LOGW("Device", "input events full: the oldest dropped");
+    wake();
     return number;
 }
 

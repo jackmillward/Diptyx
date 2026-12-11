@@ -78,6 +78,10 @@ public:
     // From the main loop: repeat a held key, save after a pause, and draw what changed.
     // Returns whether anything happened, which counts as using the device.
     bool poll();
+    // Whether a key is held, which repeats, so the main loop comes back quickly.
+    bool keyHeld() const { return opened && held.usage; }
+    // When the note is next due to be saved (esp_timer time), or INT64_MAX.
+    int64_t saveDue() const;
     // A button of the device's own: Up and Down move between lines, Left and Right between
     // characters, and Center opens the menu.
     void button(gpio_num_t pin);
