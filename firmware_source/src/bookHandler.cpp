@@ -237,6 +237,26 @@ std::string Book::toJSON(bool summary) const {
             cJSON_AddItemToArray(bmArray, arr);
         }
         cJSON_AddItemToObject(root, "bookMarks", bmArray);
+
+        // Where each page of each chapter laid out begins (pageStarts), so the book reopens
+        // at its position, and the spread before, without laying the chapter out from its
+        // start to find them: three numbers a page, the text node, the characters before the
+        // page in it, and the flags (PAGE_START_FLAGS). They belong to the page counts, and
+        // go with them when the render settings or the layout change.
+        if (!pageStarts.empty()) {
+            cJSON *chaptersStarts = cJSON_CreateArray();
+            for (const auto &starts : pageStarts) {
+                cJSON *flat = cJSON_CreateArray();
+                for (const PageStart &s : starts) {
+                    int flags = (s.forced ? 1 : 0) | (s.usable ? 2 : 0) | (s.firstLetter ? 4 : 0) | (s.leadingSpace ? 8 : 0);
+                    cJSON_AddItemToArray(flat, cJSON_CreateNumber(s.element));
+                    cJSON_AddItemToArray(flat, cJSON_CreateNumber(s.offset));
+                    cJSON_AddItemToArray(flat, cJSON_CreateNumber(flags));
+                }
+                cJSON_AddItemToArray(chaptersStarts, flat);
+            }
+            cJSON_AddItemToObject(root, "pageStarts", chaptersStarts);
+        }
     }
 
     // render settings
@@ -299,6 +319,7 @@ Book *Book::fromJSON(const std::string &json) {
     cJSON *jfavorite = cJSON_GetObjectItem(root, "favorite");
     cJSON *jbookMarks = cJSON_GetObjectItem(root, "bookMarks");
     cJSON *jpartial = cJSON_GetObjectItem(root, "partial");
+    cJSON *jstarts = cJSON_GetObjectItem(root, "pageStarts");
     cJSON *jwordCount = cJSON_GetObjectItem(root, "wordCount");
     cJSON *jsortTitle = cJSON_GetObjectItem(root, "sortTitle");
     cJSON *jsortAuthor = cJSON_GetObjectItem(root, "sortAuthor");
@@ -344,6 +365,30 @@ Book *Book::fromJSON(const std::string &json) {
             anyEstimated |= count < 0;
         }
         if (!anyEstimated) book->chapterEstimated.clear();
+    }
+
+    // pageStarts, a chapter's starts in threes; kept only for a book whose chapters they fit
+    if (cJSON_IsArray(jstarts) && cJSON_GetArraySize(jstarts) <= (int)book->chapterPageCounts.size()) {
+        cJSON *chapter;
+        cJSON_ArrayForEach(chapter, jstarts) {
+            std::vector<PageStart> starts;
+            int n = cJSON_IsArray(chapter) ? cJSON_GetArraySize(chapter) / 3 : 0;
+            starts.reserve(n);
+            cJSON *item = cJSON_IsArray(chapter) ? chapter->child : nullptr;
+            for (int i = 0; i < n && item && item->next && item->next->next; i++) {
+                PageStart s;
+                s.element = item->valueint;
+                s.offset = item->next->valueint;
+                int flags = item->next->next->valueint;
+                s.forced = flags & 1;
+                s.usable = flags & 2;
+                s.firstLetter = flags & 4;
+                s.leadingSpace = flags & 8;
+                starts.push_back(s);
+                item = item->next->next->next;
+            }
+            book->pageStarts.push_back(std::move(starts));
+        }
     }
 
     // bookmarks (supports both new array and old int formats)
@@ -642,6 +687,7 @@ void BookHandler::complete(Book *book)
     book->chapterPageCounts.swap(record->chapterPageCounts);
     book->chapterEstimated.swap(record->chapterEstimated);
     book->bookMarks.swap(record->bookMarks);
+    book->pageStarts.swap(record->pageStarts);
     delete record;
 }
 

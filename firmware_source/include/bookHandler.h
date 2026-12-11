@@ -98,8 +98,8 @@ public:
     bool pagesEstimated() const { return !chapterEstimated.empty(); }
     // Where each page of each counted chapter begins: its first text node, the characters of
     // it on the page before, and whether a forced break began it. A page is drawn from its
-    // start, rather than by laying out its chapter from the beginning. Kept while the book is
-    // open, not saved; the first entry of each chapter stands for its start.
+    // start, rather than by laying out its chapter from the beginning. Saved with the book's
+    // own record, not the library index; the first entry of each chapter stands for its start.
     // A page that begins otherwise than in text (an image, a rule, a forced break), or with
     // floats from the pages before still to place, is not usable: it is drawn by laying out
     // its chapter from the beginning.
