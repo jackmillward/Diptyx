@@ -11,6 +11,9 @@ public:
     virtual ~FileParser() = default;;
     virtual bool load(Book *activeBook) = 0;
     virtual bool renderPageToBuffers(int pageNumber, unsigned char *leftScreenBuffer, unsigned char *rightScreenBuffer, int pageCacheIndex=1) = 0;
+    // While set, drawing a spread stops for a press waiting, returning false, as the
+    // reader's prerendering of the spreads beside the one shown does.
+    bool giveWayToInput = false;
     virtual bool indexChapters() = 0;
     // Paginating in the background: beginIndexing gives every chapter an estimated page
     // count (or, for formats that paginate quickly, counts them all), then countChapter lays

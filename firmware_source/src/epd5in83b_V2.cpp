@@ -101,6 +101,7 @@ void Epd::endJob()
                     xSemaphoreTake(jobReady, portMAX_DELAY);
                     EpdIf::runJob(jobOps);
                     xSemaphoreGive(jobDone);
+                    Device::wake();   // the main loop says "ready" once the panels show it
                 }
             }, "display", 4096, nullptr, uxTaskPriorityGet(nullptr), &EpdIf::displayTask) != pdPASS) {
             ESP_LOGE(TAG, "No display task; updating in place");

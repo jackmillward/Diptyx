@@ -79,8 +79,26 @@ void Reader::doWhileListening(std::function<void()> func)
     Device::getInstance().setLatchTimeOut(100000);
 }
 
+// Lay out a spread beside the one shown (offset 2 or -2) into the next or previous buffers,
+// giving way to a press: one waiting stops the layout, and the spread is laid out when a turn
+// comes to it. Returns whether it is ready.
+bool Reader::prerender(int offset)
+{
+    bool next = offset > 0;
+    fileParser->giveWayToInput = true;
+    bool ready = renderPages(next ? leftPageFrameBufferNext : leftPageFrameBufferPrevious,
+                             next ? rightPageFrameBufferNext : rightPageFrameBufferPrevious, next ? 2 : 0, offset);
+    fileParser->giveWayToInput = false;
+    (next ? nextReady : previousReady) = ready;
+    if (!ready) ESP_LOGI(TAG, "the %s spread is left for later: a press is waiting", next ? "next" : "previous");
+    return ready;
+}
+
 bool Reader::renderPages(unsigned char* leftPageFrameBuffer,unsigned char* rightPageFrameBuffer,int pageCacheIndex,int offset)
 {
+    // A spread laid out ahead gives way to a press waiting, even before its chapter is counted.
+    auto givingWay = [&]() { return fileParser->giveWayToInput && Device::getInstance().inputPending(); };
+    if(givingWay()) return false;
     // No page is drawn from an estimate: the chapter it falls in is counted first, which may
     // move the reading position by the difference. A neighboring spread is found from the
     // reading position's chapter, so that chapter is counted first: only its real count says
@@ -89,14 +107,16 @@ bool Reader::renderPages(unsigned char* leftPageFrameBuffer,unsigned char* right
     {
         int chapter = fileParser->getCurrentChapter(book->currentPage);
         if(chapter < (int)book->chapterEstimated.size() && book->chapterEstimated[chapter])
-            fileParser->countChapter(chapter, false);
+            fileParser->countChapter(chapter, fileParser->giveWayToInput);
+        if(givingWay()) return false;
     }
     for(int tries = 0; book->pagesEstimated() && tries < (int)book->chapterPageCounts.size(); tries++)
     {
         int chapter = fileParser->getCurrentChapter(book->currentPage + offset);
         if(chapter >= (int)book->chapterEstimated.size() || !book->chapterEstimated[chapter]) break;
         if(book->currentPage + offset == book->locatedPage) break;   // known to be there
-        fileParser->countChapter(chapter, false);
+        fileParser->countChapter(chapter, fileParser->giveWayToInput);
+        if(givingWay()) return false;
     }
     int page = book->currentPage + offset;
     if(fileParser->renderPageToBuffers(page,leftPageFrameBuffer,rightPageFrameBuffer,pageCacheIndex))
@@ -172,11 +192,9 @@ void Reader::openPage()
         leftPageFrameBuffer,
         rightPageFrameBuffer,
         [this]() {
-            renderPages(leftPageFrameBufferNext, rightPageFrameBufferNext, 2, 2);
-
-            if (book->currentPage >= 2) {
-                renderPages(leftPageFrameBufferPrevious, rightPageFrameBufferPrevious, 0, -2);
-            }
+            nextReady = previousReady = false;
+            prerender(2);
+            if (book->currentPage >= 2) prerender(-2);
         }
     );
     book->currentPageElementIndex = fileParser->pageElementIndex[1]; //store what chapter and html element the current page is at
@@ -223,6 +241,8 @@ void Reader::nextPage()
         middleButtonAction();
         return;
     }
+    // The next spread, if a press stopped its prerendering, is laid out now.
+    if(!nextReady) renderPages(leftPageFrameBufferNext, rightPageFrameBufferNext, 2, 2);
     book->currentPage += 2;
 
 
@@ -263,7 +283,8 @@ void Reader::nextPage()
             memcpy(rightPageFrameBufferPrevious, rightPageFrameBuffer, FRAME_BYTES);
             memcpy(leftPageFrameBuffer, leftPageFrameBufferNext, FRAME_BYTES);
             memcpy(rightPageFrameBuffer, rightPageFrameBufferNext, FRAME_BYTES);
-            renderPages(leftPageFrameBufferNext, rightPageFrameBufferNext, 2, 2);
+            previousReady = true;   // the spread just left
+            prerender(2);
         }
     );
     book->currentPageElementIndex = fileParser->pageElementIndex[1]; //store what chapter and html element the current page is at
@@ -281,6 +302,8 @@ void Reader::prevPage()
     Device::getInstance().setLatchTimeOut(100000);
     if(book->currentPage>=2)
     {
+        // The previous spread, if a press stopped its prerendering, is laid out now.
+        if(!previousReady) renderPages(leftPageFrameBufferPrevious, rightPageFrameBufferPrevious, 0, -2);
         book->currentPage -= 2;
         if(!fileParser->blockPageOverlay()) renderer->drawBattery(rightPageFrameBufferPrevious,Device::getInstance().getBatteryPercentage());
         ESP_LOGI(TAG, "image present array: %d %d %d",
@@ -320,10 +343,9 @@ void Reader::prevPage()
                 memcpy(rightPageFrameBufferNext, rightPageFrameBuffer, FRAME_BYTES);
                 memcpy(leftPageFrameBuffer, leftPageFrameBufferPrevious, FRAME_BYTES);
                 memcpy(rightPageFrameBuffer, rightPageFrameBufferPrevious, FRAME_BYTES);
-                if(book->currentPage>=2)
-                {
-                    renderPages(leftPageFrameBufferPrevious, rightPageFrameBufferPrevious, 0, -2);
-                }
+                nextReady = true;   // the spread just left
+                previousReady = false;
+                if(book->currentPage>=2) prerender(-2);
             }
         );
         book->currentPageElementIndex = fileParser->pageElementIndex[1]; //store what chapter and html element the current page is at

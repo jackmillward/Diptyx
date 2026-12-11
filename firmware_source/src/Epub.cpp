@@ -893,7 +893,14 @@ bool EpubParser::renderPageToBuffers(int pageNumber, unsigned char *leftScreenBu
         parser->cachedImages = activeBook->cachedImages;
         parser->zip = &(this->zip);
         Device::getInstance().renderer->imagePixels = 0;
+        parser->abandonOnInput = giveWayToInput;
         parser->parse();
+        if(parser->abandoned)
+        {
+            free(html);
+            delete parser;
+            return false;
+        }
         pageImagePixels[pageCacheIndex] = Device::getInstance().renderer->imagePixels;
         pageElementIndex[pageCacheIndex] = parser->currentElementIndex;
         pageChapterIndex[pageCacheIndex] = currentChapter;

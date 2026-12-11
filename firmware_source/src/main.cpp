@@ -807,7 +807,12 @@ void main_task(void *param) {
         // The menus' clock is redrawn as the minute changes, waking for it.
         if(device.state==Device::State::Menu && menuHandler->tickClock())
             dueBy(esp_timer_get_time() + (60 - time(nullptr) % 60) * 1000000LL + 100000);
-        if(!anyButtonDown) {
+        // Once the panels show the last update (and no button is held), "ready". The loop does
+        // not wait for an update in flight: updates are recorded as they are asked for, so
+        // the pages may be drawn again at once, and a press that comes meanwhile is taken
+        // now (the next chapter's page laid out while the last page is still being shown);
+        // the display task wakes the loop as it finishes.
+        if(!anyButtonDown && !renderer->epd.updating()) {
             renderer->epd.finishRefresh();
             if(readyOwed) {
                 ESP_LOGI(TAG, "ready %u", (unsigned)device.lastPress);
@@ -856,7 +861,8 @@ void main_task(void *param) {
         // Nor while the input task reads a change, a press waits, or a button is held: all
         // stop in light sleep, and a held button's pin wakes the chip only as it is let go,
         // so a held button would not repeat.
-        bool inputBusy = Device::inputSettlingNow() || device.inputPending() || anyButtonDown;
+        bool inputBusy = Device::inputSettlingNow() || device.inputPending() || anyButtonDown ||
+                         renderer->epd.updating();   // nor while the display task draws
         // The rest of what is due: standby after the chosen idle minutes, a note's save after
         // a pause in typing, the USB question once its grace period passes without a computer
         // attaching, and Bluetooth's stop after its idle minutes.
