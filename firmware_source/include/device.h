@@ -129,7 +129,7 @@ public:
     
     volatile int buttonStates[7] = {0};
     volatile int buttonLatchedStates[7] = {0};
-    // Button events, in the order they happened: the poller's edges of the buttons, and the
+    // Button events, in the order they happened: the input task's edges of the buttons, and the
     // presses keys and the console stand for. Each has a number, for the log, and the time
     // it happened. Presses are latched from it one at a time, as the actions take them, so
     // presses made while the device is busy are each acted on, rather than run together.
@@ -176,7 +176,12 @@ public:
     bool buttonHeld();
     // Hold a button down, or let it go, for a key of a Bluetooth keyboard that stands for it,
     // so a held key repeats as the button does.
-    void holdButton(gpio_num_t pin, bool held) { if (pin >= 0 && pin < 7) heldByKey[pin] = held; }
+    void holdButton(gpio_num_t pin, bool held)
+    {
+        if (pin < 0 || pin >= 7) return;
+        heldByKey[pin] = held;
+        buttonStates[pin] = buttonDown[pin] || held;
+    }
     volatile bool heldByKey[7] = {false};
     // After a slow redraw during a repeat, count the next step's intervals from now, so the
     // step does not skip for the time the redraw took.
@@ -251,6 +256,11 @@ public:
     // Hold back presses for duration microseconds from now, ending any longer hold.
     void resetLatchTimeOut(int duration);
     void pollButtons();
+    // Have the input task read the buttons again and arm their interrupts for where they
+    // are, after something else (standby) has set the pins' wakeup levels.
+    void rearmButtons();
+    // Whether the input task is reading changes the main loop must not sleep through.
+    static bool inputSettlingNow();
     void monitorDoubleTap(int buttonPin);
     void clearDoubleTap();
     volatile bool monitoringDoubleTap = false;
@@ -277,7 +287,7 @@ public:
             if (buttonLatchedStates[i]) return true;
         return false;
     }
-    bool buttonDown[7] = {false};     // each button's level as the poller last took it
+    bool buttonDown[7] = {false};     // each button's level as the input task last took it
     int64_t buttonEdgeAt[7] = {0};    // when it last changed, to ignore contact bounce
 
     //Book* recentBook = nullptr;

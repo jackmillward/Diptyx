@@ -839,7 +839,11 @@ void main_task(void *param) {
         bool usbPowered = gpio_get_level(GPIO_NUM_16), repeating = device.repeatUnfinished();
         bool wifiUp = Wifi::connected(), bluetoothUp = Bluetooth::running();
         if(bluetoothUp) Bluetooth::maintain();
-        if(!usbPowered && !repeating && !wifiUp && !bluetoothUp && !paginating) // if USB is not connected we go into light sleep, unless a repeat's end is yet to be seen
+        // Nor while the input task reads a change, a press waits, or a button is held: all
+        // stop in light sleep, and a held button's pin wakes the chip only as it is let go,
+        // so a held button would not repeat.
+        bool inputBusy = Device::inputSettlingNow() || device.inputPending() || anyButtonDown;
+        if(!usbPowered && !repeating && !wifiUp && !bluetoothUp && !paginating && !inputBusy) // if USB is not connected we go into light sleep, unless a repeat's end is yet to be seen
         {
             int64_t before = esp_timer_get_time();
             esp_err_t slept = esp_light_sleep_start();
@@ -851,6 +855,9 @@ void main_task(void *param) {
                 if(cause == ESP_SLEEP_WAKEUP_TIMER) sleepRecord.byTimer++;
                 else if(cause == ESP_SLEEP_WAKEUP_GPIO) sleepRecord.byGpio++;
                 else sleepRecord.byOther++;
+                // A button that woke it is read at once, whether or not its interrupt fires
+                // after the sleep.
+                if(cause == ESP_SLEEP_WAKEUP_GPIO) device.rearmButtons();
             }
             else
             {
@@ -862,13 +869,13 @@ void main_task(void *param) {
         else if(repeating) sleepRecord.keptByRepeat++;
         else if(wifiUp) sleepRecord.keptByWifi++;
         else if(bluetoothUp) sleepRecord.keptByBluetooth++;
-        else sleepRecord.keptByPaginating++;
+        else if(paginating) sleepRecord.keptByPaginating++;
         esp_sleep_disable_wakeup_source(ESP_SLEEP_WAKEUP_TIMER);  
         esp_sleep_enable_timer_wakeup(device.deviceSettings.standbyTimeout*60000000 + 100000); //reset the timers
 
         vTaskDelay(pdMS_TO_TICKS(20)); //short delay for debouncing
-        // The poller task reads the buttons; the next press it queued is latched here, if it
-        // has not been already.
+        // The input task reads the buttons as they change; the next press it queued is
+        // latched here, if it has not been already.
         device.latchQueued();
         // Presses made while the actions below run are held back until the latches they
         // act on are cleared, then latched for the next pass.
@@ -1347,6 +1354,7 @@ void main_task(void *param) {
             if(!debugStandbyRequested && lightStandby(renderer))
             {
                 ESP_LOGI(TAG, "Standby: resumed");
+                device.rearmButtons();   // standby set the buttons' wakeups
                 tapStandby = standbyDrawn = false;
                 device.clearButtonLatches();
                 if(device.state==Device::State::Reading && reader->book) reader->openPage();
@@ -1781,7 +1789,7 @@ static void printStatus(void *param)
            (unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM), (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM));
     // How close each task has come to its stack's end, to size stacks, which are internal RAM
     printf("stacks: least free");
-    static const char *const tasks[] = {"main_task", "9p", "9p-card", "buttonPoller", "TinyUSB", "esp_timer", "Tmr Svc",
+    static const char *const tasks[] = {"main_task", "9p", "9p-card", "input", "TinyUSB", "esp_timer", "Tmr Svc",
                                         "IDLE0", "IDLE1", "nimble_host", "btController", "wifi", "tiT", "httpd"};
     for (const char *name : tasks)
         if (TaskHandle_t task = xTaskGetHandle(name))
@@ -2214,14 +2222,6 @@ static void cdcLineCodingChanged(int itf, cdcacm_event_t *event)
     }
 }
 
-void buttonPoller(void *param) //the buttonpoller runs on a different core from the main task, it reads buttons async
-{
-    while(true)
-    {
-        Device::getInstance().pollButtons();
-        vTaskDelay(pdMS_TO_TICKS(10));
-    }
-}
 
 
 
@@ -2404,8 +2404,8 @@ extern "C" void app_main(void)
     if (esp_timer_create(&stallArgs, &startupDeadline) == ESP_OK) esp_timer_start_once(startupDeadline, STARTUP_STALL_US);
     memoryCheckpoint("before main task");
     // Stacks are internal RAM, which Wi-Fi needs. Laying out a book used at most 38.7 KB of
-    // main_task's (the same in every book tried, however deeply nested), and buttonPoller 1.4 KB;
-    // "status" lists each task's least free.
+    // main_task's (the same in every book tried, however deeply nested); "status" lists each
+    // task's least free. The buttons' input task starts with their interrupts
+    // (Device::configureButtons).
     xTaskCreatePinnedToCore(main_task, "main_task", 54000, NULL, 5, NULL, 1);
-    xTaskCreatePinnedToCore(buttonPoller, "buttonPoller", 3072, NULL, 5, NULL, 0);
 }

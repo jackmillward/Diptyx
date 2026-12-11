@@ -421,6 +421,76 @@ int Device::getBatteryPercentage()
     return 0; // below lowest entry
 }
 
+// The buttons interrupt rather than being polled. Light sleep wakes only on a level, and a
+// pin's wakeup level is its interrupt's type, so each pin interrupts on the level opposite to
+// where it rests: low while up, high while held. The interrupt disables itself and wakes the
+// input task, which reads the buttons until they have settled (pollButtons: a change within
+// 25 ms of a button's last is contact bounce), then arms each pin for the other level. While
+// no button changes, nothing runs.
+static TaskHandle_t inputTask = nullptr;
+// From a button's interrupt until the input task has armed the buttons again: the main loop
+// stays awake meanwhile, as light sleep would stop the input task with a change unread.
+static volatile bool inputSettling = false;
+
+static void IRAM_ATTR buttonInterrupt(void *pin)
+{
+    inputSettling = true;
+    gpio_intr_disable((gpio_num_t)(intptr_t)pin);
+    BaseType_t woken = pdFALSE;
+    if (inputTask) vTaskNotifyGiveFromISR(inputTask, &woken);
+    portYIELD_FROM_ISR(woken);
+}
+
+// Each pin waits for the level opposite to where the input task last took it to be, not
+// where it is: a button let go between the task's last reading and this would otherwise wait
+// for its next press, its release never queued, and repeat for good. If a pin has moved on
+// already, its interrupt comes at once, and the task reads it again.
+static void armButtons()
+{
+    Device &device = Device::getInstance();
+    for (int i = 0; i < NUM_BUTTONS; i++) {
+        gpio_num_t pin = button_pins[i];
+        gpio_int_type_t type = device.buttonDown[pin] ? GPIO_INTR_HIGH_LEVEL : GPIO_INTR_LOW_LEVEL;
+        gpio_set_intr_type(pin, type);
+        gpio_wakeup_enable(pin, type);
+        gpio_intr_enable(pin);
+    }
+}
+
+static void inputTaskMain(void *)
+{
+    Device &device = Device::getInstance();
+    while (true) {
+        ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
+        // Read until every button is where it was last taken to be and no change is recent.
+        while (true) {
+            device.pollButtons();
+            bool settling = false;
+            int64_t now = esp_timer_get_time();
+            for (int i = 0; i < NUM_BUTTONS; i++) {
+                gpio_num_t pin = button_pins[i];
+                settling |= (!gpio_get_level(pin)) != device.buttonDown[pin] || now - device.buttonEdgeAt[pin] < 30000;
+            }
+            if (!settling) break;
+            vTaskDelay(pdMS_TO_TICKS(5));
+        }
+        armButtons();
+        inputSettling = false;
+    }
+}
+
+void Device::rearmButtons()
+{
+    if (!inputTask) return;
+    inputSettling = true;
+    xTaskNotifyGive(inputTask);
+}
+
+bool Device::inputSettlingNow()
+{
+    return inputSettling;
+}
+
 void Device::configureButtons()
 {
     for (int i = 0; i < NUM_BUTTONS; i++) {
@@ -433,11 +503,12 @@ void Device::configureButtons()
         };
         gpio_config(&io_conf);
     }
-
-    for (int i = 0; i < NUM_BUTTONS; i++) {
-        gpio_wakeup_enable(button_pins[i],GPIO_INTR_LOW_LEVEL);
-    }
-
+    // Interrupts once the pull-ups hold the pins, which float before.
+    if (inputTask) return;
+    gpio_install_isr_service(0);
+    for (int i = 0; i < NUM_BUTTONS; i++) gpio_isr_handler_add(button_pins[i], buttonInterrupt, (void *)(intptr_t)button_pins[i]);
+    xTaskCreatePinnedToCore(inputTaskMain, "input", 3072, NULL, 5, &inputTask, 0);
+    xTaskNotifyGive(inputTask);   // where the buttons are now, and their interrupts armed
 }
 
 void Device::waitForDisplays()
@@ -473,13 +544,12 @@ void Device::clearDoubleTap()
 }
 
 // Read the buttons, queueing each change, then latch the next press if one is due. Only the
-// poller task reads the buttons; a change within 25 ms of the button's last is contact bounce.
+// input task reads the buttons; a change within 25 ms of the button's last is contact bounce.
 void Device::pollButtons()
 {
     int64_t now = esp_timer_get_time();
-    // The first reading is where the buttons are, not a change: the poller can start before
-    // the buttons' pull-ups are set, and a button held at power on chooses a boot mode rather
-    // than pressing.
+    // The first reading is where the buttons are, not a change: a button held at power on
+    // chooses a boot mode rather than pressing.
     static bool started = false;
     for (int i = 0; i < NUM_BUTTONS && !started; i++) buttonDown[button_pins[i]] = !gpio_get_level(button_pins[i]);
     started = true;
