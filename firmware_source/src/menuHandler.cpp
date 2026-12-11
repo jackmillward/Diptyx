@@ -890,6 +890,26 @@ void MenuHandler::rightButtonAction()
         favoriteBooksFolder->initChildren();
         drawMenu();
     }
+    else if(currentElement == notesMenu && menu->selectedChildIndex >= 1 &&
+            menu->selectedChildIndex - 1 < (int)notePaths.size())
+    {
+        // Right offers to delete a note, as it marks a book a favorite; Center opens it.
+        std::string path = notePaths[menu->selectedChildIndex - 1];
+        std::string title = menu->children[menu->selectedChildIndex]->elementName;
+        int selected = menu->selectedChildIndex;
+        choiceBar = std::make_unique<ChoiceBar>(renderer, leftPageFrameBuffer, "Delete " + title + "?",
+                                                std::vector<std::string>{"Keep it", "Delete it"}, 0);
+        choiceDone = [this, path, selected](int chosen) {
+            if (chosen == 1) {
+                remove(path.c_str());
+                ESP_LOGI("MenuHandler", "deleted note %s", path.c_str());
+                openNotes();
+                notesMenu->selectedChildIndex = std::min<int>(selected, (int)notesMenu->children.size() - 1);
+            }
+            drawMenu();
+        };
+        choiceBar->show();
+    }
     else if(menu->children[menu->selectedChildIndex]->getType()==UIElementType::HorizontalMenu)
     {
             //if(!this->buzzDisabled) Device::buzz();
@@ -1470,6 +1490,7 @@ void MenuHandler::openNotes()
 {
     notesMenu->children.clear();
     notesMenu->selectedChildIndex = 0;
+    notePaths.clear();
     notesMenu->addChild(leading(std::make_shared<ActionElement>(renderer, std::string("New note"),
                                                                 std::string("Start a note"), []() { NoteEditor::instance().open(""); })));
     for (const std::string &path : Note::list()) {
@@ -1482,6 +1503,7 @@ void MenuHandler::openNotes()
             localtime_r(&st.st_mtime, &tm);
             strftime(when, sizeof when, "%Y-%m-%d %H:%M", &tm);
         }
+        notePaths.push_back(path);
         notesMenu->addChild(leading(std::make_shared<ActionElement>(renderer, title, std::string(when), [this, path, title]() {
             if (!NoteEditor::instance().open(path)) {
                 Device::getInstance().notificationHandler->drawErrorNotification(title, "This note could not be read.");

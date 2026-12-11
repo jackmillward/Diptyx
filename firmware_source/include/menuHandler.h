@@ -134,6 +134,7 @@ class MenuHandler
         std::shared_ptr<MenuElement> librariesMenu;
         // Notes: a new one, then those on the card, most recently changed first.
         std::shared_ptr<MenuElement> notesMenu;
+        std::vector<std::string> notePaths; // each note listed, in the notes menu's order after New note
         void openNotes();
         // Show the notes, as a note closes.
         void showNotes();
