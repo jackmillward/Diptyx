@@ -55,6 +55,7 @@ bool Reader::init(Book *book,Renderer* renderer)
     this->book = book;
     this->currentBookPath = book->path;
     this->currentChapter = 0;
+    Device::getInstance().bookHandler->complete(book); // its page counts and bookmarks
 
     //fileParser = createFileParser(std::string("/sdcard/") + this->currentBookPath);
     fileParser = createFileParser(this->currentBookPath);

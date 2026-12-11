@@ -353,7 +353,7 @@ class Device:
                         break
             elif line.startswith("startup memory:"):
                 for step in line[len("startup memory:"):].split(","):
-                    m = re.match(r"\s*(.+?) (\d+)/(\d+)$", step)
+                    m = re.match(r"\s*(.+?) (\d+)/(\d+)(?:@\d+ms)?$", step)
                     if m:
                         result["startup"].append((m.group(1), int(m.group(2)), int(m.group(3))))
             elif line.startswith("sleep: "):

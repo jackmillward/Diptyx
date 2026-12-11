@@ -118,7 +118,13 @@ public:
     // number of a page in it is.
     bool pagesKnownBefore(int chapter) const;
     std::vector<BookMark> bookMarks;
+    // The sizes of the book's pictures, found while it is open; not saved, as reading a
+    // picture's size takes only its header.
     std::vector<cachedImage> cachedImages;
+    // Read from the library index, which keeps only what the library shows: the page counts
+    // and bookmarks are left out, to be read from the book's own record when they are needed
+    // (BookHandler::complete).
+    bool partial = false;
     RenderSettings renderSettings;
 
     Book(std::string path, std::string fileName, std::string title, std::string author, int totalPageCount);
@@ -137,7 +143,8 @@ public:
     ~Book();
 
     // serialization
-    std::string toJSON() const;
+    // The record; a summary leaves out what the library does not need, for the index.
+    std::string toJSON(bool summary = false) const;
     static Book *fromJSON(const std::string &json);
 
     // compare render settings
@@ -178,6 +185,8 @@ public:
     // written again, and the journal emptied, only after the library is listed at boot,
     // never at shutdown.
     bool loadIndex();
+    // Read the rest of a book read from the index (see Book::partial) from its own record.
+    void complete(Book *book);
     void writeIndex();
     void invalidateIndex();
     // "Refresh library": delete the index and have the next start, which the caller makes,
@@ -209,6 +218,9 @@ public:
     std::vector<Folder> alphabeticList;
 
     std::map<std::string, Book*> indexedBooks;
+    // Where the last listing's time went, for the console's "status".
+    char listTimings[160] = "";
+    char indexTimings[96] = "";
 private:
     bool indexCurrent = false; // the index on disk, without a journal, holds the cached books as they are
     bool indexMayExist = true; // an index may be on disk, for journal to note changes to and invalidateIndex to delete

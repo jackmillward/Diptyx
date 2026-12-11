@@ -273,14 +273,15 @@ static bool heldForPowerOff()
     startHold(esp_timer_get_time());
     return finishHold();
 }
-// Internal RAM at each step of startup, which Wi-Fi needs about 50 KB of: the census of where it goes.
+// Internal RAM at each step of startup, which Wi-Fi needs about 50 KB of: the census of where it goes,
+// and the milliseconds since boot each step was reached, for where startup's time goes.
 // Each is kept too, as the first come before a host can read the console; "status" lists them.
-static struct { const char *where; unsigned free, largest; } memorySteps[16];
+static struct { const char *where; unsigned free, largest, ms; } memorySteps[16];
 static int memoryStepCount;
 static void memoryCheckpoint(const char *where)
 {
     unsigned free = heap_caps_get_free_size(MALLOC_CAP_INTERNAL), largest = heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL);
-    if (memoryStepCount < (int)(sizeof memorySteps / sizeof memorySteps[0])) memorySteps[memoryStepCount++] = {where, free, largest};
+    if (memoryStepCount < (int)(sizeof memorySteps / sizeof memorySteps[0])) memorySteps[memoryStepCount++] = {where, free, largest, (unsigned)(esp_timer_get_time() / 1000)};
     startupStep = where;
     Device::startupProgress();
     ESP_LOGI("memory", "%s: internal %u free, largest %u", where, free, largest);
@@ -1852,8 +1853,10 @@ static void printStatus(void *param)
         if (TaskHandle_t task = xTaskGetHandle(name))
             printf(" %s %u", name, (unsigned)uxTaskGetStackHighWaterMark(task));
     printf("\n");
+    if (Device::getInstance().bookHandler && Device::getInstance().bookHandler->listTimings[0])
+        printf("library: %s; %s\n", Device::getInstance().bookHandler->listTimings, Device::getInstance().bookHandler->indexTimings);
     printf("startup memory:");
-    for (int i = 0; i < memoryStepCount; i++) printf(" %s %u/%u%s", memorySteps[i].where, memorySteps[i].free, memorySteps[i].largest, i + 1 < memoryStepCount ? "," : "");
+    for (int i = 0; i < memoryStepCount; i++) printf(" %s %u/%u@%ums%s", memorySteps[i].where, memorySteps[i].free, memorySteps[i].largest, memorySteps[i].ms, i + 1 < memoryStepCount ? "," : "");
     printf("\n");
     vTaskDelete(NULL);
 }

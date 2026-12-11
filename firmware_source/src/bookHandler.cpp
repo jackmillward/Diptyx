@@ -140,6 +140,7 @@ Book::Book(const Book& other)
     this->wordCount = other.wordCount;
     this->parseFingerprint = other.parseFingerprint;
     this->fileFingerprint = other.fileFingerprint;
+    this->partial = other.partial;
 }
 
 Book::~Book()
@@ -193,8 +194,9 @@ void BookHandler::initFilesystem() {
     }
 }
 
-std::string Book::toJSON() const {
+std::string Book::toJSON(bool summary) const {
     cJSON *root = cJSON_CreateObject();
+    if (summary) cJSON_AddTrueToObject(root, "partial");
     cJSON_AddStringToObject(root, "path", path.c_str());
     cJSON_AddStringToObject(root, "fileName", fileName.c_str());
     cJSON_AddStringToObject(root, "title", title.c_str());
@@ -216,24 +218,26 @@ std::string Book::toJSON() const {
     cJSON_AddNumberToObject(root, "favorite", favorite);
     cJSON_AddNumberToObject(root, "wordCount", wordCount);
 
-    // chapters
-    cJSON *chapters = cJSON_CreateArray();
-    for (size_t i = 0; i < chapterPageCounts.size(); i++) {
-        bool estimated = i < chapterEstimated.size() && chapterEstimated[i];
-        cJSON_AddItemToArray(chapters, cJSON_CreateNumber(estimated ? -chapterPageCounts[i] : chapterPageCounts[i]));
-    }
-    cJSON_AddItemToObject(root, "chapterPageCounts", chapters);
+    // The page counts and bookmarks, which only the book's own record holds (see partial)
+    if (!summary) {
+        cJSON *chapters = cJSON_CreateArray();
+        for (size_t i = 0; i < chapterPageCounts.size(); i++) {
+            bool estimated = i < chapterEstimated.size() && chapterEstimated[i];
+            cJSON_AddItemToArray(chapters, cJSON_CreateNumber(estimated ? -chapterPageCounts[i] : chapterPageCounts[i]));
+        }
+        cJSON_AddItemToObject(root, "chapterPageCounts", chapters);
 
-    // bookmarks (as arrays [page, chapter, element])
-    cJSON *bmArray = cJSON_CreateArray();
-    for (const BookMark &bm : bookMarks) {
-        cJSON *arr = cJSON_CreateArray();
-        cJSON_AddItemToArray(arr, cJSON_CreateNumber(bm.pageIndex));
-        cJSON_AddItemToArray(arr, cJSON_CreateNumber(bm.chapterIndex));
-        cJSON_AddItemToArray(arr, cJSON_CreateNumber(bm.elementIndex));
-        cJSON_AddItemToArray(bmArray, arr);
+        // bookmarks (as arrays [page, chapter, element])
+        cJSON *bmArray = cJSON_CreateArray();
+        for (const BookMark &bm : bookMarks) {
+            cJSON *arr = cJSON_CreateArray();
+            cJSON_AddItemToArray(arr, cJSON_CreateNumber(bm.pageIndex));
+            cJSON_AddItemToArray(arr, cJSON_CreateNumber(bm.chapterIndex));
+            cJSON_AddItemToArray(arr, cJSON_CreateNumber(bm.elementIndex));
+            cJSON_AddItemToArray(bmArray, arr);
+        }
+        cJSON_AddItemToObject(root, "bookMarks", bmArray);
     }
-    cJSON_AddItemToObject(root, "bookMarks", bmArray);
 
     // render settings
     cJSON *r = cJSON_CreateObject();
@@ -253,16 +257,6 @@ std::string Book::toJSON() const {
     cJSON_AddStringToObject(r, "fontName", renderSettings.fontFamily.c_str());
     cJSON_AddItemToObject(root, "renderSettings", r);
 
-    // cached images
-    cJSON *imgArray = cJSON_CreateArray();
-    for (const cachedImage &img : cachedImages) {
-        cJSON *obj = cJSON_CreateObject();
-        cJSON_AddStringToObject(obj, "filePath", img.filePath.c_str());
-        cJSON_AddNumberToObject(obj, "width", img.width);
-        cJSON_AddNumberToObject(obj, "height", img.height);
-        cJSON_AddItemToArray(imgArray, obj);
-    }
-    cJSON_AddItemToObject(root, "cachedImages", imgArray);
 
     // finalize
     char *jsonStr = cJSON_PrintUnformatted(root);
@@ -304,7 +298,7 @@ Book *Book::fromJSON(const std::string &json) {
     cJSON *jfileFingerprint = cJSON_GetObjectItem(root, "fileFingerprint");
     cJSON *jfavorite = cJSON_GetObjectItem(root, "favorite");
     cJSON *jbookMarks = cJSON_GetObjectItem(root, "bookMarks");
-    cJSON *jcachedImages = cJSON_GetObjectItem(root, "cachedImages");
+    cJSON *jpartial = cJSON_GetObjectItem(root, "partial");
     cJSON *jwordCount = cJSON_GetObjectItem(root, "wordCount");
     cJSON *jsortTitle = cJSON_GetObjectItem(root, "sortTitle");
     cJSON *jsortAuthor = cJSON_GetObjectItem(root, "sortAuthor");
@@ -372,25 +366,7 @@ Book *Book::fromJSON(const std::string &json) {
         }
     }
 
-    // cachedImages
-    if (jcachedImages && cJSON_IsArray(jcachedImages)) {
-        cJSON *item;
-        cJSON_ArrayForEach(item, jcachedImages) {
-            if (!cJSON_IsObject(item)) continue;
-
-            cachedImage img{};
-
-            cJSON *jp = cJSON_GetObjectItem(item, "filePath");
-            cJSON *jw = cJSON_GetObjectItem(item, "width");
-            cJSON *jh = cJSON_GetObjectItem(item, "height");
-
-            if (cJSON_IsString(jp)) img.filePath = jp->valuestring;
-            if (cJSON_IsNumber(jw)) img.width = jw->valueint;
-            if (cJSON_IsNumber(jh)) img.height = jh->valueint;
-
-            book->cachedImages.push_back(img);
-        }
-    }
+    book->partial = cJSON_IsTrue(jpartial);
 
     // renderSettings
     if (jrender && cJSON_IsObject(jrender)) {
@@ -510,7 +486,10 @@ static const char *bookDataPath()
 // record again (a minute for 671 books) at each update.
 // An index is kept current through the journal, which upstream's firmware does not keep:
 // after it has run, positions it saved may be lost to the index.
-#define INDEX_VERSION 2
+// Version 3 (2026-12-11) holds summaries (Book::partial): 2's whole records, every
+// chapter's page count and every picture's size among them, took 2.8 s to parse and 5 s to
+// write for 671 books.
+#define INDEX_VERSION 3
 
 // The index starts with its version line. Each book's JSON record follows, after a line
 // holding its length.
@@ -554,8 +533,9 @@ bool BookHandler::loadIndex()
         reading += t1 - t0;
         parsing += t2 - t1;
     }
-    ESP_LOGI(TAG, "Library index: %lld ms reading, %lld ms parsing records, %lld ms in all",
+    snprintf(indexTimings, sizeof indexTimings, "index %lld ms reading, %lld ms parsing, %lld ms in all",
              (long long)(reading / 1000), (long long)(parsing / 1000), (long long)((esp_timer_get_time() - started) / 1000));
+    ESP_LOGI(TAG, "Library %s", indexTimings);
     fclose(f);
     if (!ok) {
         ESP_LOGW(TAG, "Library index damaged: reading each book");
@@ -618,6 +598,42 @@ void BookHandler::journal(const std::string &fileName)
     fclose(j);
 }
 
+static std::string recordPath(const std::string &fileName)
+{
+    return std::string(bookDataPath()) + "/" + fileName + ".json";
+}
+
+static Book *readRecord(const std::string &file)
+{
+    FILE *f = fopen(file.c_str(), "r");
+    if (!f) return nullptr;
+    fseek(f, 0, SEEK_END);
+    long length = ftell(f);
+    fseek(f, 0, SEEK_SET);
+    std::string json(length > 0 ? length : 0, '\0');
+    bool got = length > 0 && fread(&json[0], 1, length, f) == (size_t)length;
+    fclose(f);
+    return got ? Book::fromJSON(json) : nullptr;
+}
+
+// The page counts and bookmarks come from the record; what the book holds otherwise is kept,
+// as it may be newer (a position, metadata read again). A record that cannot be read leaves
+// the book without page counts, so it is paginated when it opens.
+void BookHandler::complete(Book *book)
+{
+    if (!book || !book->partial) return;
+    book->partial = false;
+    Book *record = readRecord(recordPath(book->fileName));
+    if (!record) {
+        ESP_LOGW(TAG, "No record to complete %s from", book->path.c_str());
+        return;
+    }
+    book->chapterPageCounts.swap(record->chapterPageCounts);
+    book->chapterEstimated.swap(record->chapterEstimated);
+    book->bookMarks.swap(record->bookMarks);
+    delete record;
+}
+
 // The index is written to a temporary file, then renamed, so a power cut leaves either the
 // old index or none.
 void BookHandler::writeIndex()
@@ -630,9 +646,13 @@ void BookHandler::writeIndex()
         ESP_LOGE(TAG, "Failed to write the library index");
         return;
     }
+    // Through a buffer of 32 KB, as it is read: picolibc's 128 bytes took 2.5 s for 671 books.
+    char *buffer = (char *)heap_caps_malloc(32768, MALLOC_CAP_SPIRAM);
+    if (buffer) setvbuf(f, buffer, _IOFBF, 32768);
+    struct FreeAfter { char *p; ~FreeAfter() { heap_caps_free(p); } } freeBuffer{buffer};
     bool ok = fprintf(f, "DIPTYX-LIBRARY %d\n", INDEX_VERSION) > 0;
     for (auto &kv : indexedBooks) {
-        std::string json = kv.second->toJSON();
+        std::string json = kv.second->toJSON(true);
         ok = ok && fprintf(f, "%u\n", (unsigned)json.size()) > 0 &&
              fwrite(json.data(), 1, json.size(), f) == json.size() && fputc('\n', f) != EOF;
     }
@@ -808,6 +828,7 @@ void BookHandler::restorePosition()
 void BookHandler::saveBook(Book *book)
 {
     if (!book) return;
+    complete(book); // or its page counts and bookmarks would be lost from its record
     if (book->path == positionPath) savePosition(book); // so the position file is never behind
 
     const char *basePath = Device::getInstance().deviceSettings.storeDataOnSD ? "/sdcard/book_data" : "/littlefs/books";
@@ -1083,7 +1104,9 @@ void BookHandler::listBooks(void)
         ESP_LOGI(TAG, "Refreshing the library: every record from its file, every book read again");
         unlink((std::string(bookDataPath()) + "/" INDEX_NAME).c_str());
     }
+    int64_t tStart = esp_timer_get_time();
     loadBooks();  // fills indexedBooks with any JSON files found
+    int64_t tLoaded = esp_timer_get_time();
 
     // Build current render settings snapshot
     Book::RenderSettings currentRS {
@@ -1324,6 +1347,7 @@ void BookHandler::listBooks(void)
 
     // Start scanning from the SD card root
     scanDirectory(sdPath);
+    int64_t tScanned = esp_timer_get_time();
 
 
 
@@ -1366,9 +1390,17 @@ void BookHandler::listBooks(void)
         }
     }
 
+    int64_t tPruned = esp_timer_get_time();
     organize();
+    int64_t tOrganized = esp_timer_get_time();
     writeIndex();
+    int64_t tWritten = esp_timer_get_time();
     restorePosition();
+    snprintf(listTimings, sizeof listTimings, "records %lld ms, scan %lld ms, prune %lld ms, organize %lld ms, index written %lld ms, position %lld ms",
+             (long long)((tLoaded - tStart) / 1000), (long long)((tScanned - tLoaded) / 1000), (long long)((tPruned - tScanned) / 1000),
+             (long long)((tOrganized - tPruned) / 1000), (long long)((tWritten - tOrganized) / 1000),
+             (long long)((esp_timer_get_time() - tWritten) / 1000));
+    ESP_LOGI(TAG, "Library listed: %s", listTimings);
 
     // Step 5: Restore the active folder and book
 
