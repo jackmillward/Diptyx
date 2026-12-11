@@ -47,6 +47,11 @@
 // it has no need of file transfer mode. The question waits this long after USB power arrives
 // for it to attach, so a computer that does is never asked.
 static constexpr int64_t USB_QUESTION_GRACE_US = 1000000;
+// The question's grace runs from when a host enumerated the device (a computer's automount
+// attaches about 0.1 s after), or, with no host by then, this long after USB power arrived (a
+// charger, or a host slow to enumerate: a plug-in during light sleep is reconnected first).
+static constexpr int64_t USB_NO_HOST_GRACE_US = 3000000;
+static volatile int64_t usbMountedAt = 0;   // when a host last enumerated the device; 0 if none
 static int64_t usbPluggedAt = 0;        // when USB power arrived, for the pending question
 static bool usbQuestionShown = false;   // whether the pending question is drawn yet
 // Whether the console's "show" drew a notice over the screen, which the status line's
@@ -868,7 +873,8 @@ void main_task(void *param) {
         // attaching, and Bluetooth's stop after its idle minutes.
         dueBy(last_interaction_time + device.deviceSettings.standbyTimeout*60000000LL + 100000);
         dueBy(NoteEditor::instance().saveDue());
-        if(device.usb_state==Device::usbState::Query && !usbQuestionShown) dueBy(usbPluggedAt + USB_QUESTION_GRACE_US);
+        if(device.usb_state==Device::usbState::Query && !usbQuestionShown)
+            dueBy(usbMountedAt ? usbMountedAt + USB_QUESTION_GRACE_US : usbPluggedAt + USB_NO_HOST_GRACE_US);
         if(bluetoothUp && device.deviceSettings.bluetoothIdle > 0)
             dueBy(Bluetooth::lastKey() + device.deviceSettings.bluetoothIdle * 60000000LL + 100000);
         int64_t untilDue = due == INT64_MAX ? INT64_MAX : std::max<int64_t>(due - esp_timer_get_time(), 1000);
@@ -1207,6 +1213,15 @@ void main_task(void *param) {
        
         if(gpio_get_level(GPIO_NUM_16) && !gpio_get_level(USB_POWER_TRIGGER) && device.usb_state==Device::usbState::Unconnected) //check if we wake because of a usb cable being plugged in
         {
+            // USB power that came while the chip was in light sleep, its USB controller's
+            // clock stopped, goes unseen by the controller, which stays off the bus: dropping
+            // and restoring the soft disconnect has it look at VBUS again, now awake. (Plugged
+            // in while awake, it connected by itself.)
+            if(!tud_connected()) {
+                tud_disconnect();
+                vTaskDelay(pdMS_TO_TICKS(20));
+                tud_connect();
+            }
             if(device.state!=Device::State::simpleReader)
             {
                 // The question is drawn once the grace period passes without a computer
@@ -1461,7 +1476,8 @@ void main_task(void *param) {
         }
         if(device.usb_state==Device::usbState::Query && !usbQuestionShown)
         {
-            if(esp_timer_get_time() - usbPluggedAt < USB_QUESTION_GRACE_US) continue;
+            int64_t now = esp_timer_get_time();
+            if(usbMountedAt ? now - usbMountedAt < USB_QUESTION_GRACE_US : now - usbPluggedAt < USB_NO_HOST_GRACE_US) continue;
             device.notificationHandler->drawUSBQuery();
             ESP_LOGI(TAG, "USB question: pageleft charges, pageright connects"); // for a host pressing buttons
             usbQuestionShown = true;
@@ -2317,6 +2333,11 @@ static void startUsb(bool everything)
     tusb_cfg.descriptor.full_speed_config = usbConfiguration;
     tusb_cfg.descriptor.string = usbStrings;
     tusb_cfg.descriptor.string_count = sizeof usbStrings / sizeof usbStrings[0];
+    // A host's enumerating the device, or leaving, wakes the main loop (the USB question).
+    tusb_cfg.event_cb = [](tinyusb_event_t *event, void *) {
+        usbMountedAt = event->id == TINYUSB_EVENT_ATTACHED ? esp_timer_get_time() : 0;
+        Device::wake();
+    };
     ESP_ERROR_CHECK(tinyusb_driver_install(&tusb_cfg));
     memoryCheckpoint("USB");
     tinyusb_config_cdcacm_t acm_cfg = {
