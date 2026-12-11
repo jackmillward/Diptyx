@@ -73,6 +73,16 @@ static const char *const FOUNDRIES[] = {"Adobe", "Bitstream", "ITC", "Linotype",
 
 std::string FontHandler::displayName(const std::string &family)
 {
+    // URW's base 35 clones go by the code names URW gave them in 2016 (from their old gsfonts
+    // file names), which say nothing to a reader; the menus show older names: URW's own, or
+    // a plain word, not the trademarks the originals are known by (Palatino, Century
+    // Schoolbook, Zapf Chancery), which URW dropped and TeX Gyre avoided (Pagella, Schola,
+    // Chorus). The fonts and settings keep their real names.
+    static const struct { const char *code, *shown; } urw[] = {
+        {"P052", "Palladio"}, {"C059", "Schoolbook"}, {"Z003", "Chancery"},
+    };
+    for (const auto &name : urw)
+        if (family == name.code || family.rfind(std::string(name.code) + " ", 0) == 0) return name.shown;
     for (const char *foundry : FOUNDRIES) {
         std::string prefix = std::string(foundry) + " ";
         if (family.size() > prefix.size() && family.compare(0, prefix.size(), prefix) == 0) return family.substr(prefix.size());
