@@ -593,6 +593,8 @@ bool Device::takeQueuedPress(gpio_num_t pin)
     for (int k = 0; k < buttonEventCount && !found; k++) {
         ButtonEvent &e = buttonEvents[(buttonEventHead + k) % BUTTON_EVENTS];
         if (e.pin == pin && e.down) {
+            // Taken, it is acted on: its "ready" carries its number.
+            lastPress = e.number;
             // Close the gap it leaves, keeping the others in order.
             for (int j = k; j + 1 < buttonEventCount; j++)
                 buttonEvents[(buttonEventHead + j) % BUTTON_EVENTS] = buttonEvents[(buttonEventHead + j + 1) % BUTTON_EVENTS];
