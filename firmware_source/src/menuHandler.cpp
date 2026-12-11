@@ -155,8 +155,10 @@ MenuHandler::MenuHandler(Renderer *renderer)
      auto sunlightFullRefreshBox = std::make_shared<ValueElement>(renderer, std::string("Sunlight mode full refresh"),std::string("Force full refresh in sunlight mode"),
     std::vector<int> {0,1}, std::vector<std::string> {std::string("Off"),std::string("On")},&(Device::getInstance().deviceSettings.sunlightFullRefresh));
 
-    auto doubleTapBox = std::make_shared<ValueElement>(renderer, std::string("Double press"),std::string("Twice quickly jumps a page or a chapter"),
-    std::vector<int> {0,250,333,500}, std::vector<std::string> {std::string("Off"),std::string("1/4 s"),std::string("1/3 s"),std::string("1/2 s")},&(Device::getInstance().deviceSettings.doubleTapMs));
+    auto doubleTapBox = std::make_shared<ValueElement>(renderer, std::string("Page button double press"),std::string("Twice quickly changes chapter"),
+    std::vector<int> {0,333,500,667}, std::vector<std::string> {std::string("Off"),std::string("1/3 s"),std::string("1/2 s"),std::string("2/3 s")},&(Device::getInstance().deviceSettings.doubleTapMs));
+    auto doubleTapJoystickBox = std::make_shared<ValueElement>(renderer, std::string("Joystick double press"),std::string("Twice quickly jumps a page of a list"),
+    std::vector<int> {0,200,250,333}, std::vector<std::string> {std::string("Off"),std::string("1/5 s"),std::string("1/4 s"),std::string("1/3 s")},&(Device::getInstance().deviceSettings.doubleTapJoystickMs));
 
     auto standbyShutdownBox = std::make_shared<ValueElement>(renderer, std::string("Shutdown timer"),std::string("Shutdown after long standby"),
     std::vector<int> {0,1,2,3,7,14,21,28}, std::vector<std::string> {std::string("disabled"),std::string("1 day"),std::string("2 days"),std::string("3 days"),std::string("1 week"),std::string("2 weeks"),std::string("3 weeks"),std::string("4 weeks")},&(Device::getInstance().deviceSettings.standbyShutdown));
@@ -333,6 +335,7 @@ auto fileTransferButton = leading(std::make_shared<ActionElement>(
     deviceSettingsMenu->addChild(buzzerBox);
     deviceSettingsMenu->addChild(buzzerIntensityBox);
     deviceSettingsMenu->addChild(doubleTapBox);
+    deviceSettingsMenu->addChild(doubleTapJoystickBox);
     deviceSettingsMenu->addChild(nightModeBox);
     deviceSettingsMenu->addChild(sunlightModeBox);
     deviceSettingsMenu->addChild(standbyTimeoutBox);

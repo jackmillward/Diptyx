@@ -72,7 +72,13 @@ public:
         int sunlightFullRefresh = 0;
         int vcomLeft = 23;
         int vcomRight = 23;
-        int doubleTapMs = 333; // a second press within this many ms is a double press; 0: off
+        // A second press within this many ms is a double press; 0: off. The page buttons'
+        // window is longer: a turn takes a second to show, so two meant as turns are not so
+        // quick, and the buttons are stiffer, with longer travel. The joystick steps through
+        // menus a press every few hundred ms, which a longer window would take for jumps.
+        int doubleTapMs = 500;          // the page buttons
+        int doubleTapJoystickMs = 250;  // the joystick
+        int doubleTapWindow(int pin) const;
         int menuPixels = 15;  // the menu text size, in pixels per em (15 is 8 pt)
         int menuFont = -1;    // the family index of the interface text, -1 until set (Vera Sans); saved by name
         int repeatDelay = 500; // milliseconds a button is held before it repeats, 0 for never

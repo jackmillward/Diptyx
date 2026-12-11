@@ -139,7 +139,8 @@ void Device::saveSettings() {
     cJSON_AddNumberToObject(device, "bluetoothIdle", deviceSettings.bluetoothIdle);
     cJSON_AddNumberToObject(device, "vcomLeft", deviceSettings.vcomLeft);
     cJSON_AddNumberToObject(device, "vcomRight", deviceSettings.vcomRight);
-    cJSON_AddNumberToObject(device, "doubleTapMs", deviceSettings.doubleTapMs);
+    cJSON_AddNumberToObject(device, "doubleTapPageMs", deviceSettings.doubleTapMs);
+    cJSON_AddNumberToObject(device, "doubleTapJoystickMs", deviceSettings.doubleTapJoystickMs);
     cJSON_AddNumberToObject(device, "bookSortingMethod", static_cast<int> (deviceSettings.bookSortingMethod));
     cJSON_AddItemToObject(root, "deviceSettings", device);
 
@@ -284,11 +285,17 @@ void Device::loadSettings() {
                     deviceSettings.vcomLeft = j->valueint;
                 if ((j = cJSON_GetObjectItem(device, "vcomRight")) && cJSON_IsNumber(j))
                     deviceSettings.vcomRight = j->valueint;
-                // "doubleTap" was on or off, at a fixed 350 ms, before the time could be chosen.
-                if ((j = cJSON_GetObjectItem(device, "doubleTapMs")) && cJSON_IsNumber(j))
+                // "doubleTap" was on or off, at a fixed 350 ms, before the time could be chosen;
+                // "doubleTapMs" one time for every button, before the page buttons' and the
+                // joystick's were set apart: off stays off for both, any time takes their own.
+                if ((j = cJSON_GetObjectItem(device, "doubleTapPageMs")) && cJSON_IsNumber(j))
                     deviceSettings.doubleTapMs = j->valueint;
-                else if ((j = cJSON_GetObjectItem(device, "doubleTap")) && cJSON_IsNumber(j))
-                    deviceSettings.doubleTapMs = j->valueint ? 333 : 0;
+                else if ((j = cJSON_GetObjectItem(device, "doubleTapMs")) && cJSON_IsNumber(j) && j->valueint == 0)
+                    deviceSettings.doubleTapMs = deviceSettings.doubleTapJoystickMs = 0;
+                else if ((j = cJSON_GetObjectItem(device, "doubleTap")) && cJSON_IsNumber(j) && j->valueint == 0)
+                    deviceSettings.doubleTapMs = deviceSettings.doubleTapJoystickMs = 0;
+                if ((j = cJSON_GetObjectItem(device, "doubleTapJoystickMs")) && cJSON_IsNumber(j))
+                    deviceSettings.doubleTapJoystickMs = j->valueint;
                 if ((j = cJSON_GetObjectItem(device, "bookSortingMethod")) && cJSON_IsNumber(j))
                     deviceSettings.bookSortingMethod = static_cast<BookSortingMethod> (j->valueint);
                 }
@@ -702,13 +709,19 @@ void Device::latchQueued()
     }
 }
 
+int Device::DeviceSettings::doubleTapWindow(int pin) const
+{
+    return pin == PAGE_LEFT_BUTTON || pin == PAGE_RIGHT_BUTTON ? doubleTapMs : doubleTapJoystickMs;
+}
+
 void Device::latchPress(gpio_num_t pin, bool jump, uint32_t number, int64_t time)
 {
     if (jump) {
         doubleTapDetected = true;
         pageKey = true;
     }
-    else if (monitoringDoubleTap && pin == doubleTapPin && deviceSettings.doubleTapMs > 0 && time - doubleTapStart < (int64_t)deviceSettings.doubleTapMs * 1000)
+    else if (monitoringDoubleTap && pin == doubleTapPin && deviceSettings.doubleTapWindow(pin) > 0 &&
+             time - doubleTapStart < (int64_t)deviceSettings.doubleTapWindow(pin) * 1000)
         doubleTapDetected = true;
     pressedAt[pin] = time;
     buttonLatchedStates[pin] = true;
