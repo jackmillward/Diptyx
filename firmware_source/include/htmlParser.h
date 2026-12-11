@@ -71,6 +71,37 @@ private:
     size_t fontFacesRegistered = 0;
     // Begin a new page for a page break, unless this one is still empty.
     void breakPage();
+    // A block that asks not to break inside it (break-inside: avoid: a figure, a picture and
+    // its caption) is parsed whole, then laid out first in measuring mode, which draws and
+    // records nothing and is then undone: if it would break across a page, its one picture
+    // shrinks so the block fits, keeping two thirds of its size at least, as a picture alone
+    // does; else it begins the next page. One taller than a page breaks as it must.
+    void fitFigure(const tinyxml2::XMLElement &element);
+    // Lay the element out in measuring mode and undo it; returns the pages it moves on, and
+    // sets images and imageHeight to the block images it set and the last one's height.
+    int measureFigure(const tinyxml2::XMLElement &element, int imageLimit, int &images, int &imageHeight);
+    int shrinkFigure(const tinyxml2::XMLElement &element, int natural, int low);
+    bool measuring = false;
+    const tinyxml2::XMLElement *figure = nullptr;   // the figure whose picture's height is limited
+    // What laying out an element changes, saved before measuring and put back after.
+    struct State {
+      int currentPage, pageReturn, currentElementIndex, textNodeIndex, textNodeLength;
+      bool nodeLeadingSpace, isNewLine, afterBreak, preStart, precedingWhiteSpace, imagePresentOnPage;
+      bool doneParsing, reachedStop, breakPending, rightPageForced, previewStarted, previewFirstLetter;
+      int preColumn, rightPageElement, rightPageOffset;
+      const tinyxml2::XMLElement *firstLetterBlock;
+      Style firstLetterStyle;
+      FloatCapture floatCapture;
+      std::vector<Style> styleHierarchy;
+      std::vector<OpenElement> openElements;
+      std::vector<int> listCounters;
+      std::vector<std::vector<int>> tableColumns;
+      std::vector<Book::BookMark> bookMarks;
+      unsigned char *framebuffer;
+      ContentParser content;
+    };
+    State save() const;
+    void restore(const State &state);
     bool breakPending = false; // a block asked for a page break after it
     int currentPage = 0;
     int targetPage = 0;
@@ -154,6 +185,8 @@ public:
     // recorded it. nodeLeadingSpace says whether the text node being laid out did.
     int previewLeadingSpace = -1;
     bool nodeLeadingSpace = false;
+    // Whether an element starts a block that is parsed whole to be kept together.
+    bool keptTogether(const tinyxml2::XMLElement &element);
     // The book whose opening notice shows how far through the chapter layout has got; empty
     // when none does.
     std::string progressTitle;

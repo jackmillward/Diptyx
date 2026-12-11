@@ -52,6 +52,7 @@ public:
     bool breakBefore = false; // begins a new page (page-break-before, break-before)
     int breakSide = 0;        // and the side that page is: 1 left (left, verso), 2 right (right, recto)
     bool breakAfter = false;  // what follows begins a new page
+    bool keepTogether = false; // break-inside: avoid; see HtmlParser::fitFigure
     int width = 0;       // width and height, in pixels, when set
     int height = 0;
     bool widthSet = false;

@@ -39,6 +39,7 @@ big { font-size: larger }
 sub { vertical-align: sub; font-size: smaller }
 sup { vertical-align: super; font-size: smaller }
 blockquote, figure { margin-top: 1em; margin-bottom: 1em; margin-left: 1.5em; margin-right: 1.5em }
+figure { break-inside: avoid }
 ul, ol, dl { margin-top: 1em; margin-bottom: 1em }
 ul, ol { padding-left: 1.5em }
 ol { list-style-type: decimal }
@@ -356,9 +357,10 @@ const StyleMap &StyleSheet::computed(const tinyxml2::XMLElement &element) const
     const char *id = element.Attribute("id");
     const char *classes = element.Attribute("class");
     const char *attribute = element.Attribute("style");
+    const char *role = element.Attribute("role");
     std::string &memoKey = work.memoKey;
     memoKey = element.Name();
-    for (const char *part : {id, classes, attribute}) {
+    for (const char *part : {id, classes, attribute, role}) {
         memoKey += '\0';
         if (part) memoKey += part;
     }
@@ -415,6 +417,10 @@ const StyleMap &StyleSheet::computed(const tinyxml2::XMLElement &element) const
     }
     StyleMap &styles = contextFree ? data->memo[memoKey].styles : work.styles;
     styles.clear();
+    // A figure by its ARIA role (Project Gutenberg's <div role="figure">, a picture and its
+    // caption) is kept together as <figure> is, at the reader's origin, which the book's
+    // rules override.
+    if (role && strcasecmp(role, "figure") == 0) styles["break-inside"] = "avoid";
     for (const Rule *rule : matching)
         for (const auto &[property, value] : rule->declarations) styles[property] = value;
     // The style attribute outranks the rules, other than !important ones.

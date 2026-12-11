@@ -302,6 +302,7 @@ void HtmlParser::layoutImage(const std::string &imagePath, Style style)
   image.zip = this->zip;
   image.cover = imagePath == epub->getCoverImagePath();
   bool drawPage = drawingPage();
+  bool known = false;
   if(!drawPage && indexingMode == false)
   {
     for(size_t i=0;i<cachedImages.size();i++)
@@ -311,10 +312,21 @@ void HtmlParser::layoutImage(const std::string &imagePath, Style style)
         image.cached=true;
         image.imageHeight = cachedImages[i].height;
         image.imageWidth = cachedImages[i].width;
+        known = true;
         break;
       }
     }
   }
+  // The cache holds pictures' own sizes, read here before layout, which leaves the size the
+  // picture was laid out at in it. It held that laid-out size, shrunk to a page's room or
+  // limited while a figure was measured, so a layout that read the cache set the picture
+  // smaller than the counting that wrote it, and the pages' starts no longer matched.
+  if(!image.cached)
+  {
+    image.prepare();
+    image.cached = true;   // parseImage need not read its size again
+  }
+  int ownWidth = image.imageWidth, ownHeight = image.imageHeight;
 
   this->styleHierarchy.push_back(style);
   // A floated image sits beside the lines, so the line it begins in goes on.
@@ -333,7 +345,7 @@ void HtmlParser::layoutImage(const std::string &imagePath, Style style)
       contentParser->parseOverflowedImage(styleHierarchy.back(), drawPage);
   }
 
-  if(image.cached==false) cachedImages.emplace_back(imagePath,image.imageWidth,image.imageHeight);
+  if(!known) cachedImages.emplace_back(imagePath,ownWidth,ownHeight);
   this->styleHierarchy.pop_back();
 }
 
@@ -646,6 +658,13 @@ bool HtmlParser::VisitEnter(const tinyxml2::XMLElement &element, const tinyxml2:
     bool hidden = style.display == DISPLAY_NONE || (hiddenAttr && (strcmp(hiddenAttr, "true") == 0 || strcmp(hiddenAttr, "hidden") == 0 || !*hiddenAttr));
     bool list = matches(tag_name, LIST_TAGS);
     bool table = block && strcasecmp(tag_name, "table") == 0;
+    // A block kept together is measured first, and its picture shrunk or a page begun for it.
+    if (!hidden && block && style.keepTogether && style.floatSide == FLOAT_NONE && !measuring &&
+        !style.breakBefore && !breakPending && !(previewElement >= 0 && !previewStarted))
+    {
+      fitFigure(element);
+      if (doneParsing) return false;
+    }
     if (!hidden && style.floatSide != FLOAT_NONE && epub && !list && !table)
     {
       // A floated element, such as a drop cap or a figure, is gathered whole and set when it
@@ -675,6 +694,14 @@ bool HtmlParser::VisitEnter(const tinyxml2::XMLElement &element, const tinyxml2:
       if (block && (style.breakBefore || breakPending))
       {
         breakPage();
+        // A block kept together that begins a page (a chapter's heading, picture and all) is
+        // fitted there, on its fresh page, once the break is taken.
+        if (!hidden && style.keepTogether && style.floatSide == FLOAT_NONE && !measuring &&
+            !(previewElement >= 0 && !previewStarted))
+        {
+          fitFigure(element);
+          if (doneParsing) return false;
+        }
         drawPage = drawingPage();
       }
       if (block)
@@ -749,14 +776,14 @@ bool HtmlParser::Visit(const tinyxml2::XMLText &text)
 
   // The chapter is parsed in place, so a text node's place in the buffer says how far
   // through it layout has got.
-  if(!progressTitle.empty())
+  if(!progressTitle.empty() && !measuring)
   {
     const char *at = text.Value();
     if(at >= htmlRaw && at < htmlRaw + htmlLength)
       Device::getInstance().notificationHandler->bookProgress(progressTitle, (int)(100LL * (at - htmlRaw) / htmlLength));
   }
 
-  if(this->indexingMode)
+  if(this->indexingMode && !measuring)
   {
     for(Book::BookMark &bookMark : this->bookMarks)
     {
@@ -947,6 +974,11 @@ void HtmlParser::emptyTextOverflow()
 
 bool HtmlParser::VisitExit(const tinyxml2::XMLElement &element)
 {
+  if(figure == &element)
+  {
+    figure = nullptr;
+    contentParser->imageHeightLimit = 0;
+  }
   if(doneParsing) return false;
   if(floatCapture.element == &element) layoutFloat();
   if(firstLetterBlock == &element) firstLetterBlock = nullptr;
@@ -1034,11 +1066,115 @@ ESP_LOGI(TAG, "Detected UTF8");
     return UTF8;
 }
 
-// Tables are measured from all their rows before they are laid out, and style elements
-// read from their text, so these are parsed whole before they are visited.
+// Tables are measured from all their rows before they are laid out, style elements read
+// from their text, and blocks kept together measured before they are laid out (fitFigure),
+// so these are parsed whole before they are visited.
+static HtmlParser *parsing = nullptr;
 static bool parsedWhole(const tinyxml2::XMLElement &element)
 {
-  return strcasecmp(element.Name(), "table") == 0 || strcasecmp(element.Name(), "style") == 0;
+  return strcasecmp(element.Name(), "table") == 0 || strcasecmp(element.Name(), "style") == 0 ||
+         (parsing && parsing->keptTogether(element));
+}
+
+bool HtmlParser::keptTogether(const tinyxml2::XMLElement &element)
+{
+  if (styleHierarchy.empty() || floatCapture.element) return false;
+  bool block;
+  Style style = elementStyle(element, block);
+  return block && style.keepTogether && style.floatSide == FLOAT_NONE && style.display != DISPLAY_NONE;
+}
+
+HtmlParser::State HtmlParser::save() const
+{
+  return State{currentPage, pageReturn, currentElementIndex, textNodeIndex, textNodeLength,
+               nodeLeadingSpace, isNewLine, afterBreak, preStart, precedingWhiteSpace, imagePresentOnPage,
+               doneParsing, reachedStop, breakPending, rightPageForced, previewStarted, previewFirstLetter,
+               preColumn, rightPageElement, rightPageOffset, firstLetterBlock, firstLetterStyle, floatCapture,
+               styleHierarchy, openElements, listCounters, tableColumns, bookMarks, renderer->framebuffer,
+               *contentParser};
+}
+
+void HtmlParser::restore(const State &s)
+{
+  currentPage = s.currentPage; pageReturn = s.pageReturn; currentElementIndex = s.currentElementIndex;
+  textNodeIndex = s.textNodeIndex; textNodeLength = s.textNodeLength; nodeLeadingSpace = s.nodeLeadingSpace;
+  isNewLine = s.isNewLine; afterBreak = s.afterBreak; preStart = s.preStart; precedingWhiteSpace = s.precedingWhiteSpace;
+  imagePresentOnPage = s.imagePresentOnPage; doneParsing = s.doneParsing; reachedStop = s.reachedStop;
+  breakPending = s.breakPending; rightPageForced = s.rightPageForced; previewStarted = s.previewStarted;
+  previewFirstLetter = s.previewFirstLetter; preColumn = s.preColumn; rightPageElement = s.rightPageElement;
+  rightPageOffset = s.rightPageOffset; firstLetterBlock = s.firstLetterBlock; firstLetterStyle = s.firstLetterStyle;
+  floatCapture = s.floatCapture; styleHierarchy = s.styleHierarchy; openElements = s.openElements;
+  listCounters = s.listCounters; tableColumns = s.tableColumns; bookMarks = s.bookMarks;
+  renderer->framebuffer = s.framebuffer;
+  *contentParser = s.content;
+}
+
+int HtmlParser::measureFigure(const tinyxml2::XMLElement &element, int imageLimit, int &images, int &imageHeight)
+{
+  State before = save();
+  measuring = true;
+  contentParser->imageHeightLimit = imageLimit;
+  contentParser->images = 0;
+  element.Accept(this);
+  int pages = currentPage - before.currentPage;
+  images = contentParser->images;
+  imageHeight = contentParser->imageHeight;
+  measuring = false;
+  bool gaveWay = abandoned;
+  restore(before);
+  if (gaveWay) doneParsing = true;
+  return pages;
+}
+
+// The largest height, low or more, its one picture can have for the figure to fit where it
+// begins: low, then halving the gap to the whole. 0 when even low does not fit.
+int HtmlParser::shrinkFigure(const tinyxml2::XMLElement &element, int natural, int low)
+{
+  int images, height, high = natural, fitting = 0;
+  if (measureFigure(element, low, images, height) == 0) fitting = low;
+  for (int step = 0; fitting && step < 4 && high - fitting > 2 && !doneParsing; step++)
+  {
+    int trial = (fitting + high) / 2;
+    if (measureFigure(element, trial, images, height) == 0) fitting = trial;
+    else high = trial;
+  }
+  return doneParsing ? 0 : fitting;
+}
+
+void HtmlParser::fitFigure(const tinyxml2::XMLElement &element)
+{
+  // Measured from where it begins, below what comes before it.
+  int images, height;
+  if (measureFigure(element, 0, images, height) == 0 || doneParsing) return;
+  int natural = height;
+  bool onePicture = images == 1 && height > 0;
+  auto shrink = [&](int fitting) {
+    ESP_LOGI(TAG, "figure on page %d: its picture shrunk from %d to %d px to keep its caption", currentPage + currentChapterStartPageIndex + 1, natural, fitting);
+    figure = &element;
+    contentParser->imageHeightLimit = fitting;
+  };
+  if (contentParser->pageHasContent())
+  {
+    // Below other text: its picture may keep two thirds of its size here, else the figure
+    // begins the next page.
+    if (onePicture)
+    {
+      int fitting = shrinkFigure(element, natural, (natural * 2 + 2) / 3);
+      if (doneParsing) return;
+      if (fitting) { shrink(fitting); return; }
+    }
+    ESP_LOGI(TAG, "figure on page %d: moved to the next page, whole", currentPage + currentChapterStartPageIndex + 1);
+    breakPage();
+    if (measureFigure(element, 0, images, height) == 0 || doneParsing) return;
+  }
+  // On a page of its own and still too tall: its picture shrinks as far as a third of its
+  // size, so its caption stays with it rather than going on alone to the next page.
+  // A figure of more than one picture, or one that a third will not fit, breaks as it must.
+  if (onePicture)
+  {
+    int fitting = shrinkFigure(element, natural, (natural + 2) / 3);
+    if (fitting && !doneParsing) shrink(fitting);
+  }
 }
 
 void HtmlParser::parse()
@@ -1047,17 +1183,25 @@ void HtmlParser::parse()
   encoding = detectEncoding(htmlRaw,htmlLength);
   // A chapter is laid out as it is parsed, holding only the open elements and their
   // earlier siblings, so even a chapter of tens of thousands of elements fits in memory.
+  parsing = this;
   if (parseInPlace) doc.ParseVisiting(const_cast<char *>(htmlRaw), htmlLength, this, parsedWhole);
   else
   {
     doc.Parse(htmlRaw, htmlLength);
     doc.Accept(this);
   }
+  parsing = nullptr;
   if (doc.Error()) ESP_LOGE(TAG, "The chapter is malformed: %s", doc.ErrorStr());
 }
 void HtmlParser::nextPage(int remaining)
 {
   this->currentPage++;
+  // Measuring only counts pages: what a figure would do is undone after.
+  if (measuring)
+  {
+    contentParser->leftPage = currentPage % 2 == 0;
+    return;
+  }
   // Where the new page begins, as the right page's start is recorded below.
   if(pageStarts && indexingMode)
   {
@@ -1111,6 +1255,7 @@ void HtmlParser::nextPage(int remaining)
 
 bool HtmlParser::drawingPage() const
 {
+  if(measuring) return false;
   if(previewElement >= 0) return previewStarted && (currentPage == targetPage || (previewSpread && currentPage == targetPage + 1));
   return currentPage == targetPage || currentPage == targetPage + 1;
 }

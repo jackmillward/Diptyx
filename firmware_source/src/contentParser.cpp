@@ -412,6 +412,12 @@ void ContentParser::parseImage(Image& image, Style& style,bool draw)
     ESP_LOGI(TAG, "Image height: %d",image.imageHeight);
     ESP_LOGI(TAG, "Image width: %d",image.imageWidth);
     imageSize(image, style);
+    images++;
+    imageHeight = style.height;
+    if (imageHeightLimit > 0 && style.height > imageHeightLimit) {
+        style.width = std::max(1, (int)((int64_t)style.width * imageHeightLimit / style.height));
+        style.height = imageHeightLimit;
+    }
 
     int y= (currentLine*fontHeight)+pageSpacing;
     // A cover fills its page, margins and all: this one if nothing is on it yet, or the next.

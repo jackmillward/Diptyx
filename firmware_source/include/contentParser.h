@@ -69,6 +69,11 @@ public:
     bool parseRule(const Style &style, bool draw);
     std::vector <int> textOverflowBuffer;
     Image *imageOverflowBuffer = nullptr;
+    // A block image is no taller than this, in pixels, when it is above 0 (a figure's picture
+    // shrunk so its caption fits on the page with it); images counts the block images set,
+    // and imageHeight the last one's height before any shrinking.
+    int imageHeightLimit = 0;
+    int images = 0, imageHeight = 0;
     std::vector<Character> line;
     int lineBufferWidth=0;
     int maxLines = 0;

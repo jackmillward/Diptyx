@@ -298,6 +298,8 @@ void Style::apply(const StyleMap &declarations, bool block)
                 breakSide = value == "left" || value == "verso" ? 1 : value == "right" || value == "recto" ? 2 : 0;
             }
             else breakAfter = page;
+        } else if (property == "break-inside" || property == "page-break-inside") {
+            keepTogether = value == "avoid" || value == "avoid-page";
         } else if (property == "display") {
             display = value == "none" ? DISPLAY_NONE : value == "inline" || value == "inline-block" ? DISPLAY_INLINE :
                       value == "block" || value == "list-item" || value == "table" || value == "table-row" ||
