@@ -276,8 +276,32 @@ int64_t Bluetooth::lastKey()
     return lastKeyAt;
 }
 
+// The connection's pace. A keyboard asks for an event every 7.5 to 15 ms, and the central
+// must attend every one (only the keyboard may skip some, by its latency), which leaves the
+// chip no gap long enough to light-sleep in: on battery every sleep was refused. After a pause
+// in typing the link is slowed to an event every 100 to 150 ms, and the first key down speeds
+// it up again, so that key arrives up to about 150 ms late and the rest at once.
+static bool linkSlow = false;
+static const int64_t LINK_SLOW_AFTER_US = 5000000;
+
+static void setLinkPace(bool slow)
+{
+    if (peer.conn == BLE_HS_CONN_HANDLE_NONE || linkSlow == slow) return;
+    ble_gap_upd_params params = {};
+    params.itvl_min = slow ? 80 : 6;     // in 1.25 ms
+    params.itvl_max = slow ? 120 : 12;
+    params.latency = slow ? 0 : 30;      // events the keyboard may skip while nothing changes
+    params.supervision_timeout = 600;    // 6 s, in 10 ms
+    int rc = ble_gap_update_params(peer.conn, &params);
+    if (rc == 0) linkSlow = slow;
+    ESP_LOGI(TAG, "asking for a %s link: %d", slow ? "slow" : "fast", rc);
+}
+
 void Bluetooth::maintain()
 {
+    if (running() && !linkSlow && peer.conn != BLE_HS_CONN_HANDLE_NONE && peer.ready &&
+        esp_timer_get_time() - lastKeyAt > LINK_SLOW_AFTER_US)
+        setLinkPace(true);
     // Nothing connected and nothing waiting (an attempt that ended without an event, or
     // the host reset): wait for the bonded device again, at most every few seconds.
     static int64_t checkedAt = 0;
@@ -385,6 +409,7 @@ static void inputReport(Peer &p, uint8_t id, const uint8_t *data, size_t length)
         uint32_t u = now.usages[i];
         if (std::find(previous.usages, previous.usages + previous.count, u) != previous.usages + previous.count) continue;
         lastKeyAt = esp_timer_get_time();
+        if (linkSlow) setLinkPace(false);
         if (!modifier(u)) ESP_LOGI(TAG, "key down %02x:%04x", (unsigned)(u >> 16), (unsigned)(u & 0xFFFF));
         Bluetooth::KeyEvent event = {(uint16_t)(u >> 16), (uint16_t)u, modifiers, true};
         if (eventHandler) eventHandler(event);
@@ -639,9 +664,16 @@ static int connectionEvent(struct ble_gap_event *event, void *)
         ESP_LOGI(TAG, "disconnected: reason 0x%x", event->disconnect.reason);
         releaseAll(peer);
         peer = Peer();
+        linkSlow = false;
         changeCount++;
         reconnectLater();
         return 0;
+    case BLE_GAP_EVENT_CONN_UPDATE: {
+        ble_gap_conn_desc desc;
+        if (ble_gap_conn_find(event->conn_update.conn_handle, &desc) == 0)
+            ESP_LOGI(TAG, "link: status %d, interval %d, latency %d", event->conn_update.status, desc.conn_itvl, desc.conn_latency);
+        return 0;
+    }
     case BLE_GAP_EVENT_ENC_CHANGE: {
         ble_gap_conn_desc desc;
         ble_gap_conn_find(event->enc_change.conn_handle, &desc);
