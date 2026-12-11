@@ -635,15 +635,39 @@ int Renderer::drawTextCharacter(int x, int baseline, int index, const FontHandle
     {
         int k = glyph.top - 1 - r; // row above the baseline
         int slant = (style.italic && !realItalic) ? (k - face.descender - height / 2) / 2 : 0;
+        if (glyph.depth == 2)
+        {
+            // As inkLevel for each pixel, with the row's bit worked out once: a row of the
+            // glyph is one bit of each byte row it crosses (drawLevel's layout), in the low
+            // plane for dark gray and black and the high plane for light gray and black.
+            int y = baseline + k;
+            if (y < 0 || y >= EPD_WIDTH) continue;
+            int bitY = (EPD_WIDTH - 1) - y;
+            unsigned char bit = 1 << (7 - (bitY & 7));
+            const uint8_t *bits = glyph.bits + r * glyph.pitch;
+            for (int c = 0; c < glyph.width; c++)
+            {
+                int level = (bits[c >> 2] >> (6 - 2 * (c & 3))) & 3;
+                if (!level) continue;
+                for (int pass = 0; pass <= overstrike; pass++)
+                {
+                    int px = x + glyph.left + c + slant + pass;
+                    if (px < 0 || px >= EPD_HEIGHT) continue;
+                    unsigned char *low = framebuffer + (bitY >> 3) + ((EPD_HEIGHT - 1) - px) * (EPD_WIDTH / 8);
+                    unsigned char *high = low + PLANE_BYTES;
+                    int now = (*low & bit) ? ((*high & bit) ? 3 : 2) : ((*high & bit) ? 1 : 0);
+                    int want = color ? std::max(now, level) : std::min(now, 3 - level);
+                    if (want >= 2) *low |= bit; else *low &= ~bit;
+                    if (want & 1) *high |= bit; else *high &= ~bit;
+                }
+            }
+            continue;
+        }
         for (int c = 0; c < glyph.width; c++)
         {
-            int level = glyph.level(r, c);
-            if (!level) continue;
+            if (!glyph.level(r, c)) continue;
             for (int pass = 0; pass <= overstrike; pass++)
-            {
-                if (glyph.depth == 2) inkLevel(x + glyph.left + c + slant + pass, baseline + k, level, color);
-                else drawRectangle(x + (glyph.left + c + slant + pass) * scale, baseline + k * scale, scale, scale, color);
-            }
+                drawRectangle(x + (glyph.left + c + slant + pass) * scale, baseline + k * scale, scale, scale, color);
         }
     }
     return (glyph.advance + overstrike) * scale;
