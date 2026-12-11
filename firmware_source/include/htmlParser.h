@@ -178,6 +178,10 @@ public:
     std::vector<Book::PageStart> *pageStarts = nullptr;
     // A spread drawn from its left page's start, as a preview of two pages.
     bool previewSpread = false;
+    // The page a preview's start begins, when it is earlier than the page to draw (a spread
+    // whose own start cannot be used is laid out from the nearest one before it that can); -1
+    // when it is the page to draw.
+    int previewPage = -1;
     // Whether a block's first letter may still be set where the preview starts: not when the
     // page it starts was found with that letter already set.
     bool previewFirstLetter = true;

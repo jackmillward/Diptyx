@@ -872,6 +872,20 @@ bool EpubParser::renderPageToBuffers(int pageNumber, unsigned char *leftScreenBu
     start = &activeBook->pageStarts[currentChapter][currentPageInChapter];
     if(!start->usable) start = nullptr;
   }
+  // Else from the nearest usable start before it in its chapter, laying out the pages between
+  // without drawing them: a usable start holds all layout needs from there on, so the pages
+  // after it come out as they do from the chapter's start (layout-check --check-starts).
+  int startPage = currentPageInChapter;
+  if(drawFromPageStarts && !start && currentPageInChapter > 0 && currentChapter < (int)activeBook->pageStarts.size())
+  {
+    const auto &starts = activeBook->pageStarts[currentChapter];
+    for(int page = std::min<int>(currentPageInChapter, starts.size()) - 1; page > 0; page--)
+      if(starts[page].usable) { start = &starts[page]; startPage = page; break; }
+  }
+  PROFILE_LOG(TAG, "timing: page %d (chapter %d, page %d of it) drawn from %s", pageNumber, currentChapter, currentPageInChapter,
+              start ? (startPage == currentPageInChapter ? "its start" : "an earlier page's start") : currentPageInChapter == 0 ? "the chapter's start, where it begins"
+              : currentChapter >= (int)activeBook->pageStarts.size() || currentPageInChapter >= (int)activeBook->pageStarts[currentChapter].size()
+                  ? "the chapter's start, its start unknown" : "the chapter's start, its start unusable");
   std::string currentChapterPath = get_spine_item(currentChapter);
   char *html = reinterpret_cast<char *>(get_item_contents(currentChapterPath));
   if(html)
@@ -890,6 +904,7 @@ bool EpubParser::renderPageToBuffers(int pageNumber, unsigned char *leftScreenBu
             parser->previewSpread = true;
             parser->previewFirstLetter = start->firstLetter;
             parser->previewLeadingSpace = start->leadingSpace;
+            if(startPage != currentPageInChapter) parser->previewPage = startPage;
         }
         parser->cachedImages = activeBook->cachedImages;
         parser->zip = &(this->zip);

@@ -863,7 +863,7 @@ bool HtmlParser::visitText(std::string_view textValue)
       // The preview's page begins with this float.
       previewStarted = true;
       if(!previewFirstLetter) firstLetterBlock = nullptr;
-      currentPage = targetPage;
+      currentPage = previewPage >= 0 ? previewPage : targetPage;
       contentParser->finishPage();
     }
     floatCapture.text.insert(floatCapture.text.end(), intArray.begin(), intArray.end());
@@ -889,7 +889,7 @@ bool HtmlParser::visitText(std::string_view textValue)
     // The preview's page begins here, empty, partway into this text if it continues a line.
     previewStarted = true;
     if(!previewFirstLetter) firstLetterBlock = nullptr;
-    currentPage = targetPage;
+    currentPage = previewPage >= 0 ? previewPage : targetPage;
     contentParser->finishPage();
     contentParser->forcedBreak = previewForcedBreak;
     int offset = std::min<int>(previewOffset, intArray.size());
@@ -1232,7 +1232,7 @@ void HtmlParser::nextPage(int remaining)
   {
     // A preview is one page, or a spread. Before it starts, the pages skipped are not
     // counted.
-    if(!previewStarted) { currentPage = targetPage; return; }
+    if(!previewStarted) { currentPage = previewPage >= 0 ? previewPage : targetPage; return; }
     if(!previewSpread)
     {
       if(!indexingMode) doneParsing = true;
