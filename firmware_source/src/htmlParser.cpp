@@ -299,6 +299,7 @@ static std::vector<int> listMarker(int listStyle, int number)
 
 void HtmlParser::layoutImage(const std::string &imagePath, Style style)
 {
+  if(!tocPending.empty() && !measuring) placeTocEntries();
   Image image = Image(imagePath,epub->get_path());
   image.zip = this->zip;
   image.cover = imagePath == epub->getCoverImagePath();
@@ -445,6 +446,12 @@ bool HtmlParser::VisitEnter(const tinyxml2::XMLElement &element, const tinyxml2:
     ProfileSpan span(PROFILE_VISIT);
   if(doneParsing || outOfMemory()) return false;
   const char *tag_name = element.Name();
+  if (tocAnchors && !measuring)
+    if (const char *id = element.Attribute("id"))
+    {
+      auto entry = tocAnchors->find(id);
+      if (entry != tocAnchors->end()) tocPending.push_back(entry->second);
+    }
 
   if (floatCapture.element)
   {
@@ -874,6 +881,7 @@ bool HtmlParser::visitText(std::string_view textValue)
     return true;
 
   if(breakPending) breakPage();
+  if(!tocPending.empty() && !measuring) placeTocEntries();
   // A line after <br> is not a paragraph's first line, so it is not indented.
   bool newLine = this->isNewLine && !afterBreak;
   if(previewElement >= 0 && !previewStarted)

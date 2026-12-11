@@ -257,6 +257,11 @@ std::string Book::toJSON(bool summary) const {
             }
             cJSON_AddItemToObject(root, "pageStarts", chaptersStarts);
         }
+        if (!tocPages.empty()) {
+            cJSON *pages = cJSON_CreateArray();
+            for (int page : tocPages) cJSON_AddItemToArray(pages, cJSON_CreateNumber(page));
+            cJSON_AddItemToObject(root, "tocPages", pages);
+        }
     }
 
     // render settings
@@ -320,6 +325,11 @@ Book *Book::fromJSON(const std::string &json) {
     cJSON *jbookMarks = cJSON_GetObjectItem(root, "bookMarks");
     cJSON *jpartial = cJSON_GetObjectItem(root, "partial");
     cJSON *jstarts = cJSON_GetObjectItem(root, "pageStarts");
+    cJSON *jtocPages = cJSON_GetObjectItem(root, "tocPages");
+    if (cJSON_IsArray(jtocPages)) {
+        cJSON *item;
+        cJSON_ArrayForEach(item, jtocPages) book->tocPages.push_back(cJSON_IsNumber(item) ? item->valueint : -1);
+    }
     cJSON *jwordCount = cJSON_GetObjectItem(root, "wordCount");
     cJSON *jsortTitle = cJSON_GetObjectItem(root, "sortTitle");
     cJSON *jsortAuthor = cJSON_GetObjectItem(root, "sortAuthor");
@@ -688,6 +698,7 @@ void BookHandler::complete(Book *book)
     book->chapterEstimated.swap(record->chapterEstimated);
     book->bookMarks.swap(record->bookMarks);
     book->pageStarts.swap(record->pageStarts);
+    book->tocPages.swap(record->tocPages);
     delete record;
 }
 

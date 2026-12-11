@@ -217,14 +217,34 @@ void Reader::openPage()
     
 }
 
+// Where a double press stops: each chapter file's start, and each table of contents entry's
+// page, so a book of a few files of several chapters each goes chapter by chapter. The
+// entries of the files around the reading position are looked for first if they have not
+// been (their files counted); the others stand at their files' starts until then. Spreads
+// begin on even pages.
+std::vector<int> Reader::chapterStops()
+{
+    std::vector<int> stops;
+    for(size_t chapter = 0; chapter < book->chapterPageCounts.size(); chapter++)
+        stops.push_back(fileParser->getCurrentPageAbsolute(chapter, 0) & ~1);
+    int here = fileParser->getCurrentChapter(book->currentPage);
+    int before = book->currentPage > 0 ? fileParser->getCurrentChapter(book->currentPage - 1) : here;
+    for(int i = 0; i < fileParser->getTOCLength(); i++)
+    {
+        int chapter = fileParser->getChapterIndexFromTOCindex(i);
+        int page = fileParser->tocEntryPage(i, chapter == here || chapter == before);
+        if(page >= 0) stops.push_back(page & ~1);
+    }
+    std::sort(stops.begin(), stops.end());
+    stops.erase(std::unique(stops.begin(), stops.end()), stops.end());
+    return stops;
+}
+
 void Reader::nextChapter()
 {
-    currentChapter = fileParser->getCurrentChapter(book->currentPage);
-    if(currentChapter<book->chapterPageCounts.size()-1) 
-    {
-        currentChapter++;
-        book->currentPage = fileParser->getCurrentPageAbsolute(currentChapter,0);
-    }
+    std::vector<int> stops = chapterStops();
+    auto next = std::upper_bound(stops.begin(), stops.end(), book->currentPage);
+    if(next != stops.end() && *next < book->totalPageCount) book->currentPage = *next;
     openPage();
 }
 
@@ -237,10 +257,22 @@ void Reader::openChapter(int chapter)
 
 void Reader::prevChapter()
 {
-    currentChapter = fileParser->getCurrentChapter(book->currentPage);
-    if(currentChapter>0 && fileParser->getCurrentPageInChapter(book->currentPage)==0) currentChapter--;
-    book->currentPage = fileParser->getCurrentPageAbsolute(currentChapter,0);
+    std::vector<int> stops = chapterStops();
+    auto at = std::lower_bound(stops.begin(), stops.end(), book->currentPage);
+    book->currentPage = at == stops.begin() ? 0 : *(at - 1);
     openPage();
+}
+
+// The table of contents entry the page is in: the last whose page is not after it.
+int Reader::tocIndexAt(int page)
+{
+    int found = 0, foundPage = -1;
+    for(int i = 0; i < fileParser->getTOCLength(); i++)
+    {
+        int at = fileParser->tocEntryPage(i, false) & ~1;
+        if(at <= page && at >= foundPage) { found = i; foundPage = at; }
+    }
+    return found;
 }
 
 void Reader::nextPage()
@@ -505,7 +537,7 @@ void Reader::upButtonAction()
         bookMarkMenuHandler = new BookMarkMenuHandler(book,renderer,fileParser.get(),leftPageFrameBuffer,rightPageFrameBuffer);
         bookMarkMenuHandler->bookMarkOnPage = checkBookMark();
         //bookMarkMenuHandler->currentTocIndex = epub->get_toc_index_for_spine_index(getCurrentChapter(book->currentPage));
-        bookMarkMenuHandler->currentTocIndex = fileParser->getTocIndexFromChapterindex(fileParser->getCurrentChapter(book->currentPage));
+        bookMarkMenuHandler->currentTocIndex = tocIndexAt(book->currentPage);
         bookMarkMenuHandler->selectedBookMarkIndex = findCurrentBookMarkIndex();
         doWhileListening([&]() {bookMarkMenuHandler->drawMenu();});
     }
@@ -689,8 +721,8 @@ void Reader::middleButtonAction()
             if(bookMarkMenuHandler->currentVerticalElementIndex!=0)
             {
                 //Device::buzz();
-                int newChapterIndex = fileParser->getChapterIndexFromTOCindex(bookMarkMenuHandler->currentVerticalElementIndex-1);
-                book->currentPage = fileParser->getCurrentPageAbsolute(newChapterIndex,0);
+                int page = fileParser->tocEntryPage(bookMarkMenuHandler->currentVerticalElementIndex-1, true);
+                if(page >= 0) book->currentPage = page & ~1;
                 state = State::Reading;
                 delete bookMarkMenuHandler;
                 openPage();  

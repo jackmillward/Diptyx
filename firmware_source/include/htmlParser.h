@@ -182,6 +182,18 @@ public:
     // whose own start cannot be used is laid out from the nearest one before it that can); -1
     // when it is the page to draw.
     int previewPage = -1;
+    // While counting, the elements the table of contents names in this chapter, by id, to
+    // their entries; each entry found is noted, and placed on the page its first text or
+    // picture is set on (after any page break its element asks for), in tocFound as the
+    // entry and the page within the chapter.
+    const std::unordered_map<std::string, int> *tocAnchors = nullptr;
+    std::vector<int> tocPending;
+    std::vector<std::pair<int, int>> tocFound;
+    void placeTocEntries()
+    {
+      for (int entry : tocPending) tocFound.push_back({entry, currentPage});
+      tocPending.clear();
+    }
     // Whether a block's first letter may still be set where the preview starts: not when the
     // page it starts was found with that letter already set.
     bool previewFirstLetter = true;

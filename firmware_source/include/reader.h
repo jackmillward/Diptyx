@@ -63,6 +63,8 @@ public:
     void turnPage(bool forward);
     // Whether the spreads beside the one shown are laid out in the next and previous buffers.
     bool nextReady = false, previousReady = false;
+    std::vector<int> chapterStops();
+    int tocIndexAt(int page);
     bool prerender(int offset);
     int turnedFrom = -1;   // the page a page button's last press turned from
     void openPage(void);

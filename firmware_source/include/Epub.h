@@ -100,6 +100,11 @@ public:
   std::string getPath() override;
   std::string getCoverImagePath() override;
   std::string getTOCItemTitle(int chapterIndex) override;
+  int tocEntryPage(int tocIndex, bool count) override;
+  // The entries naming elements in a chapter, by id, to their indexes.
+  std::unordered_map<std::string, int> tocAnchors(int chapter);
+  // Whether a chapter has entries naming its elements that have not been looked for.
+  bool tocUnplaced(int chapter);
   
 
   const std::string &get_path() const { return m_path; }

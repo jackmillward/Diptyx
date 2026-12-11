@@ -35,6 +35,15 @@ public:
     virtual int getChapterIndexFromTOCindex(int TOCitemIndex) = 0;
     virtual int getTocIndexFromChapterindex(int chapterIndex) = 0;
     virtual std::string getTOCItemTitle(int TOCitemIndex) = 0;
+    // The book-wide page a table of contents entry begins on: its chapter's start, or, for an
+    // entry naming an element in its chapter, the page it was found on while the chapter was
+    // counted. With count, a chapter whose entries have not been looked for is counted first;
+    // without, such an entry stands at its chapter's start. -1 for no such entry.
+    virtual int tocEntryPage(int tocIndex, bool count)
+    {
+        int chapter = getChapterIndexFromTOCindex(tocIndex);
+        return chapter < 0 ? -1 : getCurrentPageAbsolute(chapter, 0);
+    }
 
     virtual std::string getCoverImagePath() = 0;
     virtual std::string getPath() = 0;

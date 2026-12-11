@@ -111,6 +111,10 @@ public:
         bool leadingSpace = false;  // the text node began with a space joining it to the text before
     };
     std::vector<std::vector<PageStart>> pageStarts;
+    // The page within its chapter of each entry of the table of contents, found while the
+    // chapter is counted: -1 not yet looked for, -2 its element not found (its chapter's
+    // start stands for it). Saved with the page starts, and made again with them.
+    std::vector<int> tocPages;
     // A spread known to exist in a chapter not yet counted: where opening found the reading
     // position, laying out its chapter only that far. -1 when none. Not saved.
     int locatedPage = -1;

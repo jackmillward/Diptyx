@@ -997,6 +997,7 @@ void EpubParser::beginIndexing()
     activeBook->chapterPageCounts.clear();
     activeBook->chapterEstimated.clear();
     activeBook->pageStarts.clear();
+    activeBook->tocPages.assign(m_toc.size(), -1);
     activeBook->cachedImages.clear();
     activeBook->totalPageCount = 0;
     activeBook->chapterCount = get_spine_items_count();
@@ -1016,9 +1017,11 @@ bool EpubParser::countChapter(int chapter, bool abandonOnInput)
 {
     Book *book = activeBook;
     if(chapter < 0 || chapter >= (int)book->chapterPageCounts.size()) return true;
-    // A chapter counted already is laid out again only for its pages' starts.
+    // A chapter counted already is laid out again only for its pages' starts, and for its
+    // table of contents entries' pages.
     bool estimated = chapter < (int)book->chapterEstimated.size() && book->chapterEstimated[chapter];
-    if(!estimated && chapter < (int)book->pageStarts.size() && !book->pageStarts[chapter].empty()) return true;
+    if(!estimated && chapter < (int)book->pageStarts.size() && !book->pageStarts[chapter].empty() && !tocUnplaced(chapter)) return true;
+    std::unordered_map<std::string, int> anchors = tocAnchors(chapter);
     // The chapter holding the reading position, before this chapter's count moves it.
     int positionChapter = getCurrentChapter(book->currentPage);
     int start = getCurrentPageAbsolute(chapter, 0);
@@ -1044,6 +1047,7 @@ bool EpubParser::countChapter(int chapter, bool abandonOnInput)
         parser->bookMarks.push_back(Book::BookMark(book->currentPage, book->currentPageChapterIndex, book->currentPageElementIndex));
         std::vector<Book::PageStart> starts(1);
         parser->pageStarts = &starts;
+        if(!anchors.empty()) parser->tocAnchors = &anchors;
         parser->parse();
         if(parser->abandoned)
         {
@@ -1061,6 +1065,11 @@ bool EpubParser::countChapter(int chapter, bool abandonOnInput)
         words = parser->contentParser->wordCount;
         if((int)book->pageStarts.size() < (int)book->chapterPageCounts.size()) book->pageStarts.resize(book->chapterPageCounts.size());
         book->pageStarts[chapter] = std::move(starts);
+        // The entries' pages: the first place each was found, else not found.
+        parser->placeTocEntries();
+        if(book->tocPages.size() != m_toc.size()) book->tocPages.assign(m_toc.size(), -1);
+        for(const auto &anchor : anchors) book->tocPages[anchor.second] = -2;
+        for(auto it = parser->tocFound.rbegin(); it != parser->tocFound.rend(); ++it) book->tocPages[it->first] = it->second;
         free(html);
         delete parser;
     }
@@ -1179,6 +1188,36 @@ int EpubParser::getTOCLength()
 int EpubParser::getChapterIndexFromTOCindex(int TOCitemIndex)
 {
   return get_spine_index_for_toc_index(TOCitemIndex);
+}
+
+std::unordered_map<std::string, int> EpubParser::tocAnchors(int chapter)
+{
+  std::unordered_map<std::string, int> anchors;
+  if (chapter < 0 || chapter >= (int)m_spine.size()) return anchors;
+  for (int i = 0; i < (int)m_toc.size(); i++)
+    if (!m_toc[i].anchor.empty() && m_toc[i].href == m_spine[chapter].second) anchors.emplace(m_toc[i].anchor, i);
+  return anchors;
+}
+
+bool EpubParser::tocUnplaced(int chapter)
+{
+  if (chapter < 0 || chapter >= (int)m_spine.size()) return false;
+  for (int i = 0; i < (int)m_toc.size(); i++)
+    if (!m_toc[i].anchor.empty() && m_toc[i].href == m_spine[chapter].second &&
+        (i >= (int)activeBook->tocPages.size() || activeBook->tocPages[i] == -1))
+      return true;
+  return false;
+}
+
+int EpubParser::tocEntryPage(int tocIndex, bool count)
+{
+  if (tocIndex < 0 || tocIndex >= (int)m_toc.size()) return -1;
+  int chapter = get_spine_index_for_toc_index(tocIndex);
+  if (chapter < 0) return -1;
+  if (m_toc[tocIndex].anchor.empty()) return getCurrentPageAbsolute(chapter, 0);
+  if (count && tocUnplaced(chapter)) countChapter(chapter, false);
+  int page = tocIndex < (int)activeBook->tocPages.size() ? activeBook->tocPages[tocIndex] : -1;
+  return getCurrentPageAbsolute(chapter, page >= 0 ? page : 0);
 }
 
 int EpubParser::getTocIndexFromChapterindex(int chapterIndex)
