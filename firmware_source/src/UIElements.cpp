@@ -430,7 +430,13 @@ void FontEntryElement::renderIcon(int y, bool highlight)
     int cap = renderer->fontHandler.uiCapHeight(m.pixels);
     // The name's capitals centered in its row, as the menu's text sits in its own.
     int baseline = y + (rowHeight - cap) / 2;
-    if (OutlineFont *face = renderer->fontHandler.previewFace(family, cap)) {
+    // A card font's name is drawn from its picture, made once (opening the face) and kept.
+    if (const FontHandler::NamePicture *picture = renderer->fontHandler.namePicture(family, elementName, cap)) {
+        if (picture->left + picture->width <= width) {
+            renderer->drawNamePicture(*picture, x, baseline, !highlight);
+            return;
+        }
+    } else if (OutlineFont *face = renderer->fontHandler.previewFace(family, cap)) {
         int textWidth = renderer->faceTextWidth(*face, elementName);
         if (textWidth >= 0 && textWidth <= width && renderer->drawFaceText(*face, x, baseline, elementName, !highlight) >= 0)
             return;

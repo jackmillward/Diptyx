@@ -788,6 +788,16 @@ int Renderer::drawFaceText(OutlineFont &face, int x, int baseline, const std::st
     return x - start;
 }
 
+void Renderer::drawNamePicture(const FontHandler::NamePicture &picture, int x, int baseline, bool color)
+{
+    // Rows run down from the top, as a glyph's do: row r is at baseline + top - 1 - r.
+    for (int r = 0; r < picture.rows; r++)
+        for (int col = 0; col < picture.width; col++) {
+            int level = picture.level(r, col);
+            if (level) inkLevel(x + picture.left + col, baseline + picture.top - 1 - r, level, color);
+        }
+}
+
 void Renderer::drawUiText(int x, int baseline, const std::string &utf8String, int pixels, bool bold, bool color)
 {
     for(int codepoint : utf8ToCodePoints(utf8String)) x += drawUiCharacter(x, baseline, codepoint, pixels, bold, color);

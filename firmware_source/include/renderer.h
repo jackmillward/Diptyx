@@ -69,6 +69,8 @@ public:
     // nothing, when the face lacks one of its characters.
     int faceTextWidth(OutlineFont &face, const std::string &utf8String);
     int drawFaceText(OutlineFont &face, int x, int baseline, const std::string &utf8String, bool color = true);
+    // This draws a name picture (FontHandler::namePicture) with its pen at x on baseline.
+    void drawNamePicture(const FontHandler::NamePicture &picture, int x, int baseline, bool color = true);
     // Returns the menu text size in pixels per em, which interface text outside books uses.
     int uiPixels();
     // Returns the book font's size, which interface text drawn over a book uses.

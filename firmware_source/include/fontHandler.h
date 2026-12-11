@@ -206,7 +206,30 @@ public:
     OutlineFont *previewFace(int family, int capHeight);
     // The menu font's capital H at a pixel size, in pixels.
     int uiCapHeight(int pixels);
+    // A family's name drawn in its own regular face with its capital H capHeight pixels tall,
+    // as the font picker shows it: levels 0 to 3, two bits each, rows from the top, each
+    // (width + 3) / 4 bytes; its first row is top pixels above the baseline, its first column
+    // left pixels from the pen. Kept in fonts.names beside the font index, keyed by the
+    // family, the text, the height, and the face file's size and time, so the picker opens
+    // a face only for a name it has not drawn before (each took about 130 ms from the card).
+    struct NamePicture {
+        std::string family, text;
+        int capHeight = 0, left = 0, top = 0, width = 0, rows = 0;
+        long size = 0;
+        long long mtime = 0;
+        std::vector<uint8_t> levels;
+        int level(int row, int col) const { return (levels[row * ((width + 3) / 4) + col / 4] >> (6 - 2 * (col & 3))) & 3; }
+    };
+    // Null for a family that cannot be drawn so: a bitmap family, one that cannot be opened,
+    // or one lacking a character of text.
+    const NamePicture *namePicture(int family, const std::string &text, int capHeight);
+    // This writes fonts.names when pictures were added, keeping those of families still here.
+    void saveNamePictures();
 private:
+    std::map<std::string, std::pair<long, long long>> fontFiles; // each card font's size and time, by path
+    std::vector<NamePicture> namePictures;
+    bool namePicturesRead = false, namePicturesChanged = false;
+    void readNamePictures();
     struct Preview { int family, capHeight; uint32_t used; std::unique_ptr<OutlineFont> font; };
     std::vector<Preview> previews;
     uint32_t previewUse = 0;

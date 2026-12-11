@@ -1,4 +1,7 @@
 #include <cmath>
+#include <climits>
+#include <cstring>
+#include "renderer.h"
 #include "fontHandler.h"
 #include "bookFontCache.h"
 #include "device.h"
@@ -204,6 +207,145 @@ OutlineFont *FontHandler::previewFace(int family, int capHeight)
     }
     previews.push_back({family, capHeight, ++previewUse, std::move(font)});
     return previews.back().font.get();
+}
+
+// fonts.names: a line naming its format, then for each picture a line of tab-separated
+// fields (family, text, cap height, size, time, left, top, width, rows) and its levels' bytes.
+#define NAME_PICTURES_MAGIC "DIPTYX-NAMES 1\n"
+
+static std::string namePicturesPath()
+{
+    return std::string(Device::getInstance().deviceSettings.storeDataOnSD ? "/sdcard/book_data" : "/littlefs/books") + "/fonts.names";
+}
+
+void FontHandler::readNamePictures()
+{
+    namePicturesRead = true;
+    FILE *f = fopen(namePicturesPath().c_str(), "rb");
+    if (!f) return;
+    char line[512];
+    if (fgets(line, sizeof line, f) && strcmp(line, NAME_PICTURES_MAGIC) == 0) {
+        while (fgets(line, sizeof line, f)) {
+            std::vector<std::string> fields;
+            std::stringstream in(std::string(line).substr(0, strcspn(line, "\n")));
+            std::string field;
+            while (std::getline(in, field, '\t')) fields.push_back(field);
+            if (fields.size() != 9) break;
+            NamePicture picture;
+            picture.family = fields[0];
+            picture.text = fields[1];
+            picture.capHeight = atoi(fields[2].c_str());
+            picture.size = atol(fields[3].c_str());
+            picture.mtime = atoll(fields[4].c_str());
+            picture.left = atoi(fields[5].c_str());
+            picture.top = atoi(fields[6].c_str());
+            picture.width = atoi(fields[7].c_str());
+            picture.rows = atoi(fields[8].c_str());
+            if (picture.width <= 0 || picture.rows <= 0 || picture.width > 2000 || picture.rows > 200) break;
+            picture.levels.resize((size_t)(picture.width + 3) / 4 * picture.rows);
+            if (fread(picture.levels.data(), 1, picture.levels.size(), f) != picture.levels.size()) break;
+            namePictures.push_back(std::move(picture));
+        }
+    }
+    fclose(f);
+    ESP_LOGI(TAG, "Read %d font name pictures", (int)namePictures.size());
+}
+
+void FontHandler::saveNamePictures()
+{
+    if (!namePicturesChanged) return;
+    namePicturesChanged = false;
+    std::string path = namePicturesPath(), temp = path + ".tmp";
+    FILE *f = fopen(temp.c_str(), "wb");
+    if (!f) return;
+    bool ok = fputs(NAME_PICTURES_MAGIC, f) >= 0;
+    int kept = 0;
+    for (const auto &picture : namePictures) {
+        // Only pictures of the faces now on the card, as they are now.
+        bool current = false;
+        for (const auto &fam : families)
+            if (fam.name == picture.family) {
+                auto file = fontFiles.find(fam.stylePaths[0]);
+                current = file != fontFiles.end() && file->second.first == picture.size && file->second.second == picture.mtime;
+                break;
+            }
+        if (!current) continue;
+        ok = ok && fprintf(f, "%s\t%s\t%d\t%ld\t%lld\t%d\t%d\t%d\t%d\n", picture.family.c_str(), picture.text.c_str(),
+                           picture.capHeight, picture.size, picture.mtime, picture.left, picture.top, picture.width, picture.rows) > 0;
+        ok = ok && fwrite(picture.levels.data(), 1, picture.levels.size(), f) == picture.levels.size();
+        kept++;
+    }
+    ok = fclose(f) == 0 && ok;
+    if (ok) {
+        unlink(path.c_str());
+        ok = rename(temp.c_str(), path.c_str()) == 0;
+    }
+    if (!ok) unlink(temp.c_str());
+    ESP_LOGI(TAG, "Wrote %d font name pictures", kept);
+}
+
+const FontHandler::NamePicture *FontHandler::namePicture(int family, const std::string &text, int capHeight)
+{
+    if (family < 0 || family >= (int)families.size() || capHeight <= 0) return nullptr;
+    const fontFamily &fam = families[family];
+    if (fam.stylePaths[0].empty() || !fam.strikes.empty()) return nullptr;
+    // Card fonts only: a built-in face is in memory, drawn as quickly as a picture is read.
+    auto file = fontFiles.find(fam.stylePaths[0]);
+    if (file == fontFiles.end()) return nullptr;
+    if (!namePicturesRead) readNamePictures();
+    for (auto it = namePictures.begin(); it != namePictures.end(); ++it) {
+        if (it->family != fam.name || it->text != text || it->capHeight != capHeight) continue;
+        if (it->size == file->second.first && it->mtime == file->second.second) return &*it;
+        namePictures.erase(it);
+        break;
+    }
+    if (text.find_first_of("\t\n") != std::string::npos) return nullptr;
+    OutlineFont *face = previewFace(family, capHeight);
+    if (!face) return nullptr;
+    std::vector<int> codepoints = utf8ToCodePoints(text);
+    // The bounds of the drawn text, from the pen at x 0 on the baseline.
+    int left = INT_MAX, right = INT_MIN, top = INT_MIN, bottom = INT_MAX, x = 0;
+    for (int c : codepoints) {
+        if (c != ' ' && !face->hasGlyph(c)) return nullptr;
+        const OutlineFont::Glyph &glyph = face->glyph(c, true);
+        if (glyph.rows > 0 && glyph.width > 0) {
+            left = std::min(left, x + glyph.left);
+            right = std::max(right, x + glyph.left + glyph.width);
+            top = std::max(top, (int)glyph.top);
+            bottom = std::min(bottom, (int)glyph.top - (int)glyph.rows);
+        }
+        x += glyph.advance;
+    }
+    if (left >= right || top <= bottom) return nullptr;
+    NamePicture picture;
+    picture.family = fam.name;
+    picture.text = text;
+    picture.capHeight = capHeight;
+    picture.size = file->second.first;
+    picture.mtime = file->second.second;
+    picture.left = left;
+    picture.top = top;
+    picture.width = right - left;
+    picture.rows = top - bottom;
+    int pitch = (picture.width + 3) / 4;
+    picture.levels.assign((size_t)pitch * picture.rows, 0);
+    x = 0;
+    for (int c : codepoints) {
+        const OutlineFont::Glyph &glyph = face->glyph(c, true);
+        for (int r = 0; r < glyph.rows; r++)
+            for (int col = 0; col < glyph.width; col++) {
+                int level = glyph.level(r, col);
+                if (!level) continue;
+                int row = top - glyph.top + r, column = x + glyph.left + col - left;
+                uint8_t &byte = picture.levels[row * pitch + column / 4];
+                int shift = 6 - 2 * (column & 3);
+                byte = (byte & ~(3 << shift)) | (std::max((byte >> shift) & 3, level) << shift);
+            }
+        x += glyph.advance;
+    }
+    namePictures.push_back(std::move(picture));
+    namePicturesChanged = true;
+    return &namePictures.back();
 }
 
 int FontHandler::uiCapHeight(int pixels)
@@ -952,6 +1094,7 @@ void FontHandler::indexOutlineFonts(const std::vector<std::string> &fileNames,
             mtime = st.st_mtime;
         }
         statUs += esp_timer_get_time() - s0;
+        fontFiles[face.path] = {size, mtime};
         FontIndexEntry entry;
         auto known = cached.find(fileName);
         if (known != cached.end() && known->second.size == size && known->second.mtime == mtime) {

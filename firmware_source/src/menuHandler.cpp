@@ -2407,6 +2407,8 @@ void MenuHandler::renderMenu()
     std::static_pointer_cast<MenuElement>(currentElement)->renderElement(spread() ? rightPageFrameBuffer : nullptr);
     if (spread()) renderer->drawBattery(rightPageFrameBuffer, Device::getInstance().getBatteryPercentage(), false);
     renderer->framebuffer = this->leftPageFrameBuffer;
+    // Names the font picker drew for the first time are kept for its next showing.
+    renderer->fontHandler.saveNamePictures();
 }
 
 void MenuHandler::drawMenu()
