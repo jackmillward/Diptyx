@@ -75,6 +75,8 @@ public:
     // Returns false when no note is open. Escape (or AC Home or Back) closes the menus if
     // open, else ends the selection, else closes the note.
     bool takeKey(const Bluetooth::KeyEvent &event);
+    // Take a character typed on the soft keyboard; false when no note is open.
+    bool takeText(int character);
     // From the main loop: repeat a held key, save after a pause, and draw what changed.
     // Returns whether anything happened, which counts as using the device.
     bool poll();
@@ -129,7 +131,6 @@ private:
     template <typename F> void formatParagraphs(F change);
 
     static EditorInput translate(const Bluetooth::KeyEvent &event);
-    static EditorInput translate(const SoftKeyboard::Pressed &pressed);
     void input(const EditorInput &in);
     void menuInput(const EditorInput &in);
     int pageBottom(int page) const;  // where text ends on a page, the soft keyboard above it

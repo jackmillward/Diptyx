@@ -178,6 +178,17 @@ int64_t NoteEditor::saveDue() const
     return opened && unsaved ? lastEdit + SAVE_PAUSE_US + 1000 : INT64_MAX;
 }
 
+bool NoteEditor::takeText(int character)
+{
+    if (!opened) return false;
+    EditorInput in;
+    in.command = EditorInput::TYPE;
+    in.character = character;
+    input(in);
+    keyed = true;
+    return true;
+}
+
 bool NoteEditor::takeKey(const Bluetooth::KeyEvent &e)
 {
     if (!opened) return false;
@@ -530,25 +541,6 @@ EditorInput NoteEditor::translate(const Bluetooth::KeyEvent &e)
     return in;
 }
 
-EditorInput NoteEditor::translate(const SoftKeyboard::Pressed &pressed)
-{
-    EditorInput in;
-    switch (pressed.kind) {
-    case SoftKeyboard::Kind::Character:
-    case SoftKeyboard::Kind::Space: {
-        std::vector<int> code = utf8ToCodePoints(pressed.text);
-        if (!code.empty()) { in.command = EditorInput::TYPE; in.character = code[0]; }
-        break;
-    }
-    case SoftKeyboard::Kind::Delete: in.command = EditorInput::BACKSPACE; break;
-    case SoftKeyboard::Kind::Back: in.command = EditorInput::LEFT; break;
-    case SoftKeyboard::Kind::Forward: in.command = EditorInput::RIGHT; break;
-    case SoftKeyboard::Kind::Cancel: in.command = EditorInput::MENU; break;
-    case SoftKeyboard::Kind::Done: in.command = EditorInput::ENTER; break;
-    default: break;
-    }
-    return in;
-}
 
 // An item of a menu: its label, the letter that chooses it, the shortcut it shows, whether it
 // is the choice in force, and either the submenu it opens or what it does.
@@ -1060,7 +1052,11 @@ void NoteEditor::button(gpio_num_t pin)
         else if (pin == ARROW_DOWN_BUTTON) soft->down();
         else if (pin == PAGE_LEFT_BUTTON) soft->left();
         else if (pin == PAGE_RIGHT_BUTTON) soft->right();
-        else if (pin == MIDDLE_BUTTON) input(translate(soft->press()));
+        else if (pin == MIDDLE_BUTTON) {
+            // Typed as a keyboard's keys are, its Menu key a tap of Alt.
+            SoftKeyboard::deliver(soft->press(), 0xE2, Bluetooth::ALT & 0x0F);
+            keyed = false;   // drawn below
+        }
         else return;
         if (opened) draw();
         return;

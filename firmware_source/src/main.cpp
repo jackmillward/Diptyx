@@ -296,8 +296,17 @@ static struct {
 // when the key latched a press.
 static bool dispatchKey(const Device::ButtonEvent &event)
 {
-    Bluetooth::KeyEvent key = {event.page, event.usage, event.modifiers, event.down};
     Device &device = Device::getInstance();
+    // A character typed on the soft keyboard goes where a keyboard's typing would.
+    if (event.text) {
+        if (NoteEditor::instance().takeText(event.character)) return false;
+        if (device.state == Device::State::Menu && device.menuHandler && device.menuHandler->typingText()) {
+            device.menuHandler->textCharacter(event.character);
+            last_interaction_time = esp_timer_get_time();
+        }
+        return false;
+    }
+    Bluetooth::KeyEvent key = {event.page, event.usage, event.modifiers, event.down};
     if (NoteEditor::instance().takeKey(key)) return false;
     if (device.state == Device::State::Menu && device.menuHandler && device.menuHandler->typingText()) {
         device.menuHandler->textKey(key);

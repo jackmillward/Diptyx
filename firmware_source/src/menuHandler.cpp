@@ -514,7 +514,7 @@ void MenuHandler::doubleTapUpAction(bool pageKey)
 
 void MenuHandler::middleButtonAction()
 {
-    if(textEntry) { finishTextEntry(textEntry->press()); return; }
+    if(textEntry) { textEntry->press(); return; }
     if(choiceBar) {
         int chosen = choiceBar->chosen();
         choiceBar.reset();
@@ -1308,6 +1308,17 @@ void MenuHandler::textKey(const Bluetooth::KeyEvent &e)
     }
     int c = Bluetooth::character(e);
     if (c && c < 0x80) textEntry->type(std::string(1, (char)c));
+}
+
+void MenuHandler::textCharacter(int character)
+{
+    if (!textEntry) return;
+    std::string text;
+    if (character < 0x80) text += (char)character;
+    else if (character < 0x800) { text += (char)(0xC0 | character >> 6); text += (char)(0x80 | (character & 0x3F)); }
+    else if (character < 0x10000) { text += (char)(0xE0 | character >> 12); text += (char)(0x80 | (character >> 6 & 0x3F)); text += (char)(0x80 | (character & 0x3F)); }
+    else { text += (char)(0xF0 | character >> 18); text += (char)(0x80 | (character >> 12 & 0x3F)); text += (char)(0x80 | (character >> 6 & 0x3F)); text += (char)(0x80 | (character & 0x3F)); }
+    textEntry->type(text);
 }
 
 void MenuHandler::openNotes()

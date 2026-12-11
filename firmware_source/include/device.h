@@ -144,6 +144,8 @@ public:
         bool key;       // a key, with its usage page, usage, and modifiers, rather than a pin
         uint16_t page, usage;
         uint8_t modifiers;
+        bool text = false;       // a character typed (the soft keyboard's), rather than a key
+        uint32_t character = 0;  // its code point
     };
     // Add an event; time 0 is now. When the queue is full, the oldest event is dropped.
     // Returns the event's number.

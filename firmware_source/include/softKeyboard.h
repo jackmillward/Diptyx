@@ -79,6 +79,12 @@ public:
     void left();
     void right();
     Pressed press();
+    // Hand a press on as a keyboard's would go (Device::keyDispatcher), to whatever takes
+    // typing: a character as text, Delete as Backspace, Back and Forward as the arrows, Done
+    // as Enter, and Cancel as the owner's key (cancelUsage, held with cancelModifiers as it
+    // goes down: Escape for a text box, a tap of Alt for a note's Menu). Returns false for
+    // Shift and Layout, which only change the keys.
+    static bool deliver(const Pressed &pressed, uint16_t cancelUsage, uint8_t cancelModifiers = 0);
 
 private:
     enum Layout { LETTERS, NUMBERS, SYMBOLS };

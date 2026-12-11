@@ -122,6 +122,8 @@ class MenuHandler
         // Whether the keyboard panel is open, and a key of a Bluetooth keyboard typed into it.
         bool typingText() const { return textEntry != nullptr; }
         void textKey(const Bluetooth::KeyEvent &event);
+        // A character typed on the soft keyboard, into the open text box.
+        void textCharacter(int character);
         bool wifiScanning = false, wifiScanWasConnected = false;
         std::vector<Wifi::Network> wifiNetworks;
         void layoutWifiMenu();

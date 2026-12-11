@@ -45,7 +45,9 @@ public:
     Outcome down();
     Outcome left();
     Outcome right();
-    Outcome press();
+    // Center: the highlighted key, typed through the input events, as a keyboard's keys
+    // are (MenuHandler::textKey and textCharacter); Done and Cancel finish the entry there.
+    void press();
     // Typing from a keyboard: text inserted, the character before the insertion point erased,
     // and the insertion point moved.
     void type(const std::string &text);

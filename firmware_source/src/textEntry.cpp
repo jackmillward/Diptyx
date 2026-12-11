@@ -159,36 +159,11 @@ void TextEntry::moveInsertion(int step)
     updateText();
 }
 
-TextEntry::Outcome TextEntry::press()
+void TextEntry::press()
 {
     SoftKeyboard::Pressed pressed = keyboard.press();
-    switch (pressed.kind) {
-    case SoftKeyboard::Kind::Character:
-    case SoftKeyboard::Kind::Space:
-        typed.insert(cursor, pressed.text);
-        cursor += pressed.text.size();
-        // A letter typed after Shift lowers the keys again, so they are drawn too.
-        redraw(true, true);
-        return Outcome::Typing;
-    case SoftKeyboard::Kind::Shift:
-    case SoftKeyboard::Kind::Layout:
-        updateKeys();
-        return Outcome::Typing;
-    case SoftKeyboard::Kind::Delete:
-        if (cursor > 0) typed.erase(--cursor, 1);
-        updateText();
-        return Outcome::Typing;
-    case SoftKeyboard::Kind::Back:
-        if (cursor > 0) cursor--;
-        updateText();
-        return Outcome::Typing;
-    case SoftKeyboard::Kind::Forward:
-        if (cursor < typed.size()) cursor++;
-        updateText();
-        return Outcome::Typing;
-    case SoftKeyboard::Kind::Cancel:
-        return Outcome::Cancelled;
-    default:
-        return Outcome::Done;
-    }
+    bool typing = pressed.kind == SoftKeyboard::Kind::Character || pressed.kind == SoftKeyboard::Kind::Space;
+    // Done and Cancel finish the entry, deleting it, so nothing of it is touched after.
+    if (!SoftKeyboard::deliver(pressed, 0x29)) updateKeys();   // Shift or Layout: the keys change
+    else if (typing) updateKeys();   // a letter typed after Shift lowers the keys again
 }

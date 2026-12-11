@@ -231,3 +231,39 @@ SoftKeyboard::Pressed SoftKeyboard::press()
         return {key.kind, ""};
     }
 }
+
+bool SoftKeyboard::deliver(const Pressed &pressed, uint16_t cancelUsage, uint8_t cancelModifiers)
+{
+    Device &device = Device::getInstance();
+    if (!device.keyDispatcher) return true;
+    auto key = [&](uint16_t usage, uint8_t modifiers) {
+        for (bool down : {true, false}) {
+            Device::ButtonEvent e = {};
+            e.time = esp_timer_get_time();
+            e.key = true;
+            e.page = 7;
+            e.usage = usage;
+            e.modifiers = down ? modifiers : 0;
+            e.down = down;
+            device.keyDispatcher(e);
+        }
+    };
+    switch (pressed.kind) {
+    case Kind::Character:
+    case Kind::Space:
+        for (int c : utf8ToCodePoints(pressed.text)) {
+            Device::ButtonEvent e = {};
+            e.time = esp_timer_get_time();
+            e.text = true;
+            e.character = c;
+            device.keyDispatcher(e);
+        }
+        return true;
+    case Kind::Delete: key(0x2A, 0); return true;    // Backspace
+    case Kind::Back: key(0x50, 0); return true;      // Left
+    case Kind::Forward: key(0x4F, 0); return true;   // Right
+    case Kind::Done: key(0x28, 0); return true;      // Enter
+    case Kind::Cancel: key(cancelUsage, cancelModifiers); return true;
+    default: return false;
+    }
+}
