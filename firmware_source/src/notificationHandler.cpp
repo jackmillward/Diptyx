@@ -70,19 +70,11 @@ static void drawNoticeChoices(Renderer *renderer, int noticeBottom, const std::v
 }
 
 // Show a notice drawn on the left page, with the given right page. A notice over the
-// interface, such as "Connecting to Wi-Fi", is part of using it, so it never flashes; if
-// the interface owes a full refresh (Epd::chooseFullRefresh), the notice is drawn as a
-// cleanup update, clearing what partial updates left behind.
+// interface, such as "Connecting to Wi-Fi", is part of using it, so it never flashes
+// (Epd::chooseFullRefresh).
 static void showNotice(Renderer *renderer, unsigned char *right)
 {
-    Epd &epd = renderer->epd;
-    bool owed = epd.idleRefreshPending && epd.uiActive();
-    if (owed) epd.cleanupPartial = true;
-    epd.DisplayPictureBoth(renderer->framebuffer, right);
-    if (owed) {
-        epd.cleanupPartial = false;
-        epd.idleRefreshPending = false;
-    }
+    renderer->epd.DisplayPictureBoth(renderer->framebuffer, right);
 }
 
 // Books are loaded, indexed, and opened over the engraver's workshop.

@@ -1061,7 +1061,6 @@ bool NoteEditor::poll()
         if (!e.down) {
             if (e.page == held.page && e.usage == held.usage) {
                 held = {};
-                cleanupOwed = true;  // after the draw below, if the key repeated
             }
             continue;
         }
@@ -1092,10 +1091,6 @@ bool NoteEditor::poll()
         dirty = changed = true;
     }
     if (changed) draw();
-    if (cleanupOwed && !held.usage) {
-        cleanupOwed = false;
-        cleanup();
-    }
     if (unsaved && now - lastEdit > SAVE_PAUSE_US) save();
     return any;
 }
@@ -1205,21 +1200,6 @@ std::string NoteEditor::screenJson()
     cJSON_free(out);
     cJSON_Delete(root);
     return json;
-}
-
-void NoteEditor::cleanup()
-{
-    if (!opened || !fastPages) return;
-    Renderer &r = renderer();
-    MenuHandler *menu = Device::getInstance().menuHandler;
-    unsigned char *pageBuffers[2] = {menu->leftPageFrameBuffer, menu->rightPageFrameBuffer};
-    r.epd.deferFullRefresh = true;
-    r.epd.cleanupPartial = true;
-    for (int side = 0; side < 2; side++)
-        if (fastPages & 1 << side) r.epd.DisplayPicturePartial(side == 0, pageBuffers[side], 0, 0, PAGE_W, PAGE_H);
-    r.epd.cleanupPartial = false;
-    r.epd.deferFullRefresh = false;
-    fastPages = 0;
 }
 
 void NoteEditor::redraw()
@@ -1382,18 +1362,12 @@ void NoteEditor::draw()
         shownSpread = spread;
         return;
     }
-    // While a key or button repeats, the pages take the fast waveform, as long lists do, and are
-    // cleaned up once the repeats end.
-    bool repeating = (held.usage && esp_timer_get_time() - heldSince > REPEAT_DELAY_US) || Device::getInstance().buttonRepeating();
     r.epd.deferFullRefresh = true;
-    r.epd.fastRepeat = repeating;
     for (int side = 0; side < 2; side++) {
         if (memcmp(shown[side], pageBuffers[side], PAGE_BYTES) == 0) continue;
         r.epd.DisplayPicturePartial(side == 0, pageBuffers[side], 0, 0, PAGE_W, PAGE_H);
         memcpy(shown[side], pageBuffers[side], PAGE_BYTES);
-        if (repeating) fastPages |= 1 << side;
     }
-    r.epd.fastRepeat = false;
     r.epd.deferFullRefresh = false;
     (void)fonts;
 }

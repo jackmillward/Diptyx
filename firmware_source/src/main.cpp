@@ -79,9 +79,10 @@ static volatile bool debugStandbyRequested = false;
 static volatile bool consoleStandbyRequested = false;
 // "gray redraw": the main loop redraws what the panels show with a full gray update.
 static volatile bool grayRedrawRequested = false;
-// "graytest": the main loop draws the gray calibration page. "reopen": it draws the book's
-// spread again, as after a setting changes.
-static volatile bool grayTestRequested = false, reopenRequested = false;
+// "graytest": the main loop draws the gray calibration page, with a full update or, with
+// "graytest turn", as a turn from white. "reopen": it draws the book's spread again, as after a
+// setting changes.
+static volatile bool grayTestRequested = false, grayTestTurn = false, reopenRequested = false;
 // The test cells' percentages of white, light gray's ten then dark gray's ("graytest P...").
 static int grayTestPercents[20] = {20, 25, 30, 35, 40, 45, 50, 55, 60, 65, 2, 4, 6, 8, 10, 12, 15, 18, 22, 26};
 extern int grayReflectance[2];
@@ -119,6 +120,31 @@ static void drawGrayTest(Renderer *renderer, unsigned char *page, int level, con
         renderer->drawUiText(x0 + (CELL - renderer->uiTextWidth(label, false, pixels)) / 2, top - CELL - 24, label, pixels, false);
     }
 }
+// A page of stripes and checks for the panels' drive: one-pixel stripes running down the page
+// and across it, and a checkerboard, each between two levels, a and b, in six bands of the
+// page, with a solid band of each level between them for reference.
+static void drawStripeTest(Renderer *renderer, unsigned char *page, int a, int b)
+{
+    renderer->framebuffer = page;
+    renderer->clearScreenBuffer();
+    const int BAND = EPD_WIDTH / 6;
+    for (int y = 0; y < EPD_WIDTH; y++)
+        for (int x = 0; x < EPD_HEIGHT; x++) {
+            int band = y / BAND;   // from the page's foot
+            bool first;
+            switch (band) {
+            case 0: first = x & 1; break;              // stripes running up the page
+            case 1: first = true; break;               // solid a
+            case 2: first = y & 1; break;              // stripes across the page
+            case 3: first = false; break;              // solid b
+            case 4: first = (x ^ y) & 1; break;        // checkerboard
+            default: first = (x / 2 ^ y / 2) & 1; break; // checkerboard of 2-pixel squares
+            }
+            renderer->drawLevel(x, y, first ? a : b);
+        }
+}
+static volatile bool stripeTestRequested = false;
+
 // "refresh library": as Device settings' "Refresh library", a restart that reads every book again
 static volatile bool consoleRefreshRequested = false;
 // A 38400 bps line coding change dumps the displayed screens from the main loop.
@@ -730,17 +756,6 @@ void main_task(void *param) {
         static bool readyOwed = true; // also owed once the main loop starts
         static unsigned readiedPress = 0;
         readyOwed |= device.finishButtonActions();
-        if(device.takeRepeatEnded())
-        {
-            if(device.state==Device::State::Menu) menuHandler->redrawAfterRepeat();
-            else if(device.state==Device::State::Notes) NoteEditor::instance().cleanup();
-            else if(device.state==Device::State::Reading && reader->state==Reader::State::BookMarkMenu)
-            {
-                renderer->epd.cleanupPartial = true;
-                reader->bookMarkMenuHandler->drawMenu();
-                renderer->epd.cleanupPartial = false;
-            }
-        }
         readyOwed |= device.lastPress != readiedPress;
         if(renderer->epd.displaysPoweredOn)
         {
@@ -1094,7 +1109,6 @@ void main_task(void *param) {
         if (esp_timer_get_time() - renderer->epd.DisplayPowerTimer > displayTimeOut*1000000 && renderer->epd.displaysPoweredOn) //check if we wake up because the displays were still on
         {
             ESP_LOGI(TAG, "Powering down still active displays...");
-            renderer->epd.refreshIdle(); // the full refresh the interface put off
             renderer->epd.SleepBoth(); //turn both displays off
             //esp_sleep_enable_timer_wakeup((device.deviceSettings.standbyTimeout-displayTimeOut)*60000000 + 100000); //and reset the sleep timer
             continue; //and go back to sleep
@@ -1214,12 +1228,33 @@ void main_task(void *param) {
             esp_restart();
         }
 
+        if (stripeTestRequested) {
+            stripeTestRequested = false;
+            drawStripeTest(renderer, reader->leftPageFrameBuffer, 0, 3);
+            drawStripeTest(renderer, reader->rightPageFrameBuffer, 1, 2);
+            renderer->epd.forceRefresh();
+            renderer->epd.DisplayPictureBoth(reader->leftPageFrameBuffer, reader->rightPageFrameBuffer);
+            printf("stripetest: shown\n");
+        }
         if (grayTestRequested) {
             grayTestRequested = false;
             drawGrayTest(renderer, reader->leftPageFrameBuffer, 1, "Light gray", grayTestPercents);
             drawGrayTest(renderer, reader->rightPageFrameBuffer, 2, "Dark gray", grayTestPercents + 10);
-            renderer->epd.forceRefresh();
-            renderer->epd.DisplayPictureBoth(reader->leftPageFrameBuffer, reader->rightPageFrameBuffer);
+            if (grayTestTurn) {
+                // White first, with a full update, then the test as a turn: the grays as a
+                // turn draws them, from white.
+                static unsigned char *white = nullptr;
+                if (!white) white = (unsigned char *)heap_caps_calloc(1, FRAME_BYTES, MALLOC_CAP_SPIRAM);
+                if (white) {
+                    renderer->epd.forceRefresh();
+                    renderer->epd.DisplayPictureBoth(white, white);
+                }
+                renderer->epd.DisplayPicture(true, reader->leftPageFrameBuffer);
+                renderer->epd.DisplayPicture(false, reader->rightPageFrameBuffer);
+            } else {
+                renderer->epd.forceRefresh();
+                renderer->epd.DisplayPictureBoth(reader->leftPageFrameBuffer, reader->rightPageFrameBuffer);
+            }
             printf("graytest: shown\n");
         }
         if (reopenRequested) {
@@ -1979,55 +2014,78 @@ static void cdcReceived(int itf, cdcacm_event_t *event)
                 consoleRefreshRequested = true;
                 continue;
             }
-            // "graytiming LIGHT DARK BLACK WHITEN CLEAR": the gray updates' frame counts
-            // (Epd::GrayTiming), for tuning them on the panels.
+            // "grayfull L1 D1 L2 D2": the full update's gray frames (Epd::GrayTiming::full).
             {
-                Epd::GrayTiming t = renderer->epd.grayTiming;
-                if(sscanf(line, "graytiming %d %d %d %d %d", &t.light, &t.dark, &t.black, &t.whiten, &t.clear) == 5)
+                int v[4];
+                if(sscanf(line, "grayfull %d %d %d %d", &v[0], &v[1], &v[2], &v[3]) == 4)
                 {
-                    renderer->epd.grayTiming = t;
-                    printf("graytiming: light %d, dark %d, black %d, whiten %d, clear %d\n", t.light, t.dark, t.black, t.whiten, t.clear);
+                    memcpy(renderer->epd.grayTiming.full, v, sizeof v);
+                    printf("grayfull: light %d then %d, dark %d then %d\n", v[0], v[2], v[1], v[3]);
                     continue;
                 }
             }
-            // "graymode lut|gd|gd50": full gray updates by our waveform or Good Display's.
-            if(strncmp(line, "graymode ", 9) == 0)
+            // "grayflash N": the full update's flash, frames a phase.
             {
-                const char *m = line + 9;
-                Epd::GrayTiming &g = renderer->epd.grayTiming;
-                g.mode = strcmp(m, "gd") == 0 ? Epd::GrayTiming::GoodDisplay
-                       : strcmp(m, "gd50") == 0 ? Epd::GrayTiming::GoodDisplay50 : Epd::GrayTiming::Ours;
-                printf("graymode: %d\n", (int)g.mode);
-                continue;
-            }
-            // "gdtiming LW LB LW LB DW DB DW DB BLACK": Good Display's grays' last frames.
-            {
-                Epd::GrayTiming &g = renderer->epd.grayTiming;
-                int v[9];
-                if(sscanf(line, "gdtiming %d %d %d %d %d %d %d %d %d", &v[0], &v[1], &v[2], &v[3], &v[4], &v[5], &v[6], &v[7], &v[8]) == 9)
+                int frames;
+                if(sscanf(line, "grayflash %d", &frames) == 1)
                 {
-                    for (int f = 0; f < 4; f++) { g.gdLight[f] = v[f]; g.gdDark[f] = v[4 + f]; }
-                    g.gdBlack = v[8];
-                    printf("gdtiming: light %d %d %d %d, dark %d %d %d %d, black %d\n", v[0], v[1], v[2], v[3], v[4], v[5], v[6], v[7], v[8]);
+                    renderer->epd.grayTiming.flash = frames;
+                    printf("grayflash: %d\n", frames);
                     continue;
                 }
             }
+            // "grayhz N": the full update's frame rate, 50 to 100 by tens.
+            {
+                int hz;
+                if(sscanf(line, "grayhz %d", &hz) == 1)
+                {
+                    hz = std::max(50, std::min(100, hz / 10 * 10));
+                    renderer->epd.grayTiming.fullHz = hz;
+                    printf("grayhz: %d\n", hz);
+                    continue;
+                }
+            }
+            // "grayback LIGHT DARK": the turns' return frames, and "grayturns LIGHT DARK" their
+            // frames toward black.
+            {
+                int a, b;
+                Epd::GrayTiming &t = renderer->epd.grayTiming;
+                if(sscanf(line, "grayback %d %d", &a, &b) == 2)
+                {
+                    t.lightBack = a; t.darkBack = b;
+                    printf("grayback: light %d, dark %d\n", a, b);
+                    continue;
+                }
+                if(sscanf(line, "grayturns %d %d", &a, &b) == 2)
+                {
+                    t.light = a; t.dark = b;
+                    printf("grayturns: light %d, dark %d\n", a, b);
+                    continue;
+                }
+            }
+            // "grayturn 50|100": the turns' frame rate.
             if(strcmp(line, "grayturn 50") == 0 || strcmp(line, "grayturn 100") == 0)
             {
                 renderer->epd.grayTiming.fastTurns = line[9] == '1';
                 printf("grayturn: %s Hz\n", renderer->epd.grayTiming.fastTurns ? "100" : "50");
                 continue;
             }
+            // "graytest [turn] [P...]": the calibration page, with the cells' twenty percentages.
             if(strncmp(line, "graytest", 8) == 0 && (line[8] == 0 || line[8] == ' '))
             {
                 int p[20], n = 0, used;
                 const char *q = line + 8;
+                grayTestTurn = strncmp(q, " turn", 5) == 0;
+                if (grayTestTurn) q += 5;
                 while (n < 20 && sscanf(q, "%d%n", &p[n], &used) == 1) { q += used; n++; }
                 if (n == 20) memcpy(grayTestPercents, p, sizeof p);
                 grayTestRequested = true;
                 continue;
             }
             if(strcmp(line, "reopen") == 0) { reopenRequested = true; continue; }
+            // "stripetest": the stripes and checks, white and black on the left page, the
+            // grays on the right, with a full update.
+            if(strcmp(line, "stripetest") == 0) { stripeTestRequested = true; continue; }
             {
                 int light, dark;
                 if(sscanf(line, "grayreflect %d %d", &light, &dark) == 2)
@@ -2039,14 +2097,13 @@ static void cdcReceived(int itf, cdcacm_event_t *event)
                 }
             }
             {
-                int light, dark, black;
-                if(sscanf(line, "grayclear %d %d %d", &light, &dark, &black) == 3)
+                int gray, black;
+                if(sscanf(line, "grayclear %d %d", &gray, &black) == 2)
                 {
                     Epd::GrayTiming &g = renderer->epd.grayTiming;
-                    g.clearLight = light;
-                    g.clearDark = dark;
+                    g.clearGray = gray;
                     g.clear = black;
-                    printf("grayclear: light %d, dark %d, black %d\n", light, dark, black);
+                    printf("grayclear: grays %d, black %d\n", gray, black);
                     continue;
                 }
             }

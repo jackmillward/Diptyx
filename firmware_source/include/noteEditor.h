@@ -81,9 +81,6 @@ public:
     void button(gpio_num_t pin);
     // Draw the spread again, as after a notice covered it.
     void redraw();
-    // After a held key's or button's repeats, draw the pages they changed again with the cleanup
-    // table, restoring what the fast updates left faint.
-    void cleanup();
     // Save now, if anything changed.
     void save();
     // Console lines that type into the open note, for testing without a keyboard: "type TEXT"
@@ -169,8 +166,6 @@ private:
     bool onBar = false;               // whether the menu bar itself is highlighted, to close the menus
     bool deleteArmed = false;         // "Delete note" was chosen once, and is chosen again
     bool altArmed = false;
-    bool cleanupOwed = false;         // a held key was let go: clean up what its repeats drew fast
-    int fastPages = 0;                // pages updated with the fast waveform, owed a cleanup: bit 0 left, bit 1 right            // Alt is down with nothing else yet: letting it go opens the menus
     bool confirmDelete = false;
     bool selecting = false;           // whether there is a selection, from the anchor to the cursor
     int anchorParagraph = 0, anchorPosition = 0;

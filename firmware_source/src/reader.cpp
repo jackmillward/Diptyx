@@ -148,22 +148,19 @@ void Reader::refreshStatus()
 }
 
 // Whether the shown spread's pictures call for a full update, as they and the spread before
-// them are compared: in black and white, any picture (partial updates ghost over dither);
-// in gray, pictures covering a quarter of a page or more, as a turn leaves a faint ghost of
-// a large picture, but small ones, such as initials and ornaments, turn cleanly.
+// them are compared: pictures covering a quarter of a page or more, as a turn leaves a faint
+// ghost of a large picture, but small ones, such as initials and ornaments, turn cleanly.
 bool Reader::pictureRefresh() const
 {
-    if (!renderer->epd.grayActive()) return fileParser->pageImagePresent[1];
     return fileParser->pageImagePixels[1] * 4 >= (long)EPD_WIDTH * EPD_HEIGHT;
 }
 
-// Whether this update is to be full for pictures: arriving at a spread with large pictures, or
-// leaving one; in gray, with grayPictureEntry off, only leaving one (the turn clears what came
-// before well enough; only a large picture leaves a ghost).
+// Whether this update is to be full for pictures: leaving a spread with large pictures, which
+// a turn would leave a ghost of, or, with grayPictureEntry, arriving at one too.
 bool Reader::needsPictureRefresh() const
 {
     bool now = pictureRefresh();
-    if (renderer->epd.grayActive() && !grayPictureEntry) return imagePreviouslyPresent;
+    if (!grayPictureEntry) return imagePreviouslyPresent;
     return imagePreviouslyPresent != now || now;
 }
 
@@ -175,6 +172,10 @@ void Reader::openPage()
     if(needsPictureRefresh()) renderer->epd.forceRefresh();
     imagePreviouslyPresent=pictureRefresh();
     if(!fileParser->blockPageOverlay()) renderer->drawBattery(rightPageFrameBuffer,Device::getInstance().getBatteryPercentage());
+    // The spread replaces the opening notice, whose progress bar must not be drawn again
+    // while the spreads beside it are laid out: in gray, its redraw sends the notice's whole
+    // left page.
+    Device::getInstance().notificationHandler->endIndexing();
     this->renderer->epd.DisplayPictureBoth(
         leftPageFrameBuffer,
         rightPageFrameBuffer,

@@ -123,7 +123,11 @@ int EpdIf::initSPI(void) {
         };
 
     spi_device_interface_config_t devcfg = {};
-    devcfg.clock_speed_hz = 7 * 1000 * 1000;
+    // 20 MHz, with the clock and data lines driven harder (GPIO_DRIVE_CAP_1) to sharpen their
+    // edges over the flex cables: one-pixel stripes over both panels came through clean at
+    // 26.7 MHz, the next step up (the clock is 80 MHz divided), and at 40 the controller took
+    // no commands at all. A step below the fastest that worked leaves a margin.
+    devcfg.clock_speed_hz = 20 * 1000 * 1000;
     devcfg.mode = 0;
     devcfg.spics_io_num = -1;
     devcfg.queue_size = 1;
@@ -136,8 +140,8 @@ int EpdIf::initSPI(void) {
         ret = spi_bus_add_device(SPI2_HOST, &devcfg, &spi_handle);
         if (ret != ESP_OK) return -1;
 
-        gpio_set_drive_capability(GPIO_NUM_12, GPIO_DRIVE_CAP_0);
-        gpio_set_drive_capability(GPIO_NUM_11, GPIO_DRIVE_CAP_0);
+        gpio_set_drive_capability(GPIO_NUM_12, GPIO_DRIVE_CAP_1);
+        gpio_set_drive_capability(GPIO_NUM_11, GPIO_DRIVE_CAP_1);
         SPIactive = true;
     }
     return 0;

@@ -321,10 +321,6 @@ auto fileTransferButton = leading(std::make_shared<ActionElement>(
     readSettingsMenu->addChild(textBoldBox);
     readSettingsMenu->addChild(fontUsageBox);
     readSettingsMenu->addChild(hyphenationBox);
-    // Four gray levels (frame.h): book text antialiased and pictures in gray; the panels are
-    // then sent gray updates (Epd::displayGray).
-    readSettingsMenu->addChild(std::make_shared<ValueElement>(renderer, std::string("Gray text"), std::string("Antialiased, with gray pictures"),
-        std::vector<int> {0,1}, std::vector<std::string> {std::string("Off"),std::string("On")}, &(Device::getInstance().renderSettings.grayText)));
     readSettingsMenu->addChild(showPagePercentageBox);
     // Dark and sunlight modes are the whole device's, in Device settings; they are here too,
     // as the in-book menu opens Book settings, so they can be changed while reading.
@@ -338,8 +334,6 @@ auto fileTransferButton = leading(std::make_shared<ActionElement>(
     deviceSettingsMenu->addChild(doubleTapBox);
     deviceSettingsMenu->addChild(nightModeBox);
     deviceSettingsMenu->addChild(sunlightModeBox);
-    deviceSettingsMenu->addChild(std::make_shared<ValueElement>(renderer, std::string("Gray menus"), std::string("The interface's text antialiased"),
-        std::vector<int> {0,1}, std::vector<std::string> {std::string("Off"),std::string("On")}, &(Device::getInstance().deviceSettings.grayMenus)));
     deviceSettingsMenu->addChild(standbyTimeoutBox);
     deviceSettingsMenu->addChild(standbyScreenBox);
     deviceSettingsMenu->addChild(standbyShutdownBox);
@@ -2316,10 +2310,8 @@ void MenuHandler::drawMenu()
     if(Device::getInstance().buttonLatchedStates[ARROW_UP_BUTTON]) {upButtonAction(); return;}
 }
 
-// Moving the selection changes only the menu's pages, so redraw them partially, which lets
-// repeats use the fast waveform. A spread's two pages update together. A new page of
-// items is drawn with the cleanup table at normal speed, even while repeating, leaving a
-// clean screen for the next page.
+// Moving the selection changes only the menu's pages, so redraw them as a turn. A spread's
+// two pages update together.
 void MenuHandler::drawMenuSelection()
 {
     Device::getInstance().clearButtonLatches();
@@ -2329,10 +2321,8 @@ void MenuHandler::drawMenuSelection()
     renderMenu();
     bool newPage = menu->pageStart != pageBefore;
     renderer->epd.deferFullRefresh = !renderer->epd.forcedFullRefresh;
-    renderer->epd.cleanupPartial = newPage;
     if (spread()) renderer->epd.DisplayPictureBoth(leftPageFrameBuffer, rightPageFrameBuffer);
     else renderer->epd.DisplayPicturePartial(true, leftPageFrameBuffer, 0, 0, EPD_HEIGHT, EPD_WIDTH);
-    renderer->epd.cleanupPartial = false;
     renderer->epd.deferFullRefresh = false;
     if (newPage) Device::getInstance().restartRepeatTiming();
 
@@ -2341,17 +2331,6 @@ void MenuHandler::drawMenuSelection()
     if(Device::getInstance().buttonLatchedStates[PAGE_LEFT_BUTTON]) {leftPageAction(); return;}
     if(Device::getInstance().buttonLatchedStates[ARROW_DOWN_BUTTON]) {downButtonAction(); return;}
     if(Device::getInstance().buttonLatchedStates[ARROW_UP_BUTTON]) {upButtonAction(); return;}
-}
-
-// Redraw what a repeating button moved through with fast, faint updates, re-driving
-// every pixel so the faint ones are restored.
-void MenuHandler::redrawAfterRepeat()
-{
-    if (textEntry) { textEntry->cleanup(); return; }
-    renderer->epd.cleanupPartial = true;
-    if (openPicker(std::static_pointer_cast<MenuElement>(currentElement))) drawValuePartial();
-    else drawMenu();
-    renderer->epd.cleanupPartial = false;
 }
 
 void MenuHandler::drawValuePartial()

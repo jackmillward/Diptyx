@@ -105,7 +105,6 @@ void Device::saveSettings() {
     cJSON_AddNumberToObject(render, "fontBold", renderSettings.fontBold);
     cJSON_AddNumberToObject(render, "fontUsage", renderSettings.fontUsage);
     cJSON_AddNumberToObject(render, "hyphenation", renderSettings.hyphenation);
-    cJSON_AddNumberToObject(render, "grayText", renderSettings.grayText);
     cJSON_AddNumberToObject(render, "fontPoints", renderSettings.fontPoints);
     cJSON_AddNumberToObject(render, "lineHeight", spacingToJSON(renderSettings.lineHeight));
     cJSON_AddNumberToObject(render, "paragraphSpace", spacingToJSON(renderSettings.paragraphSpacing));
@@ -140,7 +139,6 @@ void Device::saveSettings() {
     cJSON_AddNumberToObject(device, "vcomLeft", deviceSettings.vcomLeft);
     cJSON_AddNumberToObject(device, "vcomRight", deviceSettings.vcomRight);
     cJSON_AddNumberToObject(device, "doubleTapMs", deviceSettings.doubleTapMs);
-    cJSON_AddNumberToObject(device, "grayMenus", deviceSettings.grayMenus);
     cJSON_AddNumberToObject(device, "bookSortingMethod", static_cast<int> (deviceSettings.bookSortingMethod));
     cJSON_AddItemToObject(root, "deviceSettings", device);
 
@@ -199,8 +197,6 @@ void Device::loadSettings() {
                     renderSettings.fontUsage = j->valueint;
                 if ((j = cJSON_GetObjectItem(render, "hyphenation")) && cJSON_IsNumber(j))
                     renderSettings.hyphenation = j->valueint;
-                if ((j = cJSON_GetObjectItem(render, "grayText")) && cJSON_IsNumber(j))
-                    renderSettings.grayText = j->valueint;
                 if ((j = cJSON_GetObjectItem(render, "fontPoints")) && cJSON_IsNumber(j))
                     renderSettings.fontPoints = j->valueint;
                 // Line spacing added a fraction of a line to the font's; it becomes the line height
@@ -281,8 +277,6 @@ void Device::loadSettings() {
                 if ((j = cJSON_GetObjectItem(device, "vcomRight")) && cJSON_IsNumber(j))
                     deviceSettings.vcomRight = j->valueint;
                 // "doubleTap" was on or off, at a fixed 350 ms, before the time could be chosen.
-                if ((j = cJSON_GetObjectItem(device, "grayMenus")) && cJSON_IsNumber(j))
-                    deviceSettings.grayMenus = j->valueint;
                 if ((j = cJSON_GetObjectItem(device, "doubleTapMs")) && cJSON_IsNumber(j))
                     deviceSettings.doubleTapMs = j->valueint;
                 else if ((j = cJSON_GetObjectItem(device, "doubleTap")) && cJSON_IsNumber(j))
@@ -604,13 +598,6 @@ bool Device::repeatUnfinished()
     return false;
 }
 
-bool Device::takeRepeatEnded()
-{
-    bool ended = repeatEnded;
-    repeatEnded = false;
-    return ended;
-}
-
 void Device::restartRepeatTiming()
 {
     int64_t now = esp_timer_get_time();
@@ -618,10 +605,10 @@ void Device::restartRepeatTiming()
         if (buttonStates[button_pins[i]] && buttonRepeats[button_pins[i]] > 0) buttonStartAt[button_pins[i]] = now;
 }
 
-bool Device::buttonRepeating()
+bool Device::buttonHeld()
 {
     for (int i = 0; i < NUM_BUTTONS; i++)
-        if (buttonStates[button_pins[i]] && buttonRepeats[button_pins[i]] > 0) return true;
+        if (buttonStates[button_pins[i]]) return true;
     return false;
 }
 
@@ -635,7 +622,6 @@ bool Device::finishButtonActions()
         if (buttonPending[pin]) buttonDoneAt[pin] = now;
         else if (!buttonStates[pin]) { // released: no repeat until pressed again
             buttonDoneAt[pin] = 0;
-            if (buttonRepeats[pin] > 0) repeatEnded = true;
             buttonRepeats[pin] = 0;
         }
         buttonPending[pin] = false;

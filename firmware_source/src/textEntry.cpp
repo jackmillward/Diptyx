@@ -124,14 +124,6 @@ void TextEntry::show()
     redraw(true, true);
 }
 
-// After a repeat, redraw with the cleanup table, restoring what the fast updates left faint.
-void TextEntry::cleanup()
-{
-    renderer->epd.cleanupPartial = true;
-    redraw(true, true);
-    renderer->epd.cleanupPartial = false;
-}
-
 void TextEntry::updateText()
 {
     redraw(true, false);

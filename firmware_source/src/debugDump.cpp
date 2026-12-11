@@ -55,11 +55,13 @@ static void dumpFramebuffer(char panel, const unsigned char *framebuffer)
 void dumpDisplayedScreens()
 {
     Epd &epd = Device::getInstance().renderer->epd;
-    dumpFramebuffer('L', epd.shown[true]);
-    dumpFramebuffer('R', epd.shown[false]);
-    // In gray, the high planes too, after a line saying so, as a blank plane sends no lines.
-    if (epd.grayFrame(true) || epd.grayFrame(false)) printf("FBDUMP GRAY\n");
-    if (const unsigned char *left = epd.grayFrame(true)) dumpFramebuffer('l', left + PLANE_BYTES);
-    if (const unsigned char *right = epd.grayFrame(false)) dumpFramebuffer('r', right + PLANE_BYTES);
+    // What the panels show, each plane: the low as L and R, then, after a line saying so (as a
+    // blank plane sends no lines), the high as l and r.
+    const unsigned char *left = epd.grayFrame(true), *right = epd.grayFrame(false);
+    dumpFramebuffer('L', left);
+    dumpFramebuffer('R', right);
+    printf("FBDUMP GRAY\n");
+    if (left) dumpFramebuffer('l', left + PLANE_BYTES);
+    if (right) dumpFramebuffer('r', right + PLANE_BYTES);
     printf("FBDUMP END\n");
 }

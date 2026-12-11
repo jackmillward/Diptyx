@@ -67,7 +67,6 @@ class MenuHandler
         void renderMenu();
         void drawMenu();
         void drawValuePartial();
-        void redrawAfterRepeat();
         void drawMenuSelection();
         void openBook(Book *book);
         void openBookSettings(Book *book);

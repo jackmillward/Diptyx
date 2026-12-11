@@ -24,8 +24,8 @@
 #include <stdint.h>
 
 // The engravings shown across both pages, or on one, embedded from src/images and named for their
-// prints (see make_splash.py): each a 1-bit grayscale PNG, a page of 480 by 648 pixels for
-// Renderer::drawBitmap, or an inset for Renderer::drawInset.
+// prints (see make_splash.py): each a grayscale PNG, a page of 480 by 648 pixels in four levels
+// for Renderer::drawBitmap, or an inset in black and white for Renderer::drawInset.
 struct Engraving {
     const uint8_t *start, *end;
 };
@@ -46,34 +46,6 @@ EMBEDDED_ENGRAVING(luyken_binder_left)
 EMBEDDED_ENGRAVING(luyken_binder_right)
 EMBEDDED_ENGRAVING(luyken_paper_left)
 EMBEDDED_ENGRAVING(luyken_paper_right)
-// The spreads also in four levels of gray (2-bit grayscale PNGs), drawn in their place while the
-// panels show gray; the insets have none.
-EMBEDDED_ENGRAVING(conspicilla_left_gray)
-EMBEDDED_ENGRAVING(conspicilla_right_gray)
-EMBEDDED_ENGRAVING(casse_left_gray)
-EMBEDDED_ENGRAVING(casse_right_gray)
-EMBEDDED_ENGRAVING(impressio_left_gray)
-EMBEDDED_ENGRAVING(impressio_right_gray)
-EMBEDDED_ENGRAVING(sculptura_left_gray)
-EMBEDDED_ENGRAVING(sculptura_right_gray)
-EMBEDDED_ENGRAVING(luyken_binder_left_gray)
-EMBEDDED_ENGRAVING(luyken_binder_right_gray)
-EMBEDDED_ENGRAVING(luyken_paper_left_gray)
-EMBEDDED_ENGRAVING(luyken_paper_right_gray)
-static const struct { const Engraving *mono, *gray; } GRAY_ENGRAVINGS[] = {
-    {&engraving_conspicilla_left, &engraving_conspicilla_left_gray},
-    {&engraving_conspicilla_right, &engraving_conspicilla_right_gray},
-    {&engraving_casse_left, &engraving_casse_left_gray},
-    {&engraving_casse_right, &engraving_casse_right_gray},
-    {&engraving_impressio_left, &engraving_impressio_left_gray},
-    {&engraving_impressio_right, &engraving_impressio_right_gray},
-    {&engraving_sculptura_left, &engraving_sculptura_left_gray},
-    {&engraving_sculptura_right, &engraving_sculptura_right_gray},
-    {&engraving_luyken_binder_left, &engraving_luyken_binder_left_gray},
-    {&engraving_luyken_binder_right, &engraving_luyken_binder_right_gray},
-    {&engraving_luyken_paper_left, &engraving_luyken_paper_left_gray},
-    {&engraving_luyken_paper_right, &engraving_luyken_paper_right_gray}
-};
 EMBEDDED_ENGRAVING(readers)
 EMBEDDED_ENGRAVING(compositor)
 EMBEDDED_ENGRAVING(pressman)

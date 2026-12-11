@@ -624,10 +624,8 @@ int Renderer::drawTextCharacter(int x, int baseline, int index, const FontHandle
     bool realBold, realItalic;
     int scale;
     OutlineFont &face = fontHandler.textFace(style, realBold, realItalic, scale);
-    // Book text in gray when the reader asks for it (a family's own interface text, drawn
-    // through here over a book, follows the menus' choice).
-    bool gray = scale == 1 && (style.family == FontHandler::BOOK_FAMILY || style.family == FontHandler::MONO_FAMILY
-                               ? Device::getInstance().renderSettings.grayText : Device::getInstance().deviceSettings.grayMenus);
+    // Text in gray, but a bitmap strike scaled up, drawn in whole pixels of its own.
+    bool gray = scale == 1;
     const OutlineFont::Glyph &glyph = face.glyph(index, gray);
     int height = face.ascender - face.descender;
     bool overstrike = style.bold && !realBold;
@@ -711,7 +709,7 @@ int Renderer::uiTextWidth(const std::string &utf8String, bool bold, int pixels)
 int Renderer::drawUiCharacter(int x, int baseline, int codepoint, int pixels, bool bold, bool color)
 {
     bool realBold;
-    const OutlineFont::Glyph *glyph = fontHandler.uiGlyph(codepoint, bold, pixels, realBold, Device::getInstance().deviceSettings.grayMenus);
+    const OutlineFont::Glyph *glyph = fontHandler.uiGlyph(codepoint, bold, pixels, realBold, true);
     if(glyph)
     {
         bool overstrike = bold && !realBold;
@@ -1003,9 +1001,6 @@ void Renderer::drawPaddedBox(int startx, int starty, int lengthx, int lengthy, i
 
 void Renderer::drawBitmap(const Engraving *engraving)
 {
-    if (epd.grayActive())
-        for (const auto &spread : GRAY_ENGRAVINGS)
-            if (spread.mono == engraving) engraving = spread.gray;
     drawBitmap(engraving, 0, EPD_WIDTH - 1);
 }
 

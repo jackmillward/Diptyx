@@ -53,7 +53,6 @@ public:
         int paragraphIndent = -1; // first-line indent of each paragraph in em, or negative to follow the book
         int fontUsage = 1; // the text set in the reader's font, rather than the book's (FontHandler::Usage)
         int hyphenation = 0; // HYPHENATE_ALWAYS, HYPHENATE_BOOK (the book's hyphens), or HYPHENATE_OFF
-        int grayText = 0;    // book text antialiased in four levels of gray (frame.h); not layout
     };
 
     struct DeviceSettings {
@@ -74,7 +73,6 @@ public:
         int vcomLeft = 23;
         int vcomRight = 23;
         int doubleTapMs = 333; // a second press within this many ms is a double press; 0: off
-        int grayMenus = 0;     // the interface's text antialiased in four levels of gray
         int menuPixels = 15;  // the menu text size, in pixels per em (15 is 8 pt)
         int menuFont = -1;    // the family index of the interface text, -1 until set (Vera Sans); saved by name
         int repeatDelay = 500; // milliseconds a button is held before it repeats, 0 for never
@@ -174,8 +172,8 @@ public:
     int listSteps(int entries) { longList = entries > LONG_LIST; return longList ? actionSteps : 1; }
     // Called at the top of each pass of the main loop, once the last actions have finished.
     bool finishButtonActions(); // true when an action ran since the last call
-    // Whether a held button is repeating its action.
-    bool buttonRepeating();
+    // Whether a button (or a key standing for one) is held down.
+    bool buttonHeld();
     // Hold a button down, or let it go, for a key of a Bluetooth keyboard that stands for it,
     // so a held key repeats as the button does.
     void holdButton(gpio_num_t pin, bool held) { if (pin >= 0 && pin < 7) heldByKey[pin] = held; }
@@ -183,12 +181,8 @@ public:
     // After a slow redraw during a repeat, count the next step's intervals from now, so the
     // step does not skip for the time the redraw took.
     void restartRepeatTiming();
-    // Whether a button that was repeating has been released since the last call, so what it
-    // moved through quickly should be redrawn normally.
-    bool takeRepeatEnded();
     // Whether a button has repeated and its release has not been seen yet.
     bool repeatUnfinished();
-    bool repeatEnded = false;
 
     // // Example methods
     // void turnOn() { state = State::Active; }
