@@ -71,7 +71,7 @@ public:
   const StyleSheet *styleSheetAfter(const std::string &sequence) const;
   void keepStyleSheet(const std::string &sequence, const StyleSheet &sheet);
   EpubParser(const std::string& m_path);
-  ~EpubParser() {}
+  ~EpubParser();
   std::string &get_base_path() { return m_base_path; }
   int getCurrentPageInChapter(int currentPage) override;
   int getCurrentChapter(int currentPage) override;
@@ -86,6 +86,11 @@ public:
   void locatePosition(int chapter) override;
   // The spine items' sizes, for estimating their page counts.
   std::vector<size_t> m_chapterSizes;
+  // The files read last, inflated, for get_item_contents to copy rather than read and inflate
+  // again: a spread laid out again, or the next, reads its chapter's file once more.
+  struct CachedItem { std::string path; uint8_t *data; size_t size; uint32_t used; };
+  std::vector<CachedItem> m_itemCache;
+  uint32_t m_itemUse = 0;
   const std::vector<size_t> &chapterSizes();
   // Set a chapter's page count, moving the reading position and the bookmarks after it.
   void setChapterPages(int chapter, int pages);

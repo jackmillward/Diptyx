@@ -1293,15 +1293,58 @@ std::string EpubParser::cache_font(const std::string &item_href, int &fontClass)
   return cached;
 }
 
+// The cache holds at most this much, and only while PSRAM keeps this much free besides, so a
+// picture or a book's fonts still find room; the least recently used file goes first.
+static const size_t ITEM_CACHE_BYTES = 1536 * 1024, ITEM_CACHE_SPARE = 2048 * 1024;
+
+EpubParser::~EpubParser()
+{
+  for (auto &item : m_itemCache) heap_caps_free(item.data);
+}
+
+// The caller frees what it is given and may write into it (the parser does, parsing in place),
+// so a file in the cache is copied, its null terminator with it.
 uint8_t *EpubParser::get_item_contents(const std::string &item_href, size_t *size)
 {
   ProfileSpan span(PROFILE_CHAPTER);
   std::string path = normalise_path(item_href);
-  auto content = zip.read_file_to_memory(path.c_str(), size);
+  for (auto &item : m_itemCache)
+    if (item.path == path)
+    {
+      uint8_t *copy = (uint8_t *)malloc(item.size + 1);
+      if (!copy) break;
+      memcpy(copy, item.data, item.size + 1);
+      item.used = ++m_itemUse;
+      if (size) *size = item.size;
+      return copy;
+    }
+  size_t length = 0;
+  auto content = zip.read_file_to_memory(path.c_str(), &length);
   if (!content)
   {
     ESP_LOGE(TAG, "Failed to read item %s", path.c_str());
     return nullptr;
+  }
+  if (size) *size = length;
+  if (length + 1 <= ITEM_CACHE_BYTES)
+  {
+    size_t held = 0;
+    for (auto &item : m_itemCache) held += item.size + 1;
+    while (!m_itemCache.empty() && (held + length + 1 > ITEM_CACHE_BYTES ||
+                                    heap_caps_get_free_size(MALLOC_CAP_SPIRAM) < ITEM_CACHE_SPARE + length + 1))
+    {
+      auto oldest = std::min_element(m_itemCache.begin(), m_itemCache.end(),
+                                     [](const CachedItem &a, const CachedItem &b) { return a.used < b.used; });
+      held -= oldest->size + 1;
+      heap_caps_free(oldest->data);
+      m_itemCache.erase(oldest);
+    }
+    if (heap_caps_get_free_size(MALLOC_CAP_SPIRAM) >= ITEM_CACHE_SPARE + length + 1)
+      if (uint8_t *kept = (uint8_t *)heap_caps_malloc(length + 1, MALLOC_CAP_SPIRAM))
+      {
+        memcpy(kept, content, length + 1);
+        m_itemCache.push_back({path, kept, length, ++m_itemUse});
+      }
   }
   return content;
 }
