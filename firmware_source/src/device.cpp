@@ -57,6 +57,7 @@ std::string Device::clockText()
 #include "driver/adc.h"
 #include "esp_adc_cal.h"
 #include "esp_timer.h"
+#include "esp_pm.h"
 #include "esp_littlefs.h"
 
 static const char *TAG = "DEVICE_SETTINGS";
@@ -468,8 +469,12 @@ static void armButtons()
 static void inputTaskMain(void *)
 {
     Device &device = Device::getInstance();
+    // Awake while a change settles: light sleep would stop the debouncing delays.
+    esp_pm_lock_handle_t settlingLock;
+    esp_pm_lock_create(ESP_PM_NO_LIGHT_SLEEP, 0, "input", &settlingLock);
     while (true) {
         ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
+        esp_pm_lock_acquire(settlingLock);
         // Read until every button is where it was last taken to be and no change is recent.
         while (true) {
             device.pollButtons();
@@ -484,6 +489,7 @@ static void inputTaskMain(void *)
         }
         armButtons();
         inputSettling = false;
+        esp_pm_lock_release(settlingLock);
     }
 }
 

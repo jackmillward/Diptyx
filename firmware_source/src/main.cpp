@@ -65,6 +65,7 @@ static bool noticeShown = false;
 #include "cJSON.h"
 #include "esp_heap_trace.h"
 #include "esp_heap_caps.h"
+#include "esp_pm.h"
 #ifdef CONFIG_HEAP_TASK_TRACKING
 #include "esp_heap_task_info.h"
 #endif
@@ -287,15 +288,28 @@ static void memoryCheckpoint(const char *where)
     if (Device::getInstance().notificationHandler) Device::getInstance().notificationHandler->splashWhenSlow();
     ESP_LOGI("memory", "%s: internal %u free, largest %u", where, free, largest);
 }
-// How the main loop has slept since boot, which the console's "status" reports: light sleeps
-// taken and refused (ESP-IDF refuses one when a wake source is already active), the time
-// asleep, what woke it, and the passes that did not try because USB, a key repeat, Wi-Fi, or
-// Bluetooth kept it awake.
+// How the chip has slept since the main loop began, which the console's "status" reports:
+// the light sleeps ESP-IDF's power management took and the time asleep (counted as each
+// ends), and the main loop's passes that kept it awake because of USB, a key repeat, Wi-Fi,
+// or work in the background.
 static struct {
-    uint32_t taken, refused, byTimer, byGpio, byOther, keptByUsb, keptByRepeat, keptByWifi, keptByBluetooth, keptByPaginating;
-    int64_t asleepUs;
-    esp_err_t lastRefusal;
+    volatile uint32_t taken;
+    volatile int64_t asleepUs;
+    uint32_t keptByUsb, keptByRepeat, keptByWifi, keptByPaginating, keptByInput;
 } sleepRecord;
+// The chip light-sleeps by itself (ESP-IDF's power management, with FreeRTOS's tickless idle)
+// whenever every task waits and no lock forbids it: the main loop holds this one except while
+// it waits for input with nothing keeping it awake. The display task and the input task hold
+// their own while they work. A Bluetooth connection keeps through light sleep (its controller
+// in modem sleep on the main crystal), so a keyboard can stay connected on battery.
+static esp_pm_lock_handle_t loopAwake;
+
+static IRAM_ATTR esp_err_t countLightSleep(int64_t sleptUs, void *)
+{
+    sleepRecord.taken++;
+    sleepRecord.asleepUs += sleptUs;
+    return ESP_OK;
+}
 // Where a key goes, taken by the main loop in its place among the presses (Device::latchQueued):
 // an open note takes every key, and an open text box (the keyboard panel) its typing;
 // otherwise the keys that stand for buttons press them. The joystick moves only up and down,
@@ -860,6 +874,20 @@ void main_task(void *param) {
     if(device.deviceSettings.bluetooth) Bluetooth::start();
     memoryCheckpoint("main loop");
     mainLoopRunning = true;
+    // From here the chip light-sleeps between passes: before, startup does nothing but work.
+    esp_pm_lock_create(ESP_PM_NO_LIGHT_SLEEP, 0, "main loop", &loopAwake);
+    esp_pm_lock_acquire(loopAwake);
+    {
+        esp_pm_sleep_cbs_register_config_t callbacks = {};
+        callbacks.exit_cb = countLightSleep;
+        esp_pm_light_sleep_register_cbs(&callbacks);
+        esp_pm_config_t pm = {};
+        pm.max_freq_mhz = CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ;
+        pm.min_freq_mhz = CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ;   // no frequency changes, only sleep
+        pm.light_sleep_enable = true;
+        esp_err_t configured = esp_pm_configure(&pm);
+        if (configured != ESP_OK) ESP_LOGE("power", "No automatic light sleep: %s", esp_err_to_name(configured));
+    }
     pauseStartupDeadline();
     while(1) //this is the main interaction loop
     {
@@ -941,19 +969,16 @@ void main_task(void *param) {
         bool paginating = false;
         if(device.state==Device::State::Reading && reader->book && !anyButtonDown && !device.inputPending())
             paginating = reader->paginateInBackground();
-        // Light sleep would drop the Wi-Fi connection while a feature has the radio up, and a
-        // Bluetooth keyboard's connection, whose keys would not wake the loop either (light
-        // sleep with Bluetooth needs ESP-IDF's power management, with its tickless idle; done
-        // by hand, it hung the chip as a keyboard connected). Bluetooth's idle timeout limits
-        // how long it keeps the loop awake.
+        // Light sleep would stop USB, and drop the Wi-Fi connection while the radio is up.
+        // Bluetooth's connection keeps through it.
         bool usbPowered = gpio_get_level(GPIO_NUM_16), repeating = device.repeatUnfinished();
-        bool wifiUp = Wifi::connected(), bluetoothUp = Bluetooth::running();
+        bool wifiUp = Wifi::running() || Wifi::connected(), bluetoothUp = Bluetooth::running();
         if(bluetoothUp) Bluetooth::maintain();
         // Nor while the input task reads a change, a press waits, or a button is held: all
         // stop in light sleep, and a held button's pin wakes the chip only as it is let go,
         // so a held button would not repeat.
-        bool inputBusy = Device::inputSettlingNow() || device.inputPending() || anyButtonDown ||
-                         renderer->epd.updating();   // nor while the display task draws
+        // The display task keeps the chip awake while it draws, with its own lock.
+        bool inputBusy = Device::inputSettlingNow() || device.inputPending() || anyButtonDown;
         // The rest of what is due: standby after the chosen idle minutes, a note's save after
         // a pause in typing, the USB question once its grace period passes without a computer
         // attaching, and Bluetooth's stop after its idle minutes.
@@ -965,35 +990,12 @@ void main_task(void *param) {
             dueBy(Bluetooth::lastKey() + device.deviceSettings.bluetoothIdle * 60000000LL + 100000);
         int64_t untilDue = due == INT64_MAX ? INT64_MAX : std::max<int64_t>(due - esp_timer_get_time(), 1000);
         bool listing = libraryPending || indexOwed;   // the library is being listed, a step a pause
-        if(!usbPowered && !repeating && !wifiUp && !bluetoothUp && !paginating && !listing && !inputBusy) // if USB is not connected we go into light sleep, unless a repeat's end is yet to be seen
-        {
-            if(untilDue != INT64_MAX) esp_sleep_enable_timer_wakeup(untilDue);
-            int64_t before = esp_timer_get_time();
-            esp_err_t slept = esp_light_sleep_start();
-            if(untilDue != INT64_MAX) esp_sleep_disable_wakeup_source(ESP_SLEEP_WAKEUP_TIMER);
-            if(slept == ESP_OK)
-            {
-                sleepRecord.taken++;
-                sleepRecord.asleepUs += esp_timer_get_time() - before;
-                esp_sleep_wakeup_cause_t cause = esp_sleep_get_wakeup_cause();
-                if(cause == ESP_SLEEP_WAKEUP_TIMER) sleepRecord.byTimer++;
-                else if(cause == ESP_SLEEP_WAKEUP_GPIO) sleepRecord.byGpio++;
-                else sleepRecord.byOther++;
-                // A button that woke it is read at once, whether or not its interrupt fires
-                // after the sleep.
-                if(cause == ESP_SLEEP_WAKEUP_GPIO) device.rearmButtons();
-            }
-            else
-            {
-                sleepRecord.refused++;
-                sleepRecord.lastRefusal = slept;
-            }
-        }
-        else if(usbPowered) sleepRecord.keptByUsb++;
+        bool mayRest = !usbPowered && !repeating && !wifiUp && !paginating && !listing && !inputBusy;
+        if(usbPowered) sleepRecord.keptByUsb++;
         else if(repeating) sleepRecord.keptByRepeat++;
         else if(wifiUp) sleepRecord.keptByWifi++;
-        else if(bluetoothUp) sleepRecord.keptByBluetooth++;
         else if(paginating || listing) sleepRecord.keptByPaginating++;
+        else if(inputBusy) sleepRecord.keptByInput++;
 
         // Wait for input or the next thing due. Input (a button's change, a key, the console, USB
         // power coming or going, the power button, a computer attaching over 9P) wakes the loop
@@ -1007,7 +1009,11 @@ void main_task(void *param) {
                      device.inputPending() || NoteEditor::instance().keyHeld();
         bool active = wifiUp || bluetoothUp || WebServer::running() || Calibre::running() || Ninep::attached();
         int64_t wait = quick ? 20000 : active ? 1000000 : 60000000;
+        // The chip may light-sleep while the loop waits, woken by a button, USB power, the
+        // power button, a Bluetooth event, or the wait's end.
+        if(mayRest) esp_pm_lock_release(loopAwake);
         Device::waitForInput(std::min<int64_t>(wait, untilDue == INT64_MAX ? wait : std::max<int64_t>(due - esp_timer_get_time(), 0)));
+        if(mayRest) esp_pm_lock_acquire(loopAwake);
         // The input task reads the buttons as they change; the next press it queued is
         // latched here, if it has not been already.
         device.latchQueued();
@@ -1938,14 +1944,12 @@ static void printStatus(void *param)
            reason >= 0 && reason < (int)(sizeof resets / sizeof resets[0]) ? resets[reason] : "other",
            (unsigned)crashBoots, (unsigned)(appMainAt / 1000), step, (unsigned)startupCount, esp_app_get_description()->version);
     int64_t up = esp_timer_get_time();
-    printf("sleep: up %lld s, asleep %lld s (%d%%), %u light sleeps (woken by timer %u, gpio %u, other %u), "
-           "%u refused (last %s), passes kept awake by usb %u, repeat %u, wifi %u, bluetooth %u, paginating %u\n",
+    printf("sleep: up %lld s, asleep %lld s (%d%%), %u light sleeps, "
+           "passes kept awake by usb %u, repeat %u, wifi %u, paginating %u, input %u\n",
            (long long)(up / 1000000), (long long)(sleepRecord.asleepUs / 1000000),
            up > 0 ? (int)(100 * sleepRecord.asleepUs / up) : 0, (unsigned)sleepRecord.taken,
-           (unsigned)sleepRecord.byTimer, (unsigned)sleepRecord.byGpio, (unsigned)sleepRecord.byOther,
-           (unsigned)sleepRecord.refused, sleepRecord.refused ? esp_err_to_name(sleepRecord.lastRefusal) : "none",
            (unsigned)sleepRecord.keptByUsb, (unsigned)sleepRecord.keptByRepeat, (unsigned)sleepRecord.keptByWifi,
-           (unsigned)sleepRecord.keptByBluetooth, (unsigned)sleepRecord.keptByPaginating);
+           (unsigned)sleepRecord.keptByPaginating, (unsigned)sleepRecord.keptByInput);
     // Internal RAM, which Wi-Fi needs about 50 KB of (its receive buffers DMA-capable), and
     // the lowest it has been since boot
     printf("memory: internal %u free, largest %u, DMA largest %u, lowest %u; PSRAM %u free, largest %u\n",

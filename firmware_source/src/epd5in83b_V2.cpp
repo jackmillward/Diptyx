@@ -1,3 +1,4 @@
+#include "esp_pm.h"
 #include "profile.h"
 #include "frame.h"
 #include <stdlib.h>
@@ -104,10 +105,15 @@ void Epd::endJob()
         jobDone = xSemaphoreCreateBinary();
         if (!jobReady || !jobDone ||
             xTaskCreate([](void *) {
+                // Awake while drawing: the panels' timing is the chip's.
+                static esp_pm_lock_handle_t drawing;
+                esp_pm_lock_create(ESP_PM_NO_LIGHT_SLEEP, 0, "display", &drawing);
                 for (;;) {
                     xSemaphoreTake(jobReady, portMAX_DELAY);
+                    esp_pm_lock_acquire(drawing);
                     int64_t from = esp_timer_get_time();
                     EpdIf::runJob(jobOps);
+                    esp_pm_lock_release(drawing);
                     PROFILE_LOG(TAG, "timing: update done in %lld ms", (long long)((esp_timer_get_time() - from) / 1000));
                     xSemaphoreGive(jobDone);
                     Device::wake();   // the main loop says "ready" once the panels show it
