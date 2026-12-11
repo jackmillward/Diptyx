@@ -283,11 +283,6 @@ struct JpegContext {
     OutCtx out;
 };
 
-static int jpegDrawDiscard(JPEGDRAW* pDraw)
-{
-    return 1;
-}
-
 struct JpegDecodeContext {
     uint8_t* output;
     int width;
@@ -385,160 +380,115 @@ int Image::out_func(JDEC* jd, void* bitmap, JRECT* rect) {
     return 1; // success
 }
 
+// A picture's size from its first bytes, read as they arrive: a PNG's from its IHDR chunk,
+// 24 bytes in, and a JPEG's from its frame header (SOFn, baseline or progressive), its
+// markers' segments before it skipped by their lengths, so an Exif block costs nothing to
+// pass. Done once the size is known, failed if the bytes are not the format's.
+struct ImageGeometry {
+    ImageFormat format;
+    int width = 0, height = 0;
+    bool done = false, failed = false;
+    uint8_t head[24];
+    size_t got = 0;           // bytes of head (a PNG's) or of a JPEG segment's fields read
+    enum { SIGNATURE, FILL, MARKER, LENGTH, SKIP, FRAME } state = SIGNATURE;
+    uint32_t left = 0;        // bytes of the segment still to skip or read
+    uint8_t field[7];
+
+    explicit ImageGeometry(ImageFormat f) : format(f) {}
+
+    // Take the next n bytes; returns false once nothing more is needed.
+    bool feed(const uint8_t *p, size_t n)
+    {
+        for (size_t i = 0; i < n && !done && !failed; i++) take(p[i]);
+        return !done && !failed;
+    }
+
+    void take(uint8_t c)
+    {
+        if (format == ImageFormat::PNG) {
+            head[got++] = c;
+            if (got < 24) return;
+            static const uint8_t signature[8] = {0x89, 'P', 'N', 'G', 0x0D, 0x0A, 0x1A, 0x0A};
+            if (memcmp(head, signature, 8) != 0 || memcmp(head + 12, "IHDR", 4) != 0) { failed = true; return; }
+            width = (head[16] << 24) | (head[17] << 16) | (head[18] << 8) | head[19];
+            height = (head[20] << 24) | (head[21] << 16) | (head[22] << 8) | head[23];
+            done = true;
+            return;
+        }
+        switch (state) {
+        case SIGNATURE:   // FF D8
+            head[got++] = c;
+            if (got == 2) {
+                if (head[0] != 0xFF || head[1] != 0xD8) failed = true;
+                state = FILL;
+            }
+            return;
+        case FILL:        // the next marker's FF
+            if (c != 0xFF) { failed = true; return; }
+            state = MARKER;
+            return;
+        case MARKER:
+            if (c == 0xFF) return;   // fill bytes before the marker
+            // Markers without a segment: restarts, TEM, and SOI.
+            if ((c >= 0xD0 && c <= 0xD8) || c == 0x01) { state = FILL; return; }
+            if (c == 0xD9 || c == 0xDA) { failed = true; return; }   // the image ended or its scan began first
+            // SOF0 to SOF15, other than DHT (C4), JPG (C8), and DAC (CC)
+            field[0] = (c >= 0xC0 && c <= 0xCF && c != 0xC4 && c != 0xC8 && c != 0xCC);
+            got = 0;
+            state = LENGTH;
+            return;
+        case LENGTH:
+            head[got++] = c;
+            if (got < 2) return;
+            left = ((head[0] << 8) | head[1]) - 2;
+            got = 0;
+            state = field[0] ? FRAME : SKIP;
+            if (state == SKIP && left == 0) state = FILL;
+            return;
+        case SKIP:
+            if (--left == 0) state = FILL;
+            return;
+        case FRAME:       // precision, height, width
+            field[1 + got++] = c;
+            if (got < 5) return;
+            height = (field[2] << 8) | field[3];
+            width = (field[4] << 8) | field[5];
+            done = true;
+            return;
+        }
+    }
+};
+
 void Image::prepare()
 {
     format = detectFormat(imagePath);
-
-    if (format == ImageFormat::UNKNOWN) {
+    if (format != ImageFormat::JPEG && format != ImageFormat::PNG) {
         ESP_LOGE(TAG, "Unsupported image format: %s", imagePath.c_str());
         return;
     }
-
-    // ---- Load minimal data ----
-    char* data = nullptr;
-    size_t size = 0;
-
-    auto loadData = [&](size_t minSize) -> bool {
-        if (basePath.empty()) {
-            FILE* file = fopen(imagePath.c_str(), "rb");
-            if (!file) return false;
-
-            fseek(file, 0, SEEK_END);
-            size = ftell(file);
-            fseek(file, 0, SEEK_SET);
-
-            if (size < minSize) {
-                fclose(file);
-                return false;
-            }
-
-            data = (char*)malloc(size);
-            if (!data) {
-                fclose(file);
-                return false;
-            }
-
-            fread(data, 1, size, file);
-            fclose(file);
-        } else {
-            
-            if(zip==nullptr) 
-            {
-                zipOwned = true;
-                zip = new ZipFile(basePath.c_str());
-            }
-                data = (char*)zip->read_file_to_memory(imagePath.c_str(), &size);
-                if (!data || size < minSize) {
-                    return false;
-                }
+    ImageGeometry geometry(format);
+    if (basePath.empty()) {
+        FILE *file = fopen(imagePath.c_str(), "rb");
+        if (!file) return;
+        uint8_t chunk[512];
+        size_t n;
+        while ((n = fread(chunk, 1, sizeof chunk, file)) > 0 && geometry.feed(chunk, n)) {}
+        fclose(file);
+    } else {
+        if (zip == nullptr) {
+            zipOwned = true;
+            zip = new ZipFile(basePath.c_str());
         }
-        return true;
-    };
-
-    // // ============================
-    // // JPEG
-    // // ============================
-    // if (format == ImageFormat::JPEG) {
-    //     constexpr size_t WORK_BUF_SIZE = 8000;
-    //     uint8_t work_buf[WORK_BUF_SIZE];
-    //     JDEC jd;
-
-    //     if (!loadData(256)) {
-    //         ESP_LOGE(TAG, "Failed to load JPEG header");
-    //         return;
-    //     }
-
-    //     JpegContext ctx {
-    //         { reinterpret_cast<const uint8_t*>(data), size, 0 },
-    //         { nullptr, 0, 0 }
-    //     };
-
-    //     JRESULT res = jd_prepare(&jd, in_func, work_buf, WORK_BUF_SIZE, &ctx);
-    //     free(data);
-
-    //     if (res != JDR_OK) {
-    //         ESP_LOGE(TAG, "JPEG prepare failed: %d", res);
-    //         return;
-    //     }
-
-    //     imageWidth  = jd.width;
-    //     imageHeight = jd.height;
-
-    //     ESP_LOGI(TAG, "JPEG dimensions: %dx%d", imageWidth, imageHeight);
-    //     return;
-    // }
-
-    // ============================
-// JPEG
-// ============================
-    if (format == ImageFormat::JPEG) {
-
-        if (!loadData(256)) {
-            ESP_LOGE(TAG, "Failed to load JPEG");
-            return;
-        }
-
-        JPEGDEC jpeg;
-
-        if (!jpeg.openRAM(
-                reinterpret_cast<uint8_t*>(data),
-                static_cast<int>(size),
-                jpegDrawDiscard)) {
-
-            ESP_LOGE(TAG, "JPEGDEC open failed");
-            free(data);
-            return;
-        }
-
-        imageWidth  = jpeg.getWidth();
-        imageHeight = jpeg.getHeight();
-
-        ESP_LOGI(TAG, "JPEG dimensions: %dx%d",
-                imageWidth, imageHeight);
-
-        jpeg.close();
-        free(data);
-
+        // Stopped by the callback once the size is known, which extract_to reports as failing.
+        zip->extract_to(imagePath.c_str(), [&](size_t, const uint8_t *data, size_t n) { return geometry.feed(data, n); });
+    }
+    if (!geometry.done || geometry.width <= 0 || geometry.height <= 0 || geometry.width > 10000 || geometry.height > 10000) {
+        ESP_LOGE(TAG, "No size read from %s", imagePath.c_str());
         return;
     }
-
-    // ============================
-    // PNG
-    // ============================
-    if (format == ImageFormat::PNG) {
-        // Only need first 24 bytes
-        if (!loadData(24)) {
-            ESP_LOGE(TAG, "Failed to load PNG header");
-            return;
-        }
-
-        const uint8_t* p = reinterpret_cast<const uint8_t*>(data);
-
-        // PNG signature check
-        static const uint8_t pngSig[8] =
-            { 0x89, 'P','N','G', 0x0D,0x0A,0x1A,0x0A };
-
-        if (memcmp(p, pngSig, 8) != 0) {
-            ESP_LOGE(TAG, "Invalid PNG signature");
-            free(data);
-            return;
-        }
-
-        // IHDR width/height (big-endian)
-        imageWidth  = (p[16] << 24) | (p[17] << 16) | (p[18] << 8) | p[19];
-        imageHeight = (p[20] << 24) | (p[21] << 16) | (p[22] << 8) | p[23];
-
-        free(data);
-
-        if (imageWidth <= 0 || imageHeight <= 0 ||
-            imageWidth > 10000 || imageHeight > 10000) {
-            ESP_LOGE(TAG, "Invalid PNG dimensions: %dx%d", imageWidth, imageHeight);
-            return;
-        }
-
-        ESP_LOGI(TAG, "PNG dimensions: %dx%d", imageWidth, imageHeight);
-        return;
-    }
+    imageWidth = geometry.width;
+    imageHeight = geometry.height;
+    ESP_LOGI(TAG, "%s dimensions: %dx%d", format == ImageFormat::JPEG ? "JPEG" : "PNG", imageWidth, imageHeight);
 }
 
 
