@@ -49,6 +49,9 @@ private:
   std::string m_path;
   // the spine of the EPUB file
   std::vector<std::pair<std::string, std::string>> m_spine;
+  // The page each spine item asks to begin on, from its itemref's properties
+  // (page-spread-left or -right, or rendition:page-spread-*): 0 any, 1 left, 2 right.
+  std::vector<int> m_spineSides;
   // the toc of the EPUB file
   std::vector<EpubTocEntry> m_toc;
   // the base path for items in the EPUB file
@@ -101,6 +104,8 @@ public:
   std::string getCoverImagePath() override;
   std::string getTOCItemTitle(int chapterIndex) override;
   int tocEntryPage(int tocIndex, bool count) override;
+  // The page the spine item at this path asks to begin on: 0 any, 1 left (verso), 2 right.
+  int pageSpread(const std::string &path) const;
   // The entries naming elements in a chapter, by id, to their indexes.
   std::unordered_map<std::string, int> tocAnchors(int chapter);
   // Whether a chapter has entries naming its elements that have not been looked for.

@@ -71,6 +71,10 @@ private:
     size_t fontFacesRegistered = 0;
     // Begin a new page for a page break, unless this one is still empty.
     void breakPage();
+    // After a break that asks for a side (1, left or verso; 2, right or recto, as a book read
+    // left to right has them), leave a blank page if the page begun is on the other side, as
+    // print does. A spread's left page is a chapter's even pages.
+    void placeOnSide(int side);
     // A block that asks not to break inside it (break-inside: avoid: a figure, a picture and
     // its caption) is parsed whole, then laid out first in measuring mode, which draws and
     // records nothing and is then undone: if it would break across a page, its one picture

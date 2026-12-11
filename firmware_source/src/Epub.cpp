@@ -427,6 +427,10 @@ while (cover)
     if (items.find(id) != items.end())
     {
       m_spine.push_back(std::make_pair(id, items[id]));
+      const char *value = itemref->Attribute("properties");
+      std::string properties = std::string(" ") + (value ? value : "") + " ";
+      m_spineSides.push_back(properties.find("page-spread-left ") != std::string::npos ? 1
+                             : properties.find("page-spread-right ") != std::string::npos ? 2 : 0);
     }
     itemref = itemref->NextSiblingElementIgnoreNamespace("itemref");
   }
@@ -1188,6 +1192,13 @@ int EpubParser::getTOCLength()
 int EpubParser::getChapterIndexFromTOCindex(int TOCitemIndex)
 {
   return get_spine_index_for_toc_index(TOCitemIndex);
+}
+
+int EpubParser::pageSpread(const std::string &path) const
+{
+  for (size_t i = 0; i < m_spine.size() && i < m_spineSides.size(); i++)
+    if (m_spine[i].second == path) return m_spineSides[i];
+  return 0;
 }
 
 std::unordered_map<std::string, int> EpubParser::tocAnchors(int chapter)

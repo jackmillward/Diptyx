@@ -264,6 +264,18 @@ void HtmlParser::breakPage()
   contentParser->forcedBreak = true;
 }
 
+void HtmlParser::placeOnSide(int side)
+{
+  if (!side || measuring || (previewElement >= 0 && !previewStarted)) return;
+  bool left = currentPage % 2 == 0;
+  if (left == (side == 1)) return;
+  bool drawPage = drawingPage();
+  contentParser->finishBlock(drawPage);
+  contentParser->finishPage(drawPage);
+  contentParser->forcedBreak = true;
+  nextPage(-1);
+}
+
 // Return the marker a list item begins with.
 static std::vector<int> listMarker(int listStyle, int number)
 {
@@ -703,6 +715,7 @@ bool HtmlParser::VisitEnter(const tinyxml2::XMLElement &element, const tinyxml2:
       if (block && (style.breakBefore || breakPending))
       {
         breakPage();
+        if (style.breakBefore) placeOnSide(style.breakSide);
         // A block kept together that begins a page (a chapter's heading, picture and all) is
         // fitted there, on its fresh page, once the break is taken.
         if (!hidden && style.keepTogether && style.floatSide == FLOAT_NONE && !measuring &&
@@ -1196,6 +1209,14 @@ void HtmlParser::parse()
   // A chapter is laid out as it is parsed, holding only the open elements and their
   // earlier siblings, so even a chapter of tens of thousands of elements fits in memory.
   parsing = this;
+  // A spine item asking to begin on a right page (page-spread-right) begins after a blank
+  // left one; chapters otherwise begin on a spread's left page. Not before a preview's page,
+  // whose pages before it are not counted.
+  if (epub && epub->pageSpread(base_path) == 2 && previewElement < 0)
+  {
+    contentParser->forcedBreak = true;
+    nextPage(-1);
+  }
   if (parseInPlace) { ProfileSpan span(PROFILE_PARSE); doc.ParseVisiting(const_cast<char *>(htmlRaw), htmlLength, this, parsedWhole); }
   else
   {
