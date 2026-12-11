@@ -71,10 +71,11 @@ hold one page (480 by 648), and those in INSETS, which hold a smaller image at i
 scene, without the plate border, caption, or verse, and its tones are mapped to the printing
 shop's so that all of them dither alike. Each image is dithered (Floyd-Steinberg). The
 spreads of IMAGES are dithered to the panels' four measured grays, each page
-written as NAME_left.png and NAME_right.png, 2-bit grayscale PNGs (480 by 648 pixels). PAGES
-and INSETS stay black and white, 1-bit grayscale PNGs, 1 for white: an inset, small on a
-page otherwise white, would leave a ghost of its grays when a turn takes it away. Renderer::
-drawBitmap and drawInset draw them. Dithered as they are, deflate makes them about a fifth
+written as NAME_left.png and NAME_right.png, 2-bit grayscale PNGs (480 by 648 pixels), and
+so are INSETS, at their own sizes, as NAME.png: in black and white, an inset's fine dither,
+replacing a list's items in a turn, had neighboring pixels driven to black and to white at
+once, which the panels' drivers do not settle. PAGES stay black and white, 1-bit grayscale
+PNGs, 1 for white. Renderer::drawBitmap and drawInset draw them. Dithered as they are, deflate makes them about a fifth
 smaller than their bare bits.
 
     make_splash.py
@@ -188,7 +189,7 @@ def main():
         convert(page, os.path.join(OUTPUT, f"{name}.png"))
     for name, file in INSETS.items():
         inset = Image.open(os.path.join(ART, file)).convert("L")
-        convert(inset, os.path.join(OUTPUT, f"{name}.png"), inset.size)
+        convert_gray(inset, os.path.join(OUTPUT, f"{name}.png"), inset.size)
 
 
 if __name__ == "__main__":

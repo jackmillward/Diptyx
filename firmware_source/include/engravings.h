@@ -24,8 +24,8 @@
 #include <stdint.h>
 
 // The engravings shown across both pages, or on one, embedded from src/images and named for their
-// prints (see make_splash.py): each a grayscale PNG, a page of 480 by 648 pixels in four levels
-// for Renderer::drawBitmap, or an inset in black and white for Renderer::drawInset.
+// prints (see make_splash.py): each a grayscale PNG in four levels, a page of 480 by 648 pixels
+// for Renderer::drawBitmap, or an inset for Renderer::drawInset.
 struct Engraving {
     const uint8_t *start, *end;
 };
