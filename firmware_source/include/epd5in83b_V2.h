@@ -132,6 +132,9 @@ public:
     // What a panel shows (the left, or the right), as the last update sent it; nullptr
     // before its first. Wait for updates in flight (finishRefresh) first.
     const unsigned char *shown(bool isLeft) const;
+    // Whether the panel has been sent a page since the firmware started, so shown is what
+    // it shows, rather than whatever it was left showing before.
+    bool shownKnown(bool isLeft) const;
     struct Job {
         Epd &epd;
         Job(Epd &epd) : epd(epd) { epd.beginJob(); }

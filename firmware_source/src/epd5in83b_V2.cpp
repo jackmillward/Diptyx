@@ -21,6 +21,9 @@ static const char *TAG = "EPD";
 // What the panels show, a frame for each (frame.h): the next turn's starting point. Null until
 // an update has drawn the panel, whose next update is then full.
 static unsigned char *grayShown[2] = {nullptr, nullptr};
+// Whether each panel has been sent its page since the firmware started, so grayShown is what
+// it shows; until then it still shows what it did before.
+static bool grayKnown[2] = {false, false};
 // A gray turn taking away inked pixels over more than this fraction of a panel (1/3) is a
 // full update instead: an engraving's ink covers about 45% of a panel, a page of text's,
 // gray edges and all, about 15%. Pictures, at 15 to 25%, are the reader's to judge, by
@@ -128,6 +131,11 @@ const unsigned char *Epd::shown(bool isLeft) const
     return grayShown[isLeft];
 }
 
+bool Epd::shownKnown(bool isLeft) const
+{
+    return grayKnown[isLeft];
+}
+
 bool Epd::updating() const
 {
     return jobInFlight && uxSemaphoreGetCount(jobDone) == 0;
@@ -209,6 +217,7 @@ void Epd::Clear(bool isLeft) {
     SendCommand(0x12);  // Trigger display refresh
     WaitUntilIdle();
     if (grayShown[isLeft]) memset(grayShown[isLeft], 0, FRAME_BYTES);
+    grayKnown[isLeft] = grayShown[isLeft] != nullptr;
 }
 
 void Epd::Sleep(bool isLeft) {
@@ -600,6 +609,11 @@ void Epd::runGray(const unsigned char *left, const unsigned char *right, bool fu
             full = true;
         }
     if (!old || !fresh || !grayShown[0] || !grayShown[1]) return;
+    // A panel not sent a page since the firmware started shows what the last start left, not
+    // grayShown's white: a turn would drive only the new page's ink over it, so its first
+    // page is a full update. The boot splash used to be that update; it is drawn only
+    // when loading is slow now.
+    if ((left && !grayKnown[1]) || (right && !grayKnown[0])) full = true;
     // In dark mode each page's levels are inverted here, white for black and light gray for
     // dark: every pass below works from the levels the panels are to show, and sends its
     // planes as they are, since most are masks of the pixels to drive rather than pages.
@@ -779,5 +793,7 @@ void Epd::runGray(const unsigned char *left, const unsigned char *right, bool fu
     }
     if (left) memcpy(grayShown[1], left, FRAME_BYTES);
     if (right) memcpy(grayShown[0], right, FRAME_BYTES);
+    if (left) grayKnown[1] = true;
+    if (right) grayKnown[0] = true;
     ESP_LOGI(TAG, "gray %s update", full ? "full" : "turn");
 }

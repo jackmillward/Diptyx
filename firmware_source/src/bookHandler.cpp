@@ -616,6 +616,17 @@ static Book *readRecord(const std::string &file)
     return got ? Book::fromJSON(json) : nullptr;
 }
 
+bool BookHandler::indexReady()
+{
+    if (refreshMagic == REFRESH_MAGIC) return false; // to be read afresh
+    FILE *f = fopen((std::string(bookDataPath()) + "/" INDEX_NAME).c_str(), "r");
+    if (!f) return false;
+    char line[64];
+    bool ready = fgets(line, sizeof line, f) && std::string(line) == "DIPTYX-LIBRARY " + std::to_string(INDEX_VERSION) + "\n";
+    fclose(f);
+    return ready;
+}
+
 // The page counts and bookmarks come from the record; what the book holds otherwise is kept,
 // as it may be newer (a position, metadata read again). A record that cannot be read leaves
 // the book without page counts, so it is paginated when it opens.
@@ -632,6 +643,37 @@ void BookHandler::complete(Book *book)
     book->chapterEstimated.swap(record->chapterEstimated);
     book->bookMarks.swap(record->bookMarks);
     delete record;
+}
+
+Book *BookHandler::openBeforeListing(const std::string &path)
+{
+    std::string name = path.substr(path.find_last_of('/') + 1);
+    Book *book = readRecord(recordPath(name));
+    struct stat st;
+    if (!book || book->path != path || book->partial || book->badParse || stat(path.c_str(), &st) != 0) {
+        delete book;
+        return nullptr;
+    }
+    // The position file may be ahead of the record.
+    FILE *f = fopen((std::string(bookDataPath()) + "/" POSITION_NAME).c_str(), "r");
+    if (f) {
+        int page, chapter, element;
+        char bookPath[512];
+        bool read = fscanf(f, "%d %d %d\n", &page, &chapter, &element) == 3 && fgets(bookPath, sizeof bookPath, f);
+        fclose(f);
+        if (read) {
+            bookPath[strcspn(bookPath, "\n")] = 0;
+            for (size_t end = strlen(bookPath); end > 0 && bookPath[end - 1] == ' '; end--) bookPath[end - 1] = 0;
+            if (path == bookPath && page >= 0 && (book->totalPageCount <= 0 || page < book->totalPageCount)) {
+                book->currentPage = page;
+                book->currentPageChapterIndex = chapter;
+                book->currentPageElementIndex = element;
+                positionPath = path;
+            }
+        }
+    }
+    openedEarly = book;
+    return book;
 }
 
 // The index is written to a temporary file, then renamed, so a power cut leaves either the
@@ -697,8 +739,20 @@ void BookHandler::loadBooks()
         delete kv.second;
     }
     indexedBooks.clear();
-    if (loadIndex()) return;
-    indexCurrent = false;
+    bool loaded = loadIndex();
+    if (!loaded) indexCurrent = false;
+    // The book already open stands for its path.
+    struct TakeOpened {
+        BookHandler *handler;
+        ~TakeOpened() {
+            Book *open = handler->openedEarly;
+            if (!open) return;
+            auto it = handler->indexedBooks.find(open->path);
+            if (it != handler->indexedBooks.end() && it->second != open) delete it->second;
+            handler->indexedBooks[open->path] = open;
+        }
+    } takeOpened{this};
+    if (loaded) return;
 
     bool loadFromSD = Device::getInstance().deviceSettings.storeDataOnSD;
     const char *basePath = loadFromSD ? "/sdcard/book_data" : "/littlefs/books";
@@ -818,6 +872,7 @@ void BookHandler::restorePosition()
     for (size_t end = strlen(bookPath); end > 0 && bookPath[end - 1] == ' '; end--) bookPath[end - 1] = 0;
     Book *book = findBookByPath(bookPath);
     if (!book || page < 0 || (book->totalPageCount > 0 && page >= book->totalPageCount)) return;
+    if (book == openedEarly) return; // open, and ahead of the file
     ESP_LOGI(TAG, "Reading position %d (was %d) for %s", page, book->currentPage, bookPath);
     book->currentPage = page;
     book->currentPageChapterIndex = chapter;
@@ -1080,7 +1135,7 @@ static void refreshMetadata(Book *book, const std::string &path)
     book->fileFingerprint = fileFingerprint(path);
 }
 
-void BookHandler::listBooks(void)
+void BookHandler::listBooks(bool loaded, bool writeIndexNow)
 {
     //if(authorList.empty()) authorList.emplace_back("Favorite books");
     const char *sdPath = "/sdcard";
@@ -1105,7 +1160,7 @@ void BookHandler::listBooks(void)
         unlink((std::string(bookDataPath()) + "/" INDEX_NAME).c_str());
     }
     int64_t tStart = esp_timer_get_time();
-    loadBooks();  // fills indexedBooks with any JSON files found
+    if (!loaded) loadBooks();  // fills indexedBooks with any JSON files found
     int64_t tLoaded = esp_timer_get_time();
 
     // Build current render settings snapshot
@@ -1249,7 +1304,7 @@ void BookHandler::listBooks(void)
                 if (rtc_isCurrentlyParsing(fullPath))
                 {
                     // The previous attempt to parse this book crashed.
-                    dev.notificationHandler->drawErrorNotification(fileName);
+                    if (!quietListing) dev.notificationHandler->drawErrorNotification(fileName);
 
                     book = new Book(
                         fullPath,
@@ -1300,7 +1355,7 @@ void BookHandler::listBooks(void)
                     {
                         // Show each book's indexing notice, except at boot, where the
                         // splash's progress bar stands for it.
-                        if (!dev.notificationHandler->splashShown)
+                        if (!dev.notificationHandler->splashShown && !dev.notificationHandler->splashDueAt && !quietListing)
                             dev.notificationHandler->drawIndexingNotification(book->title);
 
                         // Force re-indexing when the book is opened
@@ -1319,7 +1374,7 @@ void BookHandler::listBooks(void)
                     else
                     {
                         // Parsing failed; retain the entry as malformed
-                        dev.notificationHandler->drawErrorNotification(fileName, book->parseError);
+                        if (!quietListing) dev.notificationHandler->drawErrorNotification(fileName, book->parseError);
 
                         book->title = fileName;
                         book->author = "error during parsing";
@@ -1360,7 +1415,7 @@ void BookHandler::listBooks(void)
     for (auto it = indexedBooks.begin(); it != indexedBooks.end();)
     {
         // The map key is now the full book path
-        if (std::find(foundPaths.begin(), foundPaths.end(), it->first) == foundPaths.end())
+        if (std::find(foundPaths.begin(), foundPaths.end(), it->first) == foundPaths.end() && it->second != openedEarly)
         {
             Book* book = it->second;
 
@@ -1393,7 +1448,7 @@ void BookHandler::listBooks(void)
     int64_t tPruned = esp_timer_get_time();
     organize();
     int64_t tOrganized = esp_timer_get_time();
-    writeIndex();
+    if (writeIndexNow) writeIndex();
     int64_t tWritten = esp_timer_get_time();
     restorePosition();
     snprintf(listTimings, sizeof listTimings, "records %lld ms, scan %lld ms, prune %lld ms, organize %lld ms, index written %lld ms, position %lld ms",

@@ -169,7 +169,9 @@ public:
 
     void initFilesystem();
 
-    void listBooks(void);
+    // List the library: read the records (unless loaded, as by loadBooks already), scan the
+    // card, and write the index (unless writeIndexNow is false, for writeIndex later).
+    void listBooks(bool loaded = false, bool writeIndexNow = true);
     void organize();
     void addBook(const std::string &path);
     void removeBook(const std::string &path);
@@ -185,8 +187,18 @@ public:
     // written again, and the journal emptied, only after the library is listed at boot,
     // never at shutdown.
     bool loadIndex();
+    // Whether the index on disk can be read, of this version, so the library can be listed
+    // from it quickly, and a book opened before it is listed.
+    bool indexReady();
     // Read the rest of a book read from the index (see Book::partial) from its own record.
     void complete(Book *book);
+    // The book being read, its record read from its own file before the library is listed,
+    // so a start can show its page first; the listing then takes it as the library's entry
+    // for its path, rather than the index's, and leaves its position and file alone.
+    // Null if its record cannot be read.
+    Book *openBeforeListing(const std::string &path);
+    Book *openedEarly = nullptr;
+    bool quietListing = false; // listing under an open book: no notices drawn over it
     void writeIndex();
     void invalidateIndex();
     // "Refresh library": delete the index and have the next start, which the caller makes,

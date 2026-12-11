@@ -284,6 +284,7 @@ static void memoryCheckpoint(const char *where)
     if (memoryStepCount < (int)(sizeof memorySteps / sizeof memorySteps[0])) memorySteps[memoryStepCount++] = {where, free, largest, (unsigned)(esp_timer_get_time() / 1000)};
     startupStep = where;
     Device::startupProgress();
+    if (Device::getInstance().notificationHandler) Device::getInstance().notificationHandler->splashWhenSlow();
     ESP_LOGI("memory", "%s: internal %u free, largest %u", where, free, largest);
 }
 // How the main loop has slept since boot, which the console's "status" reports: light sleeps
@@ -490,6 +491,56 @@ static bool lightStandby(Renderer *renderer)
     }
 }
 
+// How long startup loads before it shows the splash: a start that is quicker goes straight to
+// its book or menu.
+#define SPLASH_GRACE_US 2000000
+// The library, listed after the open book's page was shown at startup (see main_task), a step
+// in each of the main loop's pauses, so a page turn waits for one step at most: the records
+// read from the index (a second), the card scanned (two), and the index written (one and a
+// half), which nothing waits for.
+static bool libraryPending = false, recordsRead = false, indexOwed = false;
+static void listLibraryStep()
+{
+    int64_t started = esp_timer_get_time();
+    if(indexOwed)
+    {
+        indexOwed = false;
+        bookHandler->writeIndex();
+        ESP_LOGI(TAG, "Library index written under the open book in %lld ms", (long long)((esp_timer_get_time() - started) / 1000));
+        return;
+    }
+    if(!libraryPending) return;
+    if(!recordsRead)
+    {
+        recordsRead = true;
+        bookHandler->loadBooks();
+        ESP_LOGI(TAG, "Library records read under the open book in %lld ms", (long long)((esp_timer_get_time() - started) / 1000));
+        return;
+    }
+    libraryPending = false;
+    indexOwed = true;
+    bookHandler->quietListing = true;
+    bookHandler->listBooks(true, false);
+    bookHandler->quietListing = false;
+    bookHandler->openedEarly = nullptr;
+    menuHandler->updateSettingsValues();
+    menuHandler->layoutLibraryMenu();
+    menuHandler->updateFontSelect();
+    menuHandler->updateFontSize();
+    Device &device = Device::getInstance();
+    if(reader->book)
+    {
+        device.recentBookPath = reader->book->path;
+        menuHandler->SetBookElementActive(reader->book);
+    }
+    ESP_LOGI(TAG, "Library listed under the open book in %lld ms", (long long)((esp_timer_get_time() - started) / 1000));
+}
+// The library listed now, for something that needs it.
+static void listLibraryNow()
+{
+    while(libraryPending) listLibraryStep();
+}
+
 void main_task(void *param) {
     memoryCheckpoint("main task");
     esp_sleep_wakeup_cause_t wakeupReason = esp_sleep_get_wakeup_cause();
@@ -600,7 +651,7 @@ void main_task(void *param) {
     // when the computer is done.
     bool timerShutdown = wakeupReason==ESP_SLEEP_WAKEUP_TIMER && !debugStandbyWake;
     bool usbAtBoot = !timerShutdown && gpio_get_level(GPIO_NUM_16) && !gpio_get_level(USB_POWER_TRIGGER);
-    if(!usbAtBoot) notificationHandler->drawSplash(); // while the fonts and library load
+    if(!usbAtBoot) notificationHandler->splashDueAt = esp_timer_get_time() + SPLASH_GRACE_US; // while the fonts and library load
     renderer->fontHandler.indexFonts(); //load the fonts
     memoryCheckpoint("fonts indexed");
 
@@ -677,17 +728,52 @@ void main_task(void *param) {
         }
         while(device.buttonStates[PAGE_LEFT_BUTTON] || device.buttonStates[PAGE_RIGHT_BUTTON]) vTaskDelay(10); // until it is let go
         connectAtBoot = device.usb_state==Device::usbState::FileTransfer;
-        if(!connectAtBoot) notificationHandler->drawSplash();
+        if(!connectAtBoot) notificationHandler->splashDueAt = esp_timer_get_time() + SPLASH_GRACE_US;
     }
 
+    esp_reset_reason_t resetReason = esp_reset_reason();
+    bool afterCrash = resetReason==ESP_RST_PANIC || resetReason==ESP_RST_INT_WDT || resetReason==ESP_RST_TASK_WDT || resetReason==ESP_RST_WDT;
     if(connectAtBoot) device.state=Device::State::USB_FileTransfer;
     else
     {
         if(device.safeBoot) renderer->fontHandler.loadFont(-1, 0); //in safeboot we use unifont only
         else device.loadFont();
+        // Starting in the book being read, its page is shown first, from its own record, and
+        // the library is listed after, in the main loop's first pause, or at once if
+        // something needs it sooner (listLibraryNow). Not when the index must be made
+        // anew, which takes a minute and shows its progress on the splash, after a crash
+        // (below), in safe boot, before a timer's power off, or when the book must be
+        // paginated again.
+        if(device.state==Device::State::Reading && !device.safeBoot && !afterCrash && !timerShutdown && bookHandler->indexReady())
+        {
+            memoryCheckpoint("book font");
+            Book *book = bookHandler->openBeforeListing(device.activeBookPath);
+            memoryCheckpoint("book record");
+            if(book && book->totalPageCount > 0 && !book->chapterPageCounts.empty() &&
+               book->matchesRenderSettings(book->getCurrentRenderSettings()) && reader->init(book,renderer))
+            {
+                notificationHandler->splashShown = false;
+                notificationHandler->splashDueAt = 0;   // the page comes next
+                memoryCheckpoint("book read");
+                reader->openPage();
+                notificationHandler->endIndexing();
+                libraryPending = true;
+                memoryCheckpoint("book shown");
+            }
+            else
+            {
+                bookHandler->openedEarly = nullptr;
+                reader->book = nullptr;
+                delete book;
+            }
+        }
+    }
+    if(!connectAtBoot && !libraryPending)
+    {
         bookHandler->listBooks();
         memoryCheckpoint("library");
         notificationHandler->splashShown = false; // loading is done
+        notificationHandler->splashDueAt = 0;
         menuHandler->updateSettingsValues();
         menuHandler->layoutLibraryMenu(); //load the book menu structure, and load the current settings values
         menuHandler->updateFontSelect(); //and update the font options in the menu
@@ -703,10 +789,9 @@ void main_task(void *param) {
             else if(book->totalPageCount==0) device.state=Device::State::Menu; 
             // After a crash, the book being read may be what crashed, and opening it again
             // would crash on every boot; start in the menu, where it can be opened by hand.
-            esp_reset_reason_t reason = esp_reset_reason();
-            if(reason==ESP_RST_PANIC || reason==ESP_RST_INT_WDT || reason==ESP_RST_TASK_WDT || reason==ESP_RST_WDT)
+            if(afterCrash)
             {
-                ESP_LOGW(TAG, "Starting in the menu after a crash (reset reason %d)", (int)reason);
+                ESP_LOGW(TAG, "Starting in the menu after a crash (reset reason %d)", (int)resetReason);
                 device.state=Device::State::Menu;
             }
         }
@@ -879,7 +964,8 @@ void main_task(void *param) {
         if(bluetoothUp && device.deviceSettings.bluetoothIdle > 0)
             dueBy(Bluetooth::lastKey() + device.deviceSettings.bluetoothIdle * 60000000LL + 100000);
         int64_t untilDue = due == INT64_MAX ? INT64_MAX : std::max<int64_t>(due - esp_timer_get_time(), 1000);
-        if(!usbPowered && !repeating && !wifiUp && !bluetoothUp && !paginating && !inputBusy) // if USB is not connected we go into light sleep, unless a repeat's end is yet to be seen
+        bool listing = libraryPending || indexOwed;   // the library is being listed, a step a pause
+        if(!usbPowered && !repeating && !wifiUp && !bluetoothUp && !paginating && !listing && !inputBusy) // if USB is not connected we go into light sleep, unless a repeat's end is yet to be seen
         {
             if(untilDue != INT64_MAX) esp_sleep_enable_timer_wakeup(untilDue);
             int64_t before = esp_timer_get_time();
@@ -907,7 +993,7 @@ void main_task(void *param) {
         else if(repeating) sleepRecord.keptByRepeat++;
         else if(wifiUp) sleepRecord.keptByWifi++;
         else if(bluetoothUp) sleepRecord.keptByBluetooth++;
-        else if(paginating) sleepRecord.keptByPaginating++;
+        else if(paginating || listing) sleepRecord.keptByPaginating++;
 
         // Wait for input or the next thing due. Input (a button's change, a key, the console, USB
         // power coming or going, the power button, a computer attaching over 9P) wakes the loop
@@ -917,7 +1003,7 @@ void main_task(void *param) {
         // the loop looks for; otherwise until the next thing due, or a minute at most, a
         // fallback while the loop's sources of events are proved. Light sleep, above, has
         // already waited on battery.
-        bool quick = anyButtonDown || repeating || paginating || Device::inputSettlingNow() ||
+        bool quick = anyButtonDown || repeating || paginating || listing || Device::inputSettlingNow() ||
                      device.inputPending() || NoteEditor::instance().keyHeld();
         bool active = wifiUp || bluetoothUp || WebServer::running() || Calibre::running() || Ninep::attached();
         int64_t wait = quick ? 20000 : active ? 1000000 : 60000000;
@@ -928,6 +1014,17 @@ void main_task(void *param) {
         // Presses made while the actions below run are held back until the latches they
         // act on are cleared, then latched for the next pass.
         device.setLatchTimeOut(INT32_MAX);
+        // The library, if the book was shown before it was listed: in the first pause, or
+        // now, for anything but a page turn in the book.
+        if(libraryPending || indexOwed)
+        {
+            bool needed = device.state!=Device::State::Reading || libraryRequested || openRequested || selectRequested ||
+                          setRequested || showRequested;
+            for(gpio_num_t pin : {ARROW_LEFT_BUTTON, MIDDLE_BUTTON, ARROW_UP_BUTTON, ARROW_DOWN_BUTTON, ARROW_RIGHT_BUTTON})
+                needed |= device.buttonLatchedStates[pin] != 0;
+            if(needed && libraryPending) listLibraryNow();
+            else if(!anyButtonDown && !device.inputPending() && !renderer->epd.updating()) listLibraryStep();
+        }
 
         if(debugDumpRequested)
         {
@@ -1100,6 +1197,7 @@ void main_task(void *param) {
             menuHandler->updateCalibreItem();
             if(device.state==Device::State::Menu) menuHandler->drawMenu();
         }
+        if(!libraryChanges.empty()) listLibraryNow();
         if(!libraryChanges.empty() && !(device.state==Device::State::Menu && menuHandler->inLibrary()))
         {
             // Each book is taken as it is now: its last change counts, and one added that is

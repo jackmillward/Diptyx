@@ -372,9 +372,17 @@ void NotificationHandler::drawFileTransferNotification(bool cabled)
 }
 
 
+void NotificationHandler::splashWhenSlow()
+{
+    if (!splashDueAt || splashShown || esp_timer_get_time() < splashDueAt) return;
+    splashDueAt = 0;
+    drawSplash();
+}
+
 void NotificationHandler::drawSplashProgress(int percent)
 {
     Device::startupProgress("loading"); // fonts and the library; shown or not (it is not when USB was plugged in at boot)
+    splashWhenSlow();
     if (!splashShown || esp_timer_get_time() - splashBarAt < 1000000) return;
     splashBarAt = esp_timer_get_time();
     renderer->framebuffer = Device::getInstance().reader->leftPageFrameBuffer;
