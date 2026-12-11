@@ -288,6 +288,8 @@ void Epd::SetFullLUT(void) {
 // of power-on overlap the first pass's sending.
 extern int grayReflectance[2];
 extern const int GRAY_REFLECTANCE_DEFAULT[2];
+extern int pictureExponent, pictureDeadZone;
+extern const int PICTURE_EXPONENT_DEFAULT, PICTURE_DEAD_ZONE_DEFAULT;
 
 std::vector<Epd::PanelSetting> Epd::panelSettings()
 {
@@ -310,6 +312,8 @@ std::vector<Epd::PanelSetting> Epd::panelSettings()
         {"clearGray", &t.clearGray, d.clearGray, 1, 255},
         {"ditherLight", &grayReflectance[0], GRAY_REFLECTANCE_DEFAULT[0], 0, 1000},
         {"ditherDark", &grayReflectance[1], GRAY_REFLECTANCE_DEFAULT[1], 0, 1000},
+        {"pictureExponent", &pictureExponent, PICTURE_EXPONENT_DEFAULT, 0, 40},
+        {"pictureDeadZone", &pictureDeadZone, PICTURE_DEAD_ZONE_DEFAULT, 0, 200},
     };
 }
 

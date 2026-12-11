@@ -384,6 +384,21 @@ Pictures are dithered to the grays as their reflectances in thousandths of white
 .B ditherLight
 and
 .BR ditherDark .
+A picture's values are raised to the power
+.BR pictureExponent ,
+in tenths, to give their light (18, the default, for 1.8; 0 takes them as sRGB, about
+2.2, as a screen shows them).
+The panels show midtones darker than a screen does, so a lower exponent lightens them,
+and flattens them too.
+In a picture made of flat areas (a screenshot or a drawing, whose three most common grays
+cover half of it),
+.B pictureDeadZone
+sets a pixel to a gray outright, carrying no error on to its neighbors, when both it and
+the error it carries are within that many thousandths of white of the gray (15 by
+default): flat areas then come out as one clean gray, without stray specks.
+Photographs and gradients are dithered without it, as it would draw bands across them.
+The margins around a picture that fills the page are one solid gray.
+Setting any of these four draws the page shown again, so pictures can be compared on it.
 .PP
 .B "diptyx panel \-\-calibrate"
 does the tuning described next, asking only which cells match: answer with a cell's

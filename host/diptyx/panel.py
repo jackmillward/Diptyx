@@ -57,6 +57,8 @@ SETTINGS = {
     "clearGray": "turn: frames clearing either gray toward white",
     "ditherLight": "light gray's reflectance for pictures, thousandths",
     "ditherDark": "dark gray's reflectance for pictures, thousandths",
+    "pictureExponent": "pictures' values to light: a power in tenths, or 0 for sRGB",
+    "pictureDeadZone": "flat pictures' areas kept to one gray, thousandths of white",
 }
 
 # The test pages' cells of dither, in percent white: light gray's ten, then dark gray's.
@@ -275,6 +277,10 @@ def main(argv=None):
                 value = str(defaults[name])
             pairs.append(f"{name}={value}")
         settings = request(port, "panel " + " ".join(pairs))
+        # Pictures are dithered as they are laid out, so the page shown is drawn again with
+        # the new grays or conversion, to compare.
+        if any(pair.startswith(("dither", "picture")) for pair in pairs):
+            console.send_line(port, "reopen")
     if args.calibrate:
         return calibrate(port, ("full", "turn") if args.calibrate == "both" else (args.calibrate,), settings)
     if args.test:

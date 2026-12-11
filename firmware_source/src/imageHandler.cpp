@@ -12,6 +12,19 @@
 // ditherLight and ditherDark).
 extern const int GRAY_REFLECTANCE_DEFAULT[2] = {670, 330};
 int grayReflectance[2] = {670, 330};
+// How a picture's values become light (the panel tuning's pictureExponent): 0 takes them as
+// sRGB, as a screen shows them; otherwise they are raised to this power, in tenths, as the
+// engravings are (make_splash.py's 1.5, chosen by eye on the panels, which show sRGB's
+// midtones and shadows darker than a screen does). And how near, in thousandths of white, a
+// pixel and the error it carries must both be to a level for it to take that level and carry
+// nothing on (pictureDeadZone), so a flat area, a screenshot's window say, is one clean level
+// rather than a scatter of two; 0 for none.
+// 1.8 and 15 were chosen by eye on the panels (2026-12-11): sRGB's curve (about 2.2) left a
+// dark painting murky, and 1.5 blew it out; a dead zone of 4% flattened gradients into bands,
+// and none left light specks in dark areas.
+extern const int PICTURE_EXPONENT_DEFAULT = 18, PICTURE_DEAD_ZONE_DEFAULT = 15;
+int pictureExponent = PICTURE_EXPONENT_DEFAULT;
+int pictureDeadZone = PICTURE_DEAD_ZONE_DEFAULT;
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include <algorithm>
@@ -1153,6 +1166,10 @@ void Image::fillPage(int width, int height)
     for (int y = 0; y < std::min(imageHeight, height); y++)
         memcpy(&page[(top + y) * width + left], &imageData[y * imageWidth], std::min(imageWidth, width));
     imageData.swap(page);
+    contentX = left;
+    contentY = top;
+    contentWidth = std::min(imageWidth, width);
+    contentHeight = std::min(imageHeight, height);
     imageWidth = width;
     imageHeight = height;
 }
@@ -1174,12 +1191,49 @@ void Image::floydSteinbergDither() {
     const int REFLECTANCE[4] = {WHITE, WHITE * grayReflectance[0] / 1000, WHITE * grayReflectance[1] / 1000, 0};
     const int BETWEEN[3] = {REFLECTANCE[0] + REFLECTANCE[1], REFLECTANCE[1] + REFLECTANCE[2], REFLECTANCE[2] + REFLECTANCE[3]};
     static int16_t linear[256];
-    if (linear[255] == 0)
+    static int madeFor = -1;
+    if (madeFor != pictureExponent) {
+        madeFor = pictureExponent;
         for (int v = 0; v < 256; v++) {
             float c = v / 255.0f;
-            c = c <= 0.04045f ? c / 12.92f : powf((c + 0.055f) / 1.055f, 2.4f);
+            if (pictureExponent) c = powf(c, pictureExponent / 10.0f);
+            else c = c <= 0.04045f ? c / 12.92f : powf((c + 0.055f) / 1.055f, 2.4f);
             linear[v] = (int16_t)lroundf(c * WHITE);
         }
+    }
+    // The dead zone is for pictures made of flat areas, screenshots and line art, whose most
+    // common few grays (each with its neighbors, for a JPEG's noise) cover half the picture;
+    // in a photograph or a gradient it would set runs of near grays alike, drawing bands.
+    bool flat = false;
+    {
+        int x0 = contentWidth ? contentX : 0, y0 = contentWidth ? contentY : 0;
+        int w = contentWidth ? contentWidth : imageWidth, h = contentWidth ? contentHeight : imageHeight;
+        long histogram[256] = {};
+        for (int y = y0; y < y0 + h; y++)
+            for (int x = x0; x < x0 + w; x++) histogram[imageData[y * imageWidth + x]]++;
+        long covered = 0;
+        for (int peak = 0; peak < 3; peak++) {
+            int best = 0;
+            long most = -1;
+            for (int v = 0; v < 256; v++) {
+                long around = histogram[v] + (v > 0 ? histogram[v - 1] : 0) + (v < 255 ? histogram[v + 1] : 0);
+                if (around > most) { most = around; best = v; }
+            }
+            covered += most;
+            for (int v = std::max(0, best - 1); v <= std::min(255, best + 1); v++) histogram[v] = 0;
+        }
+        flat = covered * 2 >= (long)w * h;
+        ESP_LOGI(TAG, "dither %dx%d: %ld%% in three grays, %s", w, h, covered * 100 / std::max(1L, (long)w * h),
+                 flat ? "flat, with the dead zone" : "without the dead zone");
+    }
+    const int deadZone = flat ? WHITE * pictureDeadZone / 1000 : 0;
+    // The margins fillPage made: one solid gray, the nearest their fill's light.
+    bool margins = contentWidth > 0 && (contentWidth < imageWidth || contentHeight < imageHeight);
+    int marginLevel = 0;
+    if (margins) {
+        int twice = 2 * linear[imageData[0]];
+        marginLevel = twice >= BETWEEN[0] ? 0 : twice >= BETWEEN[1] ? 1 : twice > BETWEEN[2] ? 2 : 3;
+    }
 
     const int width = imageWidth;
     const int height = imageHeight;
@@ -1194,7 +1248,11 @@ void Image::floydSteinbergDither() {
         for (int i = 0; i < width; i++) {
             int x = reverse ? width - 1 - i : i;
             uint8_t &pixel = imageData[y * width + x];
-            int value = linear[pixel] + currLine[x + 1];
+            if (margins && (x < contentX || x >= contentX + contentWidth || y < contentY || y >= contentY + contentHeight)) {
+                pixel = 255 - marginLevel * 85;
+                continue;   // no error into the margin, nor out of it
+            }
+            int own = linear[pixel], value = own + currLine[x + 1];
             // Its ink, 0 white to 3 black: the nearest level, by the midpoints between them
             // (twice the value against their sums), a tie going to the lighter level, but
             // between dark gray and black to black.
@@ -1205,6 +1263,7 @@ void Image::floydSteinbergDither() {
 
             // Spread the error, in sixteenths, ahead on this row and to the row below.
             int error = value - quantized;
+            if (abs(error) < deadZone && abs(own - quantized) < deadZone) error = 0;
             currLine[x + 1 + step] += (error * 7 + 8) >> 4;
             nextLine[x + 1 - step] += (error * 3 + 8) >> 4;
             nextLine[x + 1]        += (error * 5 + 8) >> 4;

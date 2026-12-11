@@ -37,6 +37,10 @@ public:
     std::vector<uint8_t> imageData;
     int imageWidth = 0;
     int imageHeight = 0;
+    // The picture within the page fillPage made, around which its margins are one solid
+    // gray: the dither sets them to the gray nearest their fill, carrying no error into or out
+    // of them. The whole image when there are no margins (contentWidth 0).
+    int contentX = 0, contentY = 0, contentWidth = 0, contentHeight = 0;
     bool cached = false;
     ZipFile* zip = nullptr;
     bool zipOwned = false;
