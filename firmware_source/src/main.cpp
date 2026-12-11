@@ -1951,6 +1951,8 @@ static void printStatus(void *param)
         if (TaskHandle_t task = xTaskGetHandle(name))
             printf(" %s %u", name, (unsigned)uxTaskGetStackHighWaterMark(task));
     printf("\n");
+    if (Device::getInstance().renderer && Device::getInstance().renderer->fontHandler.indexTimings[0])
+        printf("fonts: %s\n", Device::getInstance().renderer->fontHandler.indexTimings);
     if (Device::getInstance().bookHandler && Device::getInstance().bookHandler->listTimings[0])
         printf("library: %s; %s\n", Device::getInstance().bookHandler->listTimings, Device::getInstance().bookHandler->indexTimings);
     printf("startup memory:");

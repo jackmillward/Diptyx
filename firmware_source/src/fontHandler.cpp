@@ -13,6 +13,8 @@
 #include <strings.h>
 #include <sys/stat.h>
 #include <map>
+#include <unordered_map>
+#include <unordered_set>
 #include <sstream>
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
@@ -305,6 +307,22 @@ const OutlineFont::Glyph &FontHandler::fallbackGlyph(int index)
     if (fallbacks.empty()) openEmbeddedFallbacks();
     for (auto &fallback : fallbacks)
         if (fallback->hasGlyph(index)) return fallback->glyph(index);
+    if (!cardFallbacks.empty())
+    {
+        // Unifont is read from the card as needed; the files are too large to keep in memory.
+        for (const auto &path : cardFallbacks)
+        {
+            auto fallback = std::make_unique<OutlineFont>();
+            if (fallback->openFile(path) && fallback->setPixelSize(UNIFONT_PIXELS))
+            {
+                fallbacks.insert(fallbacks.end() - embeddedFallbacks, std::move(fallback));
+                ESP_LOGI(TAG, "Fallback font: %s", path.c_str());
+            }
+        }
+        cardFallbacks.clear();
+        for (auto &fallback : fallbacks)
+            if (fallback->hasGlyph(index)) return fallback->glyph(index);
+    }
     // When no font has the character, this returns the last fallback's .notdef box.
     static OutlineFont::Glyph none;
     return fallbacks.empty() ? none : fallbacks.back()->glyph(index);
@@ -624,6 +642,7 @@ void FontHandler::indexFonts() {
     // Indexing again, after fonts arrive while the device runs, replaces the card's fallbacks,
     // which come before the built-in ones in the chain.
     fallbacks.erase(fallbacks.begin(), fallbacks.end() - embeddedFallbacks);
+    cardFallbacks.clear();
 
     fontFamily uniFont;
     uniFont.name = "UniFont";
@@ -632,18 +651,32 @@ void FontHandler::indexFonts() {
     families.push_back(uniFont);
 
 
+    int64_t t0 = esp_timer_get_time();
     const char *fontsDir = "/sdcard/fonts";
-    DIR *dir = opendir(fontsDir);
+    // The folder read in one pass through FatFS, with each file's size and time: a stat of
+    // each, after listing it, searched the folder again (1.1 s for 85 fonts).
+    std::map<std::string, std::pair<long, long long>> listed;
+    std::vector<SDCard::DirectoryEntry> entries;
+    uint32_t cluster = 0;
+    SDCard *card = Device::getInstance().sd;
+    bool read = card && card->readDirectory(fontsDir, cluster, entries);
+    DIR *dir = read ? nullptr : opendir(fontsDir);
     if (!dir && errno == ENOENT && mkdir(fontsDir, 0755) == 0) {
         ESP_LOGI(TAG, "Created fonts directory: %s", fontsDir);
         dir = opendir(fontsDir);
     }
-    if (!dir) ESP_LOGE(TAG, "Could not open fonts directory %s (errno=%d)", fontsDir, errno);
+    if (!dir && !read) ESP_LOGE(TAG, "Could not open fonts directory %s (errno=%d)", fontsDir, errno);
+    std::vector<std::string> names;
+    for (const auto &entry : entries)
+        if (!entry.directory) {
+            names.push_back(entry.name);
+            listed[entry.name] = {(long)entry.size, (long long)entry.modified};
+        }
 
     std::vector<std::string> outlineFiles;
     struct dirent *entry;
-    while (dir && (entry = readdir(dir)) != nullptr) {
-        std::string fname(entry->d_name);
+    while (dir && (entry = readdir(dir)) != nullptr) names.push_back(entry->d_name);
+    for (const std::string &fname : names) {
 
         // skip . and ..
         if (fname == "." || fname == "..") continue;
@@ -659,10 +692,13 @@ void FontHandler::indexFonts() {
 
     // Sort by name, so unifont comes before unifont_upper in the fallback chain.
     std::sort(outlineFiles.begin(), outlineFiles.end());
-    indexOutlineFonts(outlineFiles);
+    int64_t t1 = esp_timer_get_time();
+    indexOutlineFonts(outlineFiles, listed);
+    int64_t t2 = esp_timer_get_time();
     addBuiltinFamily();
     addBuiltinSerif();
     findMonoFonts(outlineFiles);
+    int64_t t3 = esp_timer_get_time();
 
     // A file named like an interface font replaces it.
     for (auto &uiFontEntry : uiFonts) {
@@ -677,14 +713,30 @@ void FontHandler::indexFonts() {
 
     // The menu shows families without their foundry, unless that makes two names the same
     // ("ITC Symbol Std" and "Symbol Std" are different designs), and lists them by that name.
-    for (auto &fam : families) {
-        fam.label = displayName(fam.name);
-        for (const auto &other : families)
-            if (&other != &fam && (other.name == fam.label || displayName(other.name) == fam.label)) fam.label = fam.name;
+    // Each name, and each name without its foundry, counted once: comparing every family with
+    // every other took 4 billion instructions for 2,000 families.
+    std::vector<std::string> shortNames;
+    std::unordered_map<std::string, int> fullCount, shortCount;
+    for (const auto &fam : families) {
+        shortNames.push_back(displayName(fam.name));
+        fullCount[fam.name]++;
+        shortCount[shortNames.back()]++;
+    }
+    for (size_t i = 0; i < families.size(); i++) {
+        auto &fam = families[i];
+        fam.label = shortNames[i];
+        // Another family named so, in full or without its foundry, besides this one.
+        int full = fullCount[fam.label] - (fam.name == fam.label ? 1 : 0);
+        int other = shortCount[fam.label] - 1;
+        if (full > 0 || other > 0) fam.label = fam.name;
     }
     std::sort(families.begin(), families.end(),
               [](const fontFamily &a, const fontFamily &b) { return strcasecmp(a.label.c_str(), b.label.c_str()) < 0; });
 
+    int64_t t4 = esp_timer_get_time();
+    snprintf(indexTimings, sizeof indexTimings, "%d files listed in %lld ms, indexed in %lld ms (%s), built-in %lld ms, names %lld ms",
+             (int)outlineFiles.size(), (long long)((t1 - t0) / 1000), (long long)((t2 - t1) / 1000), outlineTimings,
+             (long long)((t3 - t2) / 1000), (long long)((t4 - t3) / 1000));
     printf("Indexed %zu families from %s\n", families.size(), fontsDir);
 }
 
@@ -786,10 +838,13 @@ static void writeFontIndex(const std::map<std::string, FontIndexEntry> &index)
     ESP_LOGI(TAG, "Wrote the font index: %d files", (int)index.size());
 }
 
-void FontHandler::indexOutlineFonts(const std::vector<std::string> &fileNames) {
+void FontHandler::indexOutlineFonts(const std::vector<std::string> &fileNames,
+                                    const std::map<std::string, std::pair<long, long long>> &listed) {
     struct Face { std::string path, family, style; bool bold, italic, setsText; std::vector<int> strikes; int fontClass; };
     std::vector<Face> faces;
+    int64_t r0 = esp_timer_get_time();
     std::map<std::string, FontIndexEntry> cached = readFontIndex(), index;
+    int64_t r1 = esp_timer_get_time(), statUs = 0;
     int described = 0;   // font files opened, being new, changed, or not in a current index
     int done = 0;
     for (const auto &fileName : fileNames) {
@@ -798,16 +853,28 @@ void FontHandler::indexOutlineFonts(const std::vector<std::string> &fileNames) {
             Device::getInstance().notificationHandler->drawSplashProgress(10 * done++ / std::max<size_t>(1, fileNames.size()));
         Face face;
         face.path = "/sdcard/fonts/" + fileName;
-        struct stat st;
-        if (stat(face.path.c_str(), &st) != 0) continue;
+        long size;
+        long long mtime;
+        int64_t s0 = esp_timer_get_time();
+        auto found = listed.find(fileName);
+        if (found != listed.end()) {
+            size = found->second.first;
+            mtime = found->second.second;
+        } else {
+            struct stat st;
+            if (stat(face.path.c_str(), &st) != 0) continue;
+            size = st.st_size;
+            mtime = st.st_mtime;
+        }
+        statUs += esp_timer_get_time() - s0;
         FontIndexEntry entry;
         auto known = cached.find(fileName);
-        if (known != cached.end() && known->second.size == (long)st.st_size && known->second.mtime == (long long)st.st_mtime) {
+        if (known != cached.end() && known->second.size == size && known->second.mtime == mtime) {
             entry = known->second;
         } else {
             described++;
-            entry.size = st.st_size;
-            entry.mtime = st.st_mtime;
+            entry.size = size;
+            entry.mtime = mtime;
             entry.usable = OutlineFont::describe(face.path, entry.family, entry.style, entry.bold, entry.italic,
                                                  entry.setsText, entry.strikes, entry.fontClass);
         }
@@ -824,13 +891,7 @@ void FontHandler::indexOutlineFonts(const std::vector<std::string> &fileNames) {
         face.strikes = entry.strikes;
         face.fontClass = entry.fontClass;
         if (face.family.rfind("Unifont", 0) == 0) {
-            if (fallbacks.empty()) openEmbeddedFallbacks();
-            auto fallback = std::make_unique<OutlineFont>();
-            // Unifont is read from the card as needed; the files are too large to keep in memory.
-            if (fallback->openFile(face.path) && fallback->setPixelSize(UNIFONT_PIXELS)) {
-                fallbacks.insert(fallbacks.end() - embeddedFallbacks, std::move(fallback));
-                ESP_LOGI(TAG, "Fallback font: %s", face.path.c_str());
-            }
+            cardFallbacks.push_back(face.path);   // opened when first needed (fallbackGlyph)
             continue;
         }
         if (!face.setsText) {
@@ -840,21 +901,30 @@ void FontHandler::indexOutlineFonts(const std::vector<std::string> &fileNames) {
         faces.push_back(face);
     }
     ESP_LOGI(TAG, "Font files: %d described, %d from the font index", described, (int)index.size() - described);
+    snprintf(outlineTimings, sizeof outlineTimings, "index read %lld ms, sizes %lld ms, %d described",
+             (long long)((r1 - r0) / 1000), (long long)(statUs / 1000), described);
     bool changed = index.size() != cached.size();
     for (const auto &[name, entry] : index) {
         auto known = cached.find(name);
         changed |= known == cached.end() || known->second.size != entry.size || known->second.mtime != entry.mtime;
     }
     if (changed) writeFontIndex(index);
+    // Each family's faces, and the names listed, looked up rather than searched for: searching
+    // every face for each took time growing with the square of the fonts (thousands, for some).
+    std::unordered_map<std::string, std::vector<const Face *>> byFamily;
+    for (const auto &face : faces) byFamily[face.family].push_back(&face);
+    std::unordered_set<std::string> named;
+    for (const auto &fam : families) named.insert(fam.name);
     for (const auto &face : faces) {
         int style = face.bold + 2 * face.italic;
-        bool hasRegular = std::any_of(faces.begin(), faces.end(), [&](const Face &other) {
-            return other.family == face.family && !other.bold && !other.italic;
+        const auto &relatives = byFamily[face.family];
+        bool hasRegular = std::any_of(relatives.begin(), relatives.end(), [](const Face *other) {
+            return !other->bold && !other->italic;
         });
         if (style != 0 && hasRegular) continue; // served through the family's regular face
         fontFamily fam;
         fam.name = style == 0 ? face.family : face.family + " " + face.style;
-        if (std::any_of(families.begin(), families.end(), [&](const fontFamily &other) { return other.name == fam.name; })) {
+        if (!named.insert(fam.name).second) {
             ESP_LOGW(TAG, "Not listing %s: %s is already listed", face.path.c_str(), fam.name.c_str());
             continue;
         }
@@ -862,15 +932,14 @@ void FontHandler::indexOutlineFonts(const std::vector<std::string> &fileNames) {
         fam.stylePaths[style] = face.path; // a face without its regular one serves its own style too
         fam.fontName = face.family;
         if (style == 0) {
-            for (const auto &other : faces)
-                if (other.family == face.family) fam.stylePaths[other.bold + 2 * other.italic] = other.path;
+            for (const Face *other : relatives) fam.stylePaths[other->bold + 2 * other->italic] = other->path;
         }
         fam.strikes = face.strikes;
         fam.fontClass = face.fontClass;
         std::sort(fam.strikes.begin(), fam.strikes.end());
         families.push_back(fam);
         static const char *const classes[] = {"serif", "sans serif", "monospace"};
-        printf("Indexed font: %s (%s), %s\n", fam.name.c_str(), face.path.c_str(), classes[fam.fontClass]);
+        ESP_LOGD(TAG, "Indexed font: %s (%s), %s", fam.name.c_str(), face.path.c_str(), classes[fam.fontClass]);
     }
 }
 

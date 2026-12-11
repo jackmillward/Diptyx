@@ -17,6 +17,9 @@ extern "C" {
 
 class FontHandler {
 public:
+    // Where indexing the fonts at startup spent its time, for the console's "status".
+    char indexTimings[200] = "";
+    char outlineTimings[100] = "";
 
     // The book font in use is a family's faces at one size.
     struct font {
@@ -168,7 +171,9 @@ private:
     } lastFace;
     OutlineFont &chooseTextFace(const TextStyle &style, bool &realBold, bool &realItalic, int &drawScale);
     void openEmbeddedFallbacks();
-    void indexOutlineFonts(const std::vector<std::string> &fileNames);
+    // Each file's size and time come from listing the folder (stats, by name, when unknown).
+    void indexOutlineFonts(const std::vector<std::string> &fileNames,
+                           const std::map<std::string, std::pair<long, long long>> &listed = {});
     void addBuiltinFamily();
     void addBuiltinSerif();  // Vera Serif, unless the card has it
     struct UiFont {
@@ -203,6 +208,9 @@ private:
     OutlineFont *sizedFace(OutlineFont &base, std::map<std::pair<int, int>, std::unique_ptr<OutlineFont>> &sized, int style, int pixels);
     std::vector<std::unique_ptr<OutlineFont>> fallbacks; // tried in order
     size_t embeddedFallbacks = 0; // the built-in subsets, last in the chain
+    // The card's Unifont files, opened only when a character is in no font opened yet: they
+    // took 0.3 s of every start, for characters few books have.
+    std::vector<std::string> cardFallbacks;
 };
 
 
