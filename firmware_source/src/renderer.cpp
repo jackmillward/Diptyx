@@ -941,6 +941,8 @@ void Renderer::drawStandbyBand(const std::string &message, int &width, int &heig
     width = EPD_HEIGHT;
     height = lineHeight + 2 * pad;
     drawRectangle(0, 0, width, height, false);
+    // A rule along its top, as the notices' bands have, setting it apart from the page.
+    drawRectangle(2 * GLYPH_WIDTH, height - 1, width - 4 * GLYPH_WIDTH, 1, true);
     drawUiText((width - uiTextWidth(message, true, pixels)) / 2, height - pad - ascender, message, pixels, true);
 }
 

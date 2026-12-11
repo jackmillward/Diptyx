@@ -4,6 +4,7 @@
 #include "cJSON.h"
 #include "esp_log.h"
 #include "device.h"
+#include "frame.h"
 #include <algorithm>
 #include <time.h>
 #include "wifi.h"
@@ -855,6 +856,15 @@ void Device::displayOffScreen(std::string message)
         renderer->epd.DisplayPicture(true,renderer->framebuffer);
     }
     else { // Idle screen 3: a standby band at the bottom of the left page
+        // Over what the left panel shows, whatever drew it: the renderer's buffer may be
+        // none of the pages (nullptr after a start into the menus).
+        static unsigned char *page = (unsigned char *)heap_caps_malloc(FRAME_BYTES, MALLOC_CAP_SPIRAM);
+        renderer->epd.finishRefresh();
+        const unsigned char *shown = renderer->epd.shown(true);
+        if (!page) return;
+        if (shown) memcpy(page, shown, FRAME_BYTES);
+        else memset(page, 0, FRAME_BYTES);
+        renderer->framebuffer = page;
         int width, height;
         renderer->drawStandbyBand(message, width, height);
         renderer->drawScreenPartial(true,0,0,width,height);
