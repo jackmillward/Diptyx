@@ -306,6 +306,36 @@ def status(port, timeout=2.0):
     return None
 
 
+def ask(port, line, prefix, timeout=4.0, tries=2):
+    """Send a console line and return the first line of the answer starting with prefix (its
+    rest), or None if nothing answers. The line is sent again once (tries), as the first line
+    after opening is sometimes lost: only for commands that may safely run twice."""
+    try:
+        s = serial.Serial()
+        s.port, s.baudrate, s.timeout = port, 115200, 0.2
+        s.open()
+    except (OSError, serial.SerialException):
+        return None
+    try:
+        time.sleep(0.3)
+        s.read(1 << 20)  # the log so far
+        for attempt in range(tries):
+            s.write(f"{line}\n".encode())
+            s.flush()
+            out = b""
+            deadline = time.monotonic() + timeout / tries
+            while time.monotonic() < deadline:
+                out += s.read(4096)
+                for answer in out.decode("utf-8", "replace").splitlines():
+                    if answer.startswith(prefix):
+                        return answer[len(prefix):]
+    except (OSError, serial.SerialException):
+        pass
+    finally:
+        s.close()
+    return None
+
+
 def screen(port, timeout=15.0):
     """What the screen shows, from the firmware's "screen" line, as a dictionary: mode (menu,
     reading, book menu, transfer, manual, question, or starting), with a menu's title,

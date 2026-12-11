@@ -80,8 +80,8 @@ static volatile bool consoleStandbyRequested = false;
 // "gray redraw": the main loop redraws what the panels show with a full gray update.
 static volatile bool grayRedrawRequested = false;
 // "graytest": the main loop draws the gray calibration page, with a full update or, with
-// "graytest turn", as a turn from white. "reopen": it draws the book's spread again, as after a
-// setting changes.
+// "graytest turn", as a turn from white. "reopen": it draws the book's spread, the menu, or the
+// note again, as after a setting changes or to put a test page away.
 static volatile bool grayTestRequested = false, grayTestTurn = false, reopenRequested = false;
 // The test cells' percentages of white, light gray's ten then dark gray's ("graytest P...").
 static int grayTestPercents[20] = {20, 25, 30, 35, 40, 45, 50, 55, 60, 65, 2, 4, 6, 8, 10, 12, 15, 18, 22, 26};
@@ -144,6 +144,8 @@ static void drawStripeTest(Renderer *renderer, unsigned char *page, int a, int b
         }
 }
 static volatile bool stripeTestRequested = false;
+// The console changed the panel tuning, for the main loop to save.
+static volatile bool panelSaveRequested = false;
 
 // "refresh library": as Device settings' "Refresh library", a restart that reads every book again
 static volatile bool consoleRefreshRequested = false;
@@ -1260,7 +1262,13 @@ void main_task(void *param) {
         if (reopenRequested) {
             reopenRequested = false;
             if (device.state == Device::State::Reading && reader->book) reader->openPage();
+            else if (device.state == Device::State::Menu) menuHandler->drawMenu();
+            else if (device.state == Device::State::Notes) NoteEditor::instance().redraw();
             printf("reopen: done\n");
+        }
+        if (panelSaveRequested) {
+            panelSaveRequested = false;
+            device.saveSettings();
         }
         if (grayRedrawRequested) {
             grayRedrawRequested = false;
@@ -2014,60 +2022,48 @@ static void cdcReceived(int itf, cdcacm_event_t *event)
                 consoleRefreshRequested = true;
                 continue;
             }
-            // "grayfull L1 D1 L2 D2": the full update's gray frames (Epd::GrayTiming::full).
+            // "panel": the panel tuning (Epd::panelSettings), one line of NAME=VALUE/DEFAULT;
+            // "panel NAME=VALUE..." sets and saves them, and "panel reset" puts back the
+            // defaults. Frame rates are rounded down to the controller's steps of 10 Hz.
+            if(strncmp(line, "panel", 5) == 0 && (line[5] == 0 || line[5] == ' '))
             {
-                int v[4];
-                if(sscanf(line, "grayfull %d %d %d %d", &v[0], &v[1], &v[2], &v[3]) == 4)
-                {
-                    memcpy(renderer->epd.grayTiming.full, v, sizeof v);
-                    printf("grayfull: light %d then %d, dark %d then %d\n", v[0], v[2], v[1], v[3]);
-                    continue;
+                auto settings = renderer->epd.panelSettings();
+                const char *q = line + 5;
+                while (*q == ' ') q++;
+                std::string error;
+                if (strcmp(q, "reset") == 0) {
+                    for (auto &setting : settings) *setting.value = setting.byDefault;
+                    panelSaveRequested = true;
+                } else if (*q) {
+                    // Every pair is checked before any is set.
+                    std::vector<std::pair<int *, int>> changes;
+                    char name[32];
+                    int value, used;
+                    while (*q && error.empty()) {
+                        if (sscanf(q, "%31[^= ]=%d%n", name, &value, &used) != 2) { error = std::string("not NAME=VALUE: ") + q; break; }
+                        q += used;
+                        while (*q == ' ') q++;
+                        auto found = std::find_if(settings.begin(), settings.end(), [&](const Epd::PanelSetting &s) { return strcmp(s.name, name) == 0; });
+                        if (found == settings.end()) error = std::string("no setting ") + name;
+                        else if (value < found->low || value > found->high)
+                            error = std::string(name) + " runs from " + std::to_string(found->low) + " to " + std::to_string(found->high);
+                        else {
+                            if (strcmp(name, "fullHz") == 0 || strcmp(name, "turnHz") == 0) value = value / 10 * 10;
+                            changes.push_back({found->value, value});
+                        }
+                    }
+                    if (error.empty()) {
+                        for (auto &change : changes) *change.first = change.second;
+                        panelSaveRequested = true;
+                    }
                 }
-            }
-            // "grayflash N": the full update's flash, frames a phase.
-            {
-                int frames;
-                if(sscanf(line, "grayflash %d", &frames) == 1)
-                {
-                    renderer->epd.grayTiming.flash = frames;
-                    printf("grayflash: %d\n", frames);
-                    continue;
+                if (!error.empty()) printf("panel: error: %s\n", error.c_str());
+                else {
+                    std::string out = "panel:";
+                    for (auto &setting : settings)
+                        out += " " + std::string(setting.name) + "=" + std::to_string(*setting.value) + "/" + std::to_string(setting.byDefault);
+                    printf("%s\n", out.c_str());
                 }
-            }
-            // "grayhz N": the full update's frame rate, 50 to 100 by tens.
-            {
-                int hz;
-                if(sscanf(line, "grayhz %d", &hz) == 1)
-                {
-                    hz = std::max(50, std::min(100, hz / 10 * 10));
-                    renderer->epd.grayTiming.fullHz = hz;
-                    printf("grayhz: %d\n", hz);
-                    continue;
-                }
-            }
-            // "grayback LIGHT DARK": the turns' return frames, and "grayturns LIGHT DARK" their
-            // frames toward black.
-            {
-                int a, b;
-                Epd::GrayTiming &t = renderer->epd.grayTiming;
-                if(sscanf(line, "grayback %d %d", &a, &b) == 2)
-                {
-                    t.lightBack = a; t.darkBack = b;
-                    printf("grayback: light %d, dark %d\n", a, b);
-                    continue;
-                }
-                if(sscanf(line, "grayturns %d %d", &a, &b) == 2)
-                {
-                    t.light = a; t.dark = b;
-                    printf("grayturns: light %d, dark %d\n", a, b);
-                    continue;
-                }
-            }
-            // "grayturn 50|100": the turns' frame rate.
-            if(strcmp(line, "grayturn 50") == 0 || strcmp(line, "grayturn 100") == 0)
-            {
-                renderer->epd.grayTiming.fastTurns = line[9] == '1';
-                printf("grayturn: %s Hz\n", renderer->epd.grayTiming.fastTurns ? "100" : "50");
                 continue;
             }
             // "graytest [turn] [P...]": the calibration page, with the cells' twenty percentages.
@@ -2086,27 +2082,6 @@ static void cdcReceived(int itf, cdcacm_event_t *event)
             // "stripetest": the stripes and checks, white and black on the left page, the
             // grays on the right, with a full update.
             if(strcmp(line, "stripetest") == 0) { stripeTestRequested = true; continue; }
-            {
-                int light, dark;
-                if(sscanf(line, "grayreflect %d %d", &light, &dark) == 2)
-                {
-                    grayReflectance[0] = light;
-                    grayReflectance[1] = dark;
-                    printf("grayreflect: light %d, dark %d\n", light, dark);
-                    continue;
-                }
-            }
-            {
-                int gray, black;
-                if(sscanf(line, "grayclear %d %d", &gray, &black) == 2)
-                {
-                    Epd::GrayTiming &g = renderer->epd.grayTiming;
-                    g.clearGray = gray;
-                    g.clear = black;
-                    printf("grayclear: grays %d, black %d\n", gray, black);
-                    continue;
-                }
-            }
             if(strcmp(line, "graypictures entry") == 0 || strcmp(line, "graypictures exit") == 0)
             {
                 Reader::grayPictureEntry = line[14] == 'n';

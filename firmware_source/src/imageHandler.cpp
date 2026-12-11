@@ -8,6 +8,9 @@
 // tuned to give. As fine dither, which is what a picture is,
 // black pixels spread less than solid black, so these are the grays' worth in a picture
 // rather than their reflectance as large areas. The console's "grayreflect" changes them.
+// The grays' reflectances, in thousandths, that pictures are dithered to (the panel tuning's
+// ditherLight and ditherDark).
+extern const int GRAY_REFLECTANCE_DEFAULT[2] = {670, 330};
 int grayReflectance[2] = {670, 330};
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"

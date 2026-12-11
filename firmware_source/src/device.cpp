@@ -142,6 +142,13 @@ void Device::saveSettings() {
     cJSON_AddNumberToObject(device, "bookSortingMethod", static_cast<int> (deviceSettings.bookSortingMethod));
     cJSON_AddItemToObject(root, "deviceSettings", device);
 
+    // The panel tuning: only what differs from the firmware's defaults, so an untuned device
+    // follows the defaults of firmware to come.
+    cJSON *panel = cJSON_CreateObject();
+    for (const auto &setting : renderer->epd.panelSettings())
+        if (*setting.value != setting.byDefault) cJSON_AddNumberToObject(panel, setting.name, *setting.value);
+    cJSON_AddItemToObject(root, "panel", panel);
+
     
 
     char *jsonStr = cJSON_PrintUnformatted(root);
@@ -284,6 +291,13 @@ void Device::loadSettings() {
                 if ((j = cJSON_GetObjectItem(device, "bookSortingMethod")) && cJSON_IsNumber(j))
                     deviceSettings.bookSortingMethod = static_cast<BookSortingMethod> (j->valueint);
                 }
+
+            cJSON *panel = cJSON_GetObjectItem(root, "panel");
+            for (const auto &setting : renderer->epd.panelSettings()) {
+                cJSON *j = panel ? cJSON_GetObjectItem(panel, setting.name) : nullptr;
+                if (j && cJSON_IsNumber(j) && j->valueint >= setting.low && j->valueint <= setting.high)
+                    *setting.value = j->valueint;
+            }
 
             cJSON_Delete(root);
         } else {

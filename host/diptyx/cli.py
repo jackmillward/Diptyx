@@ -38,6 +38,7 @@ COMMANDS = {
     "mount": ("mount", "mount_main", "mount the card on a folder over USB, while the Diptyx is in use"),
     "install": ("install", "main", "install font and hyphenation collections on the card"),
     "capture": ("capture", "main", "save the screens as an image"),
+    "panel": ("panel", "main", "show or tune how the panels draw grays"),
     "log": ("log", "main", "print the firmware's log"),
     "dev": ("dev", "main", "developer commands: flash a build, press buttons, and more"),
 }

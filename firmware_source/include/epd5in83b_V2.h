@@ -1,6 +1,7 @@
 #ifndef EPD5IN83B_V2_H
 #define EPD5IN83B_V2_H
 
+#include <vector>
 #include "epdif.h"
 #include <functional>
 
@@ -68,7 +69,7 @@ public:
     // black, clearGray from either gray), then the pixels going to a gray from white. Black
     // takes 30 frames, as the full waveform's last phase does: at 20, thin strokes came out
     // faint in patches across the panel. The console sets them: grayturns, grayback,
-    // grayclear, grayturn, grayfull, grayflash, grayhz.
+    // "panel NAME=VALUE" (panelSettings).
     struct GrayTiming {
         // Turns' grays from white, at 100 Hz: light 6 frames toward black and dark 13, each
         // then 3 back toward white (lightBack, darkBack), gave 67% and 31% reflectance
@@ -88,8 +89,8 @@ public:
         // returns even the pixels out (pre-emphasis), where a single short pulse left the
         // grays grainy. At 100 Hz, {9, 10, 4, 4} gave 67% and 32% (graytest).
         int full[4] = {9, 10, 4, 4};
-        // Turns at 100 Hz, or 50 for twice the drive (console "grayturn 50|100").
-        bool fastTurns = true;
+        // The turns' frame rate, 50 to 100 Hz in the controller's steps of 10.
+        int turnHz = 100;
         int lightBack = 3, darkBack = 3;
         // A turn's clearing of the old grays (console "grayclear GRAY BLACK", black being
         // clear above), both grays for the same frames: the controller tells only three
@@ -97,6 +98,10 @@ public:
         // 20; 15 left no trace of the old text.
         int clearGray = 15;
     } grayTiming;
+    // The tuning as settings, by name (Device::saveSettings's "panel", the console's
+    // "panel"): each value, its default, and its range.
+    struct PanelSetting { const char *name; int *value; int byDefault, low, high; };
+    std::vector<PanelSetting> panelSettings();
     void displayGray(const unsigned char *left, const unsigned char *right, bool full);
     void runGray(const unsigned char *left, const unsigned char *right, bool full);
     // The frame a panel shows in gray (frame.h), or null when none has been drawn.

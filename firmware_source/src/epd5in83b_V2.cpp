@@ -255,9 +255,8 @@ void Epd::DeepSleep(bool isLeft) {
 
 
 
-// The panels' frame rates (PLL): 50 Hz and 100 Hz, and 10 Hz a step between.
+// The panels' frame rate (PLL): 0x07 is 50 Hz, and each step up adds 10 Hz, to 0x0C at 100 Hz.
 static const int NORMAL_PLL = 0x07;
-static const int FAST_PLL = 0x0C;
 
 void Epd::SetFullLUT(void) {
     // The full black-and-white tables, each a row of the controller's 42 bytes.
@@ -272,6 +271,33 @@ void Epd::SetFullLUT(void) {
 // The turns' initialization does not wait for the boosters to come up: the controller takes
 // commands and data meanwhile, and each pass waits for it before refreshing, so the 160 ms
 // of power-on overlap the first pass's sending.
+extern int grayReflectance[2];
+extern const int GRAY_REFLECTANCE_DEFAULT[2];
+
+std::vector<Epd::PanelSetting> Epd::panelSettings()
+{
+    static const GrayTiming d;
+    GrayTiming &t = grayTiming;
+    return {
+        {"fullHz", &t.fullHz, d.fullHz, 50, 100},
+        {"flash", &t.flash, d.flash, 1, 255},
+        {"fullLight", &t.full[0], d.full[0], 1, 255},
+        {"fullDark", &t.full[1], d.full[1], 1, 255},
+        {"fullLightBack", &t.full[2], d.full[2], 1, 255},
+        {"fullDarkBack", &t.full[3], d.full[3], 1, 255},
+        {"turnHz", &t.turnHz, d.turnHz, 50, 100},
+        {"turnLight", &t.light, d.light, 1, 255},
+        {"turnDark", &t.dark, d.dark, 1, 255},
+        {"turnLightBack", &t.lightBack, d.lightBack, 0, 255},
+        {"turnDarkBack", &t.darkBack, d.darkBack, 0, 255},
+        {"turnBlack", &t.black, d.black, 1, 255},
+        {"clearBlack", &t.clear, d.clear, 1, 255},
+        {"clearGray", &t.clearGray, d.clearGray, 1, 255},
+        {"ditherLight", &grayReflectance[0], GRAY_REFLECTANCE_DEFAULT[0], 0, 1000},
+        {"ditherDark", &grayReflectance[1], GRAY_REFLECTANCE_DEFAULT[1], 0, 1000},
+    };
+}
+
 void Epd::InitPartial(bool isLeft) {
     finishRefresh();
     activateDisplay(isLeft);
@@ -691,7 +717,7 @@ void Epd::runGray(const unsigned char *left, const unsigned char *right, bool fu
         for (bool isLeft : sides) {
             activateDisplay(isLeft);
             SendCommand(0x30);
-            SendData(grayTiming.fastTurns ? FAST_PLL : NORMAL_PLL);
+            SendData(NORMAL_PLL + (grayTiming.turnHz - 50) / 10);   // 10 Hz a step
         }
         // Pass 1, black and white together: pixels going black driven toward black, from
         // whatever level they were at, while pixels leaving black or a gray for white or a gray

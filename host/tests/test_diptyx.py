@@ -29,7 +29,7 @@ import struct
 import pytest
 
 import diptyx
-from diptyx import cli, console, files, flash, web
+from diptyx import cli, console, files, flash, panel, web
 
 HERE = pathlib.Path(__file__).resolve().parent.parent
 
@@ -50,6 +50,77 @@ def test_help_and_version(capsys):
 def test_man_page_names_this_version():
     header = next(l for l in (HERE / "diptyx.1").read_text().splitlines() if l.startswith(".TH"))
     assert f'"diptyx {diptyx.__version__}"' in header
+
+
+def test_panel_reads_the_firmware_line():
+    assert panel.parse("fullHz=100/100 turnDark=14/13") == [("fullHz", 100, 100), ("turnDark", 14, 13)]
+
+
+def test_every_panel_setting_is_documented():
+    page = (HERE / "diptyx.1").read_text()
+    for name in panel.SETTINGS:
+        assert f".B {name}" in page or f".BR {name}" in page, name
+
+
+class FakePanel:
+    """Grays that move a fixed percentage a frame from where the default frames leave them,
+    answering the console's panel and graytest lines."""
+
+    def __init__(self, offsets, per_frame=3.0):
+        self.values = {"fullLight": 9, "fullDark": 10, "turnLight": 6, "turnDark": 13,
+                       "ditherLight": 670, "ditherDark": 330}
+        self.defaults = dict(self.values)
+        self.offsets, self.per_frame = offsets, per_frame
+        self.drawn = None
+
+    def ask(self, port, line, prefix, timeout=4.0, tries=2):
+        if line.startswith("graytest"):
+            self.drawn = "turn" if " turn " in line else "full"
+            return ""
+        if line.startswith("panel "):
+            for pair in line.split()[1:]:
+                name, value = pair.split("=")
+                self.values[name] = int(value)
+        return " ".join(f"{k}={v}/{self.defaults[k]}" for k, v in self.values.items())
+
+    def gray(self, gray):
+        kind = self.drawn
+        name, direction = panel.KNOBS[kind][gray]
+        moved = (self.values[name] - self.defaults[name]) * self.per_frame * direction
+        return panel.TARGETS[gray] + self.offsets[kind, gray] + moved
+
+    def answer(self, prompt):
+        gray = "light" if "light" in prompt else "dark"
+        cells = panel.CELLS[:10] if gray == "light" else panel.CELLS[10:]
+        level = self.gray(gray)
+        if level < min(cells):
+            return "<"
+        if level > max(cells):
+            return ">"
+        return str(min(cells, key=lambda c: abs(c - level)))
+
+
+def test_panel_calibration_reaches_the_targets(monkeypatch, capsys):
+    fake = FakePanel({("full", "light"): 6, ("full", "dark"): -5, ("turn", "light"): -4, ("turn", "dark"): 9})
+    monkeypatch.setattr(console, "ask", fake.ask)
+    monkeypatch.setattr(console, "send_line", lambda port, line: None)
+    monkeypatch.setattr("builtins.input", fake.answer)
+    assert panel.calibrate("port", ("full", "turn"), panel.parse(fake.ask(None, "panel", ""))) == 0
+    for kind in ("full", "turn"):
+        fake.drawn = kind
+        for gray in ("light", "dark"):
+            assert abs(fake.gray(gray) - panel.TARGETS[gray]) <= panel.CLOSE + 1, (kind, gray)
+    assert 640 <= fake.values["ditherLight"] <= 700 and 300 <= fake.values["ditherDark"] <= 360
+
+
+def test_panel_calibration_stopped_puts_settings_back(monkeypatch):
+    fake = FakePanel({("full", "light"): 6, ("full", "dark"): -5, ("turn", "light"): 0, ("turn", "dark"): 0})
+    answers = iter(["76", "26", "q"])
+    monkeypatch.setattr(console, "ask", fake.ask)
+    monkeypatch.setattr(console, "send_line", lambda port, line: None)
+    monkeypatch.setattr("builtins.input", lambda prompt: next(answers))
+    assert panel.calibrate("port", ("full",), panel.parse(fake.ask(None, "panel", ""))) == 1
+    assert fake.values == fake.defaults
 
 
 def app_image(version, project="ereader"):
