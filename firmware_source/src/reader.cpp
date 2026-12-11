@@ -537,24 +537,34 @@ void Reader::downButtonAction()
 
 }
 
+// A page button turns a page; pressed twice quickly (Device settings' "Double press"), it
+// moves to the next chapter, or back to the start of this one (the one before, from its
+// start), from the page the first press turned from. Page Up and Page Down on a keyboard
+// jump from where the reader is.
+void Reader::turnPage(bool forward)
+{
+    Device &device = Device::getInstance();
+    if(device.doubleTapDetected)
+    {
+        if(!device.pageKey && turnedFrom >= 0) book->currentPage = turnedFrom;
+        device.clearDoubleTap();
+        turnedFrom = -1;
+        if(forward) nextChapter();
+        else prevChapter();
+        return;
+    }
+    turnedFrom = book->currentPage;
+    if(forward) nextPage();
+    else prevPage();
+    device.clearDoubleTap();
+    device.monitorDoubleTap(forward ? PAGE_RIGHT_BUTTON : PAGE_LEFT_BUTTON);
+}
+
 void Reader::leftPageAction()
 {
     if(state==State::Reading)
     {
-        int pressTimer = 0;
-        while(!gpio_get_level(PAGE_LEFT_BUTTON))
-        {
-            vTaskDelay(pdMS_TO_TICKS(10));
-            pressTimer += 10;
-            if(pressTimer>500)
-            {
-                prevChapter();
-                return;
-            }
-        }
-        //Device::buzz();
-        prevPage();
-        //Device::getInstance().bookHandler->saveBook(book);
+        turnPage(false);
     }
     else if(state==State::BookMarkMenu)
     {
@@ -571,20 +581,7 @@ void Reader::rightPageAction()
 {
     if(state==State::Reading)
     {
-        int pressTimer = 0;
-        while(!gpio_get_level(PAGE_RIGHT_BUTTON))
-        {
-            vTaskDelay(pdMS_TO_TICKS(10));
-            pressTimer += 10;
-            if(pressTimer>500)
-            {
-                nextChapter();
-                return;
-            }
-        }
-        //Device::buzz();
-        nextPage();
-        //Device::getInstance().bookHandler->saveBook(book);
+        turnPage(true);
     }
     else if(state==State::BookMarkMenu)
     {

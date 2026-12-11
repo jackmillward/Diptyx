@@ -37,7 +37,7 @@ class BookMarkMenuHandler
         };
 
         // ✕ (selected as the bar opens) returns to the book; \uE000 is the dog-ear a bookmarked
-        // page shows. The chapters are a long press of a page button away, so
+        // page shows. The chapters are a double press of a page button away, so
         // they are not here. Contents is a press to the right of ✕, and Settings, at the far
         // end, a press to the left, as the bar wraps around; Add is last of the bookmark pair,
         // as Down adds a bookmark while reading. Each label is its icon and word (label()), the icon alone when

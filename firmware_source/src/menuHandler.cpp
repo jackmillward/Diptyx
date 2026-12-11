@@ -154,7 +154,7 @@ MenuHandler::MenuHandler(Renderer *renderer)
      auto sunlightFullRefreshBox = std::make_shared<ValueElement>(renderer, std::string("Sunlight mode full refresh"),std::string("Force full refresh in sunlight mode"),
     std::vector<int> {0,1}, std::vector<std::string> {std::string("Off"),std::string("On")},&(Device::getInstance().deviceSettings.sunlightFullRefresh));
 
-    auto doubleTapBox = std::make_shared<ValueElement>(renderer, std::string("Double press in menus"),std::string("Up or down twice jumps a page"),
+    auto doubleTapBox = std::make_shared<ValueElement>(renderer, std::string("Double press"),std::string("Twice quickly jumps a page or a chapter"),
     std::vector<int> {0,250,333,500}, std::vector<std::string> {std::string("Off"),std::string("1/4 s"),std::string("1/3 s"),std::string("1/2 s")},&(Device::getInstance().deviceSettings.doubleTapMs));
 
     auto standbyShutdownBox = std::make_shared<ValueElement>(renderer, std::string("Shutdown timer"),std::string("Shutdown after long standby"),

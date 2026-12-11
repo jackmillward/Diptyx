@@ -60,6 +60,8 @@ public:
     void prevChapter(void);
     void nextPage(void);
     void prevPage(void);
+    void turnPage(bool forward);
+    int turnedFrom = -1;   // the page a page button's last press turned from
     void openPage(void);
     // Draw the status line again, as for a change in its USB mark, into the spread shown and
     // those drawn ahead, updating only the right page's changed pixels.
