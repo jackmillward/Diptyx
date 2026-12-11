@@ -1399,6 +1399,16 @@ void main_task(void *param) {
             markInUse = Ninep::inUse();
             refreshStatusLine();
         }
+        // A computer mounting the card gives its time and time zone.
+        {
+            time_t seconds;
+            std::string zone;
+            if(Ninep::takeClock(seconds, zone))
+            {
+                Wifi::setClockFromComputer(seconds, zone);
+                refreshStatusLine();
+            }
+        }
 
         if(consoleRefreshRequested)
         {

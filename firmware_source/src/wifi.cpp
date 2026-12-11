@@ -55,6 +55,7 @@ static const char *NETWORKS_PATH = "/sdcard/book_data/wifi-networks.json";
 static bool started = false;
 static bool isConnected = false;
 static bool sntpStarted = false;
+static std::string lastClockSource;   // what last set the clock (Wifi::clockSource)
 // Whether the clock holds the real time, set by NTP since the device was last off. The RTC
 // keeps the time, and this mark, through every reset but a power-on (or a brownout); after
 // one, the time restored from NVS is only a lower bound, which later resets would keep too.
@@ -531,7 +532,33 @@ bool Wifi::setClock(int timeoutMs, std::string &server)
     char text[32];
     strftime(text, sizeof text, "%Y-%m-%d %H:%M:%S", gmtime(&now));
     ESP_LOGI(TAG, "The clock is set by %s: %s UTC", server.c_str(), text);
+    lastClockSource = server;
     return true;
+}
+
+std::string Wifi::clockSource()
+{
+    return lastClockSource;
+}
+
+void Wifi::setClockFromComputer(time_t seconds, const std::string &zone)
+{
+    struct timeval now = {seconds, 0};
+    settimeofday(&now, nullptr);
+    markClockKnown();
+    saveClock(seconds);
+    lastClockSource = "the computer";
+    if (!zone.empty()) {
+        nvs_handle_t nvs;
+        if (nvs_open(NVS_NAMESPACE, NVS_READWRITE, &nvs) == ESP_OK) {
+            nvs_set_str(nvs, "zone", zone.c_str());
+            nvs_commit(nvs);
+            nvs_close(nvs);
+        }
+    }
+    char text[32];
+    strftime(text, sizeof text, "%Y-%m-%d %H:%M:%S", gmtime(&seconds));
+    ESP_LOGI(TAG, "The clock is set by the computer: %s UTC%s%s", text, zone.empty() ? "" : ", time zone ", zone.c_str());
 }
 
 std::string Wifi::failure()

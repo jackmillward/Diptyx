@@ -876,7 +876,9 @@ void MenuHandler::finishTextEntry(TextEntry::Outcome outcome)
 std::string MenuHandler::clockLine()
 {
     if (!Device::getInstance().clockSet()) return "The clock is not set";
-    return wifiTimeServer.empty() ? "" : "Time set by " + wifiTimeServer;
+    std::string source = Wifi::clockSource();
+    if (source.empty()) source = wifiTimeServer;
+    return source.empty() ? "" : "Time set by " + source;
 }
 
 // While a menu spread across both pages shows the time, redraw the right page as the

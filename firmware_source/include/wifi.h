@@ -21,6 +21,7 @@
  */
 
 #pragma once
+#include <ctime>
 #include <stdint.h>
 #include <string>
 #include <vector>
@@ -78,6 +79,12 @@ namespace Wifi {
     // Whether the clock holds the real time (kept through the last reset, or set by NTP
     // since), not only the lower bound restoreClock gives after the device was off.
     bool clockKnown();
+    // Set the clock from a computer that mounted the card (Ninep::takeClock), marking it
+    // known as NTP does, with the computer's time zone rule, if it gave one, as the one
+    // Automatic uses (as a network's is).
+    void setClockFromComputer(time_t seconds, const std::string &zone);
+    // What last set the clock: an NTP server's name, or "the computer"; empty if nothing has.
+    std::string clockSource();
     // Why the last attempt to start the radio, scan, or join a network failed, short enough
     // for a menu line, such as "Wrong password for keithp"; empty once a join succeeds.
     std::string failure();

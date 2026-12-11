@@ -107,6 +107,25 @@ become
 and
 .BI uname= U : G\fR,\fP
 which name the owner to the firmware.
+.IP
+Unless an
+.B aname
+is given, the attach's
+.B aname
+tells the device the computer's time and time zone, as
+.BI aname=time= SECONDS ;tz= RULE\fR:\fP
+seconds since 1970, and the POSIX time zone rule that ends
+.I /etc/localtime
+(else
+.B $TZ
+when it is a rule).
+Its pairs are separated by
+.BR ; ,
+and their values are percent-encoded, so a rule's commas survive the mount's options;
+the firmware ignores keys it does not know.
+The device sets its clock from them, and takes the zone as the one its Automatic time
+zone uses.
+.IP
 Those meant for
 .B mount
 and systemd

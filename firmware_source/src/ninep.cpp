@@ -57,6 +57,7 @@
 #include "tusb.h"
 #include "device/usbd_pvt.h"
 
+static void readAname(const std::string &aname);
 static const char *TAG = "9P";
 static const char *ROOT = "/sdcard";
 static const uint8_t ITF_FILES_COMM = 2;     // the descriptor's second CDC function (main.cpp)
@@ -646,8 +647,9 @@ static void handle(In &in, Out &o, uint8_t type, uint16_t tag)
         fids[id] = f;
         struct stat st;
         describe(ROOT, st);
+        readAname(aname);
         isAttached = true;
-        Device::wake();   // the attach answers the USB question
+        Device::wake();   // the attach answers the USB question, and sets the clock
         ESP_LOGI(TAG, "attached as %s (%u)", uname.c_str(), (unsigned)uid);
         begin(o, type + 1, tag);
         o.qid(qidOf(ROOT, st));
@@ -1109,6 +1111,68 @@ void Ninep::start()
 }
 
 bool Ninep::attached() { return isAttached; }
+
+static portMUX_TYPE clockLock = portMUX_INITIALIZER_UNLOCKED;
+static bool clockOffered = false;
+static time_t offeredTime = 0;
+static std::string offeredZone;
+
+bool Ninep::takeClock(time_t &seconds, std::string &zone)
+{
+    portENTER_CRITICAL(&clockLock);
+    bool offered = clockOffered;
+    clockOffered = false;
+    portEXIT_CRITICAL(&clockLock);
+    if (!offered) return false;
+    // The 9P task writes these only before it sets clockOffered again, for the next attach.
+    seconds = offeredTime;
+    zone = offeredZone;
+    return true;
+}
+
+static int hexDigit(char c)
+{
+    return c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <= 'f' ? c - 'a' + 10 : c >= 'A' && c <= 'F' ? c - 'A' + 10 : -1;
+}
+
+// The aname's key=value pairs, separated by ";", each value percent-encoded (so a time zone
+// rule's commas survive the comma-separated mount options). Unknown keys are ignored.
+static void readAname(const std::string &aname)
+{
+    time_t seconds = 0;
+    std::string zone;
+    size_t at = 0;
+    while (at < aname.size()) {
+        size_t end = aname.find(';', at);
+        if (end == std::string::npos) end = aname.size();
+        std::string pair = aname.substr(at, end - at), key, value;
+        at = end + 1;
+        size_t equals = pair.find('=');
+        if (equals == std::string::npos) continue;
+        key = pair.substr(0, equals);
+        for (size_t i = equals + 1; i < pair.size(); i++) {
+            int high, low;
+            if (pair[i] == '%' && i + 2 < pair.size() + 0 && (high = hexDigit(pair[i + 1])) >= 0 && (low = hexDigit(pair[i + 2])) >= 0) {
+                value += (char)(high * 16 + low);
+                i += 2;
+            }
+            else value += pair[i];
+        }
+        if (key == "time") seconds = (time_t)strtoll(value.c_str(), nullptr, 10);
+        else if (key == "tz") zone = value;
+    }
+    // A time before 2026 is no computer's clock.
+    if (seconds < 1767225600) return;
+    portENTER_CRITICAL(&clockLock);
+    bool pending = clockOffered;
+    portEXIT_CRITICAL(&clockLock);
+    if (pending) return;   // the last not yet taken; this one is moments later
+    offeredTime = seconds;
+    offeredZone = zone;
+    portENTER_CRITICAL(&clockLock);
+    clockOffered = true;
+    portEXIT_CRITICAL(&clockLock);
+}
 bool Ninep::inUse() { return holdsFiles; }
 
 int64_t Ninep::lastRequest() { return lastRequestTime; }
