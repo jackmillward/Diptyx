@@ -80,7 +80,7 @@ ICONS = [
     (0x263C, "material", 0xE518, 0, 1.1, 0.36),   # ☼ sunlight mode
     (0x1F50C, "material", 0xE63C, 0, 1.1, 0.36),  # 🔌 on USB power
     (0xE1E0, "drawn", "usb_trident", 0),          # the USB trident: a computer is using the card (draw_usb_trident)
-    (0xE1A7, "material", 0xE1A7, 0, 1.1, 0.36),   # the Bluetooth rune: Bluetooth is running
+    (0xE1A7, "drawn", "bluetooth_rune", 0),       # the Bluetooth rune: Bluetooth is running (draw_bluetooth_rune)
     (0x2715, "material", 0xE5CD, 0, 1.1, 0.36),   # ✕ close: the in-book bar's return to the book
     (0xE000, "drawn", "dog_ear", 0),              # the dog-ear of a bookmarked page (draw_dog_ear)
     (0xE001, "drawn", "dog_ear_flap", 0),         # its flap alone, drawn on the page, whose edges are the bezel's
@@ -100,7 +100,7 @@ ICONS = [
 SYMMETRY = {
     0x2190: "y", 0x2192: "y", 0x2191: "x", 0x2193: "x",
     0x276C: "y", 0x276D: "y", 0x2303: "x", 0x2304: "x", 0x25BC: "x",
-    0x2764: "x", 0x263C: "xyds", 0x1F50C: "x", 0x2715: "xyd", 0x2212: "xy", 0x2699: "xys",
+    0x2764: "x", 0x263C: "xyds", 0xE1A7: "y", 0x1F50C: "x", 0x2715: "xyd", 0x2212: "xy", 0x2699: "xys",
 }
 
 ICON_SOURCES = ("DejaVu Sans (Bitstream Vera license, DejaVu changes public domain); "
@@ -576,6 +576,121 @@ def mirrored_placement(indices, points, axis, low, high, on_curve):
         program += push(origin) + ["SRP0[ ]"] + push(i) + ["MDRP[00100]" if on_curve(i) else "MDRP[00000]"]
     return program
 
+# The Bluetooth rune, drawn as the mark is: one continuous line of even width, with miter
+# joins and projecting caps. It runs from the upper arm's end down through the middle to
+# the lower triangle's corner, to the stem's foot, up the stem, out to the upper triangle's
+# corner, and back down through the middle to the lower arm's end; both arms cross the stem
+# at its middle. It is laid out on the 14-pixel grid: a stroke a pixel wide, each point of
+# its centerline on a pixel's center, so the stem and the 45-degree strokes each cover a
+# pixel a row; triangles of three pixels a side, so each keeps a counter; and arms reaching
+# three pixels past the stem. Its middle, where the arms cross, is at "center" ems, the
+# middle of Vera's capitals, where the other icons are centered. Its hints lay it out so at
+# every size: the stroke, the triangles' side, and the arms' reach rounded to whole pixels
+# (the stroke at least one); the middle on a pixel's center and the stem on the grid; and
+# every point placed from the stem's top-left corner by its design's multiples of the
+# three, so the line stays even and the joins mitered.
+RUNE = dict(pixels=14, stroke=1.0, stem=4.5, center=0.36, d=3, arm=3, right=1.0)
+RUNE_STORAGE = {"d": 4, "a": 5, "s": 6}   # storage the rune's hints use for the three
+
+
+def draw_bluetooth_rune(pen, units):
+    import math
+    r = RUNE
+    unit = units / r["pixels"]
+    c, d, a, w = r["stem"], r["d"], r["arm"], r["stroke"]
+    top = r["center"] * r["pixels"] + 2 * d
+    # Each point symbolically: per axis, multiples of d, a, and the stroke from the stem's
+    # centerline (x) or top (y).
+    anchors = [((0, -1), (-2, 1)),    # the upper arm's end
+               ((1, 0), (-3, 0)),     # the lower triangle's corner
+               ((0, 0), (-4, 0)),     # the stem's foot
+               ((0, 0), (0, 0)),      # the stem's top
+               ((1, 0), (-1, 0)),     # the upper triangle's corner
+               ((0, -1), (-2, -1))]   # the lower arm's end
+    def value(axis, sym):
+        kd, ka, ks = sym
+        return (c if axis == 0 else top) + kd * d + ka * a + ks * w
+    def center(i):
+        (xd, xa), (yd, ya) = anchors[i]
+        return (c + xd * d + xa * a, top + yd * d + ya * a)
+    emitted = []   # (x symbol, y symbol) of each point, in order
+    def polygon(corners):
+        # corners: (anchor index, offset x, offset y in strokes)
+        pts = [(value(0, (anchors[i][0][0], anchors[i][0][1], ox)), value(1, (anchors[i][1][0], anchors[i][1][1], oy)))
+               for i, ox, oy in corners]
+        area = sum(pts[k][0] * pts[k - 1][1] - pts[k - 1][0] * pts[k][1] for k in range(len(pts)))
+        if area < 0:   # clockwise: TrueType fills to the right of the path
+            corners, pts = corners[::-1], pts[::-1]
+        pen.moveTo((round(pts[0][0] * unit), round(pts[0][1] * unit)))
+        for x, y in pts[1:]:
+            pen.lineTo((round(x * unit), round(y * unit)))
+        pen.closePath()
+        for i, ox, oy in corners:
+            emitted.append(((anchors[i][0][0], anchors[i][0][1], ox), (anchors[i][1][0], anchors[i][1][1], oy)))
+    def direction(i, j):
+        (x0, y0), (x1, y1) = center(i), center(j)
+        n = math.hypot(x1 - x0, y1 - y0)
+        return (x1 - x0) / n, (y1 - y0) / n
+    half = w / 2
+    last = len(anchors) - 2
+    # Each segment a rectangle, the first and last carried past their ends by half the
+    # stroke (projecting caps); each join filled out to its miter. The pieces overlap, and
+    # TrueType's nonzero fill joins them.
+    for i in range(last + 1):
+        ux, uy = direction(i, i + 1)
+        nx, ny = -uy * half, ux * half
+        sa = half if i == 0 else 0
+        sb = half if i == last else 0
+        polygon([(i, -ux * sa + nx, -uy * sa + ny), (i + 1, ux * sb + nx, uy * sb + ny),
+                 (i + 1, ux * sb - nx, uy * sb - ny), (i, -ux * sa - nx, -uy * sa - ny)])
+    for i in range(1, last + 1):
+        u1, u2 = direction(i - 1, i), direction(i, i + 1)
+        side = -1 if u1[0] * u2[1] - u1[1] * u2[0] > 0 else 1   # the turn's outer side
+        n1 = (-u1[1] * half * side, u1[0] * half * side)
+        n2 = (-u2[1] * half * side, u2[0] * half * side)
+        det = -u1[0] * u2[1] + u1[1] * u2[0]
+        t = (-(n2[0] - n1[0]) * u2[1] + (n2[1] - n1[1]) * u2[0]) / det
+        m = (n1[0] + u1[0] * t, n1[1] + u1[1] * t)
+        polygon([(i, 0, 0), (i, *n1), (i, *m), (i, *n2)])
+    advance = (1, 0, half * math.sqrt(2) + r["right"])
+    # Hints: d, a, and the stroke in pixels, rounded, stored; the stem's top-left corner
+    # rounded, x to the grid and y to a pixel's center (the top row's); every other point,
+    # and the advance, from it.
+    st = RUNE_STORAGE
+    # Dropout control without stubs: the miters at the stem's ends are slivers past the
+    # pixels' centers, which the font's dropout control (SCANTYPE 4, stubs kept) fills a
+    # pixel for, a row above and below the mark.
+    program = push(5) + ["SCANTYPE[ ]", "SVTCA[1]"]
+    for name, size in (("d", d), ("a", a), ("s", w)):
+        program += push(st[name]) + ["MPPEM[ ]"] + push(4096) + ["MUL[ ]"] + push(round(size * 64)) + ["MUL[ ]"]
+        program += push(r["pixels"] * 64) + ["DIV[ ]", "ROUND[00]"] + push(64) + ["MAX[ ]", "WS[ ]"]
+    corner = next(k for k, (sx, sy) in enumerate(emitted) if sx == (0, 0, -half) and sy == (0, 0, 0))
+    points = len(emitted)
+    def place(axis, ref, sym):
+        out = []
+        terms = [(sym[0] - ref[0], st["d"]), (sym[1] - ref[1], st["a"]), ((sym[2] - ref[2]) / w, st["s"])]
+        out += push(0)
+        for coef, slot in terms:
+            if abs(coef) > 1e-9:
+                out += push(round(coef * 64), slot) + ["RS[ ]", "MUL[ ]", "ADD[ ]"]
+        return out
+    for axis in (0, 1):
+        if axis == 0:   # the stem's left edge on the grid
+            program += ["SVTCA[1]", "RTG[ ]"] + push(corner) + ["MDAP[1]"]
+        else:           # the middle at a pixel's center, the stem's top two sides above it
+            program += ["SVTCA[0]", "RTHG[ ]"] + push(corner) + ["MPPEM[ ]"] + push(4096) + ["MUL[ ]"]
+            program += push(round(r["center"] * 64)) + ["MUL[ ]", "ROUND[00]", "RTG[ ]"]
+            program += push(128, st["d"]) + ["RS[ ]", "MUL[ ]", "ADD[ ]", "SCFS[ ]"]
+        ref = emitted[corner][axis]
+        for k, sym in enumerate(emitted):
+            if k == corner:
+                continue
+            program += push(corner) + ["SRP0[ ]"] + push(k) + place(axis, ref, sym[axis]) + ["MSIRP[0]"]
+        if axis == 0:   # the advance: the right phantom point
+            program += push(corner) + ["SRP0[ ]"] + push(points + 1) + place(0, ref, advance) + ["MSIRP[0]"]
+    return value(0, advance) * unit, program
+
+
 def draw_usb_trident(pen, units):
     import math
     t = TRIDENT
@@ -832,7 +947,7 @@ def build_icons(sources, output):
     maxp.maxSizeOfInstructions = max(len(g.program.getBytecode()) for g in glyphs.values()
                                      if hasattr(g, "program") and g.program)
     maxp.maxZones = 1
-    maxp.maxStorage = max(maxp.maxStorage, 4)   # strokes and sizes the drawn glyphs store
+    maxp.maxStorage = max(maxp.maxStorage, 8)   # strokes and sizes the drawn glyphs store
     font["head"].flags |= 1 << 3  # integer pixel sizes, as hinting expects
     # Dropout control at every size, so thin diagonals keep their pixels (more than 7 bytes,
     # which also keeps FreeType from autohinting the font in place of these hints).
