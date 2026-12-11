@@ -1950,6 +1950,8 @@ static void printStatus(void *param)
            up > 0 ? (int)(100 * sleepRecord.asleepUs / up) : 0, (unsigned)sleepRecord.taken,
            (unsigned)sleepRecord.keptByUsb, (unsigned)sleepRecord.keptByRepeat, (unsigned)sleepRecord.keptByWifi,
            (unsigned)sleepRecord.keptByPaginating, (unsigned)sleepRecord.keptByInput);
+    // The power-management locks now held, and by whom, to see what keeps the chip awake.
+    esp_pm_dump_locks(stdout);
     // Internal RAM, which Wi-Fi needs about 50 KB of (its receive buffers DMA-capable), and
     // the lowest it has been since boot
     printf("memory: internal %u free, largest %u, DMA largest %u, lowest %u; PSRAM %u free, largest %u\n",

@@ -1081,6 +1081,9 @@ bool NoteEditor::poll()
     // A held key repeats, as keyboards leave that to the computer. Every repeat due since the
     // last is applied before the page is drawn again, so the repeat rate is the key's, not the
     // display's: a held Backspace deletes as fast while the panel catches up.
+    // The keyboard's latest report decides whether the key is still down: a release lost on
+    // the way, or a connection dropped, stops the repeat too.
+    if (held.usage && !Bluetooth::keyHeld(held.page, held.usage)) held = {};
     if (held.usage && now - heldSince > REPEAT_DELAY_US && now - lastRepeat > REPEAT_US) {
         int64_t due = std::min<int64_t>((now - lastRepeat) / REPEAT_US, 30);
         lastRepeat += due * REPEAT_US;

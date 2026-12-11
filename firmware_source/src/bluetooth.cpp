@@ -255,6 +255,10 @@ static uint32_t bits(const uint8_t *data, size_t length, unsigned offset, unsign
 
 // An input report: the usages it holds pressed, compared with those it held before.
 static void (*eventHandler)(const Bluetooth::KeyEvent &) = nullptr;
+// The keyboard page's keys the connected device's reports hold down now, a bit each, for
+// keyHeld.
+static portMUX_TYPE heldLock = portMUX_INITIALIZER_UNLOCKED;
+static uint32_t keysDown[8];
 
 void Bluetooth::setEventHandler(void (*handler)(const KeyEvent &event))
 {
@@ -353,6 +357,7 @@ static void inputReport(Peer &p, uint8_t id, const uint8_t *data, size_t length)
     }
     auto before = std::find_if(p.held.begin(), p.held.end(), [id](const Held &h) { return h.id == id; });
     if (before == p.held.end()) { p.held.push_back(Held()); before = p.held.end() - 1; before->id = id; }
+    const Held previous = *before;
     // The modifier keys are the keyboard page's usages E0 to E7, in order, as the report's bits.
     uint8_t modifiers = 0;
     for (int i = 0; i < now.count; i++)
@@ -361,21 +366,52 @@ static void inputReport(Peer &p, uint8_t id, const uint8_t *data, size_t length)
     // Every key going up or down is handed on, in the order the report changed them, to go
     // with the buttons into the device's input events; modifier keys too, so a tap of one
     // alone can be told from it held with another. Where each goes is the main loop's choice.
-    for (int i = 0; i < before->count; i++) {
-        uint32_t u = before->usages[i];
+    for (int i = 0; i < previous.count; i++) {
+        uint32_t u = previous.usages[i];
         if (now.holds(u)) continue;
         Bluetooth::KeyEvent event = {(uint16_t)(u >> 16), (uint16_t)u, modifiers, false};
         if (eventHandler) eventHandler(event);
     }
+    // The keys held, for keyHeld, read by the main loop as this host task changes them.
+    *before = now;
+    uint32_t down[8] = {};
+    for (const Held &h : p.held)
+        for (int i = 0; i < h.count; i++)
+            if ((h.usages[i] >> 16) == 7 && (h.usages[i] & 0xFFFF) < 256) down[(h.usages[i] & 0xFF) / 32] |= 1u << (h.usages[i] & 31);
+    portENTER_CRITICAL(&heldLock);
+    memcpy(keysDown, down, sizeof keysDown);
+    portEXIT_CRITICAL(&heldLock);
     for (int i = 0; i < now.count; i++) {
         uint32_t u = now.usages[i];
-        if (before->holds(u)) continue;
+        if (std::find(previous.usages, previous.usages + previous.count, u) != previous.usages + previous.count) continue;
         lastKeyAt = esp_timer_get_time();
         if (!modifier(u)) ESP_LOGI(TAG, "key down %02x:%04x", (unsigned)(u >> 16), (unsigned)(u & 0xFFFF));
         Bluetooth::KeyEvent event = {(uint16_t)(u >> 16), (uint16_t)u, modifiers, true};
         if (eventHandler) eventHandler(event);
     }
-    *before = now;
+}
+
+bool Bluetooth::keyHeld(uint16_t page, uint16_t usage)
+{
+    if (page != 7 || usage >= 256) return false;
+    portENTER_CRITICAL(&heldLock);
+    bool held = keysDown[usage / 32] & (1u << (usage & 31));
+    portEXIT_CRITICAL(&heldLock);
+    return held;
+}
+
+// A device gone lets go of its keys: their releases are handed on, or a key held as the
+// connection dropped would repeat for good.
+static void releaseAll(Peer &p)
+{
+    portENTER_CRITICAL(&heldLock);
+    memset(keysDown, 0, sizeof keysDown);
+    portEXIT_CRITICAL(&heldLock);
+    for (const Held &h : p.held)
+        for (int i = 0; i < h.count; i++) {
+            Bluetooth::KeyEvent event = {(uint16_t)(h.usages[i] >> 16), (uint16_t)h.usages[i], 0, false};
+            if (eventHandler) eventHandler(event);
+        }
 }
 
 static void reconnectLater();
@@ -601,6 +637,7 @@ static int connectionEvent(struct ble_gap_event *event, void *)
         return 0;
     case BLE_GAP_EVENT_DISCONNECT:
         ESP_LOGI(TAG, "disconnected: reason 0x%x", event->disconnect.reason);
+        releaseAll(peer);
         peer = Peer();
         changeCount++;
         reconnectLater();
