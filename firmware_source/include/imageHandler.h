@@ -46,6 +46,13 @@ public:
     bool zipOwned = false;
 
     bool cover = false;  // a book's cover, drawn to fill the page (decodeToPage)
+    // Pictures dithered lately, kept in PSRAM by book, picture, size, and the panel's picture
+    // settings: a spread laid out again (the one before, or one a press stopped) found its
+    // pictures decoded, resized, and dithered again, 0.3 to 0.6 s each on the device.
+    // takeDithered fills imageData from the cache if it holds this picture at this size;
+    // keepDithered adds it once it is dithered.
+    bool takeDithered(int width, int height, bool page);
+    void keepDithered(int width, int height, bool page);
     const std::string &path() const { return imagePath; }
     const std::string &base() const { return basePath; }
 private:

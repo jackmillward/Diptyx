@@ -460,9 +460,12 @@ void ContentParser::parseImage(Image& image, Style& style,bool draw)
     if(draw)
     {
         // The decoders scale from the image's own size, which prepare() left in it.
-        if (image.cover) image.decodeToPage(style.width, style.height);
-        else image.decodeAndScale(style.width,style.height);
-        image.floydSteinbergDither();
+        if (!image.takeDithered(style.width, style.height, image.cover)) {
+            if (image.cover) image.decodeToPage(style.width, style.height);
+            else image.decodeAndScale(style.width,style.height);
+            image.floydSteinbergDither();
+            image.keepDithered(style.width, style.height, image.cover);
+        }
         renderer->drawImage(image,x,y);
     }
     else
@@ -490,9 +493,12 @@ void ContentParser::parseOverflowedImage(Style style,bool draw)
         }
         shapeFloat(style, floats.back());
         if (draw) {
-            image.prepare();
-            image.decodeAndScale(w, h);
-            image.floydSteinbergDither();
+            if (!image.takeDithered(w, h, false)) {
+                image.prepare();
+                image.decodeAndScale(w, h);
+                image.floydSteinbergDither();
+                image.keepDithered(w, h, false);
+            }
             renderer->drawImage(image, x + style.ownLeft, y + style.marginTop);
         }
         this->imageOverflowBuffer = nullptr;
@@ -504,10 +510,13 @@ void ContentParser::parseOverflowedImage(Style style,bool draw)
     currentLine += h/fontHeight+1;
     if(draw)
     {
-        image.prepare();
-        if (image.cover) image.decodeToPage(style.width, style.height);
-        else image.decodeAndScale(style.width,style.height);
-        image.floydSteinbergDither();
+        if (!image.takeDithered(style.width, style.height, image.cover)) {
+            image.prepare();
+            if (image.cover) image.decodeToPage(style.width, style.height);
+            else image.decodeAndScale(style.width,style.height);
+            image.floydSteinbergDither();
+            image.keepDithered(style.width, style.height, image.cover);
+        }
         renderer->drawImage(image,x,y);
     }
     this->imageOverflowBuffer= nullptr;
@@ -951,8 +960,11 @@ void ContentParser::parseFloatImage(Image &image, Style &style, bool draw)
     style.width = w;
     style.height = h;
     if (draw && w > 0 && h > 0) {
-        image.decodeAndScale(w, h);
-        image.floydSteinbergDither();
+        if (!image.takeDithered(w, h, false)) {
+            image.decodeAndScale(w, h);
+            image.floydSteinbergDither();
+            image.keepDithered(w, h, false);
+        }
         renderer->drawImage(image, x + style.ownLeft, y + style.marginTop);
     } else {
         image.imageWidth = w;

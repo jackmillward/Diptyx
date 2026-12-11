@@ -1279,6 +1279,66 @@ void Image::floydSteinbergDither() {
     ESP_LOGI(TAG, "timestamp 011 %d %d",1,esp_timer_get_time());
 }
 
+namespace {
+struct DitheredPicture {
+    std::string key;
+    std::vector<uint8_t> data;
+    int width, height;
+    uint32_t used;
+};
+std::vector<DitheredPicture> ditheredPictures;
+uint32_t ditheredUse = 0;
+// At most this much, and only while PSRAM keeps this much free besides; least recently used
+// first out.
+const size_t DITHERED_BYTES = 1536 * 1024, DITHERED_SPARE = 2048 * 1024;
+
+std::string ditheredKey(const std::string &book, const std::string &picture, int width, int height, bool page)
+{
+    char settings[64];
+    snprintf(settings, sizeof settings, "|%d|%d|%d|%d|%d|%d|%d", width, height, (int)page, pictureExponent, pictureDeadZone,
+             grayReflectance[0], grayReflectance[1]);
+    return book + "|" + picture + settings;
+}
+} // namespace
+
+bool Image::takeDithered(int width, int height, bool page)
+{
+    std::string key = ditheredKey(basePath, imagePath, width, height, page);
+    for (auto &picture : ditheredPictures)
+        if (picture.key == key) {
+            // Copying it needs a block that large, as keeping it did.
+            if (heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM) < picture.data.size() + DITHERED_SPARE / 4) return false;
+            imageData = picture.data;
+            imageWidth = picture.width;
+            imageHeight = picture.height;
+            picture.used = ++ditheredUse;
+            return true;
+        }
+    return false;
+}
+
+void Image::keepDithered(int width, int height, bool page)
+{
+    size_t bytes = imageData.size();
+    if (!bytes || bytes > DITHERED_BYTES) return;
+    size_t held = 0;
+    for (auto &picture : ditheredPictures) held += picture.data.size();
+    while (!ditheredPictures.empty() &&
+           (held + bytes > DITHERED_BYTES || heap_caps_get_free_size(MALLOC_CAP_SPIRAM) < DITHERED_SPARE + bytes)) {
+        auto oldest = std::min_element(ditheredPictures.begin(), ditheredPictures.end(),
+                                       [](const DitheredPicture &a, const DitheredPicture &b) { return a.used < b.used; });
+        held -= oldest->data.size();
+        ditheredPictures.erase(oldest);
+    }
+    if (heap_caps_get_free_size(MALLOC_CAP_SPIRAM) < DITHERED_SPARE + bytes) return;
+    // The copy needs one block that large, and PSRAM can have room in all but no such block
+    // after a chapter of pictures: a failed allocation aborts (no C++ exceptions), so the
+    // picture is not kept unless the largest free block holds it with room to spare. Found
+    // turning back to Pride and Prejudice's page-high Chapter I picture.
+    if (heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM) < bytes + DITHERED_SPARE / 4) return;
+    ditheredPictures.push_back({ditheredKey(basePath, imagePath, width, height, page), imageData, imageWidth, imageHeight, ++ditheredUse});
+}
+
 Image::~Image()
 {
     if(zipOwned && zip!=nullptr)
