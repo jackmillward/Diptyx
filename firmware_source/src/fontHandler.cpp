@@ -673,7 +673,7 @@ void FontHandler::indexFonts() {
             listed[entry.name] = {(long)entry.size, (long long)entry.modified};
         }
 
-    std::vector<std::string> outlineFiles;
+    std::vector<std::string> outlineFiles, classFiles;
     struct dirent *entry;
     while (dir && (entry = readdir(dir)) != nullptr) names.push_back(entry->d_name);
     for (const std::string &fname : names) {
@@ -684,6 +684,7 @@ void FontHandler::indexFonts() {
         std::string ext = fname.size() > 4 ? fname.substr(fname.size() - 4) : "";
         for (char &c : ext) c = tolower(c);
         if (ext == ".ttf" || ext == ".otf" || ext == ".otb" || ext == ".pfb" || ext == ".pfa") outlineFiles.push_back(fname);
+        else if (fname.size() > 8 && strcasecmp(fname.c_str() + fname.size() - 8, ".classes") == 0) classFiles.push_back(fname);
         else if (fname.size() > 5 && fname.substr(fname.size() - 5) == ".yaff")
             ESP_LOGW(TAG, "%s: YAFF fonts are no longer read; convert them with convert_yaff_fonts.py", fname.c_str());
     }
@@ -698,6 +699,7 @@ void FontHandler::indexFonts() {
     addBuiltinFamily();
     addBuiltinSerif();
     findMonoFonts(outlineFiles);
+    applyClassFiles(fontsDir, classFiles);
     int64_t t3 = esp_timer_get_time();
 
     // A file named like an interface font replaces it.
@@ -741,6 +743,44 @@ void FontHandler::indexFonts() {
 }
 
 
+// A font collection may say what its families are, where the fonts themselves do not (many
+// leave their OS/2 classification empty), in a file ending .classes beside them: a line for
+// each family, its name (as the font names it), a tab, and serif, sans-serif, monospace,
+// cursive, fantasy, or symbol. Lines beginning # are comments. It overrides what the fonts
+// declare or the glyphs suggest.
+void FontHandler::applyClassFiles(const char *dir, const std::vector<std::string> &fileNames)
+{
+    static const struct { const char *name; int fontClass, kind; } classes[] = {
+        {"serif", OutlineFont::SERIF, OutlineFont::TEXT},
+        {"sans-serif", OutlineFont::SANS_SERIF, OutlineFont::TEXT},
+        {"monospace", OutlineFont::MONOSPACE, OutlineFont::TEXT},
+        {"cursive", -1, OutlineFont::CURSIVE},
+        {"fantasy", -1, OutlineFont::FANTASY},
+        {"symbol", -1, OutlineFont::SYMBOL},
+    };
+    std::unordered_map<std::string, fontFamily *> byName;
+    for (auto &fam : families) byName[fam.fontName.empty() ? fam.name : fam.fontName] = &fam;
+    for (const auto &fileName : fileNames) {
+        FILE *file = fopen((std::string(dir) + "/" + fileName).c_str(), "r");
+        if (!file) continue;
+        char line[256];
+        while (fgets(line, sizeof line, file)) {
+            line[strcspn(line, "\r\n")] = 0;
+            char *tab = strchr(line, '\t');
+            if (line[0] == '#' || !tab) continue;
+            *tab = 0;
+            auto found = byName.find(line);
+            if (found == byName.end()) continue;
+            for (const auto &c : classes)
+                if (strcasecmp(tab + 1, c.name) == 0) {
+                    if (c.fontClass >= 0) found->second->fontClass = c.fontClass;
+                    found->second->kind = c.kind;
+                }
+        }
+        fclose(file);
+    }
+}
+
 // Fonts are grouped into families by the family name in the font. The family is listed as
 // its regular face (neither bold nor italic, by the font's style), offered at each of the
 // point sizes above, or at its strikes' sizes if it is a bitmap font. Its other faces serve
@@ -758,7 +798,7 @@ void FontHandler::indexFonts() {
 // named the firmware build instead, so every update indexed the fonts again (5.5 s for 24
 // families).
 #define FONT_INDEX_MAGIC "DIPTYX-FONTS"
-#define FONT_INDEX_VERSION 2
+#define FONT_INDEX_VERSION 3   // 3: each file's Kind, and monospace as declared
 
 struct FontIndexEntry {
     long size = 0;
@@ -767,6 +807,7 @@ struct FontIndexEntry {
     std::string family, style;
     bool bold = false, italic = false, setsText = false;
     int fontClass = OutlineFont::SERIF;
+    int kind = OutlineFont::TEXT;
     std::vector<int> strikes;
 };
 
@@ -809,6 +850,7 @@ static std::map<std::string, FontIndexEntry> readFontIndex()
                 std::string strike;
                 while (std::getline(strikes, strike, ',')) if (!strike.empty()) entry.strikes.push_back(atoi(strike.c_str()));
             }
+            if (fields.size() > 11) entry.kind = atoi(fields[11].c_str());
         }
         index[fields[0]] = entry;
     }
@@ -825,9 +867,9 @@ static void writeFontIndex(const std::map<std::string, FontIndexEntry> &index)
     for (const auto &[name, entry] : index) {
         std::string strikes;
         for (int strike : entry.strikes) strikes += (strikes.empty() ? "" : ",") + std::to_string(strike);
-        ok = ok && fprintf(f, "%s\t%ld\t%lld\t%d\t%s\t%s\t%d\t%d\t%d\t%d\t%s\n", name.c_str(), entry.size, entry.mtime,
+        ok = ok && fprintf(f, "%s\t%ld\t%lld\t%d\t%s\t%s\t%d\t%d\t%d\t%d\t%s\t%d\n", name.c_str(), entry.size, entry.mtime,
                            entry.usable, entry.family.c_str(), entry.style.c_str(), entry.bold, entry.italic, entry.setsText,
-                           entry.fontClass, strikes.c_str()) > 0;
+                           entry.fontClass, strikes.c_str(), entry.kind) > 0;
     }
     ok = fclose(f) == 0 && ok;
     if (ok) {
@@ -840,7 +882,7 @@ static void writeFontIndex(const std::map<std::string, FontIndexEntry> &index)
 
 void FontHandler::indexOutlineFonts(const std::vector<std::string> &fileNames,
                                     const std::map<std::string, std::pair<long, long long>> &listed) {
-    struct Face { std::string path, family, style; bool bold, italic, setsText; std::vector<int> strikes; int fontClass; };
+    struct Face { std::string path, family, style; bool bold, italic, setsText; std::vector<int> strikes; int fontClass, kind; };
     std::vector<Face> faces;
     int64_t r0 = esp_timer_get_time();
     std::map<std::string, FontIndexEntry> cached = readFontIndex(), index;
@@ -876,7 +918,7 @@ void FontHandler::indexOutlineFonts(const std::vector<std::string> &fileNames,
             entry.size = size;
             entry.mtime = mtime;
             entry.usable = OutlineFont::describe(face.path, entry.family, entry.style, entry.bold, entry.italic,
-                                                 entry.setsText, entry.strikes, entry.fontClass);
+                                                 entry.setsText, entry.strikes, entry.fontClass, &entry.kind);
         }
         index[fileName] = entry;
         if (!entry.usable) {
@@ -890,6 +932,7 @@ void FontHandler::indexOutlineFonts(const std::vector<std::string> &fileNames,
         face.setsText = entry.setsText;
         face.strikes = entry.strikes;
         face.fontClass = entry.fontClass;
+        face.kind = entry.kind;
         if (face.family.rfind("Unifont", 0) == 0) {
             cardFallbacks.push_back(face.path);   // opened when first needed (fallbackGlyph)
             continue;
@@ -936,6 +979,7 @@ void FontHandler::indexOutlineFonts(const std::vector<std::string> &fileNames,
         }
         fam.strikes = face.strikes;
         fam.fontClass = face.fontClass;
+        fam.kind = face.kind;
         std::sort(fam.strikes.begin(), fam.strikes.end());
         families.push_back(fam);
         static const char *const classes[] = {"serif", "sans serif", "monospace"};

@@ -45,6 +45,15 @@ public:
         std::string stylePaths[4];  // its faces, indexed by bold + 2 * italic; none for Unifont
         std::vector<int> strikes;   // a bitmap family's sizes in pixels, ascending; empty if scalable
         int fontClass = OutlineFont::SERIF; // serif, sans serif, or monospace (OutlineFont::Class)
+        int kind = OutlineFont::TEXT;       // text, script, decorative, or symbol (OutlineFont::Kind)
+        // Whether it has its own regular, italic, bold, and bold italic faces, as a family one
+        // reads books in has; the font picker lists others further away.
+        bool complete() const
+        {
+            for (int style = 1; style < 4; style++)
+                if (stylePaths[style].empty() || stylePaths[style] == stylePaths[0]) return false;
+            return !stylePaths[0].empty();
+        }
         std::string fontName;       // the fonts' own family name, which CSS names it by
         // This returns the sizes the family offers, as pixels per em and tenths of a point.
         std::vector<std::pair<int, int>> sizes() const;
@@ -172,6 +181,7 @@ private:
     OutlineFont &chooseTextFace(const TextStyle &style, bool &realBold, bool &realItalic, int &drawScale);
     void openEmbeddedFallbacks();
     // Each file's size and time come from listing the folder (stats, by name, when unknown).
+    void applyClassFiles(const char *dir, const std::vector<std::string> &fileNames);
     void indexOutlineFonts(const std::vector<std::string> &fileNames,
                            const std::map<std::string, std::pair<long, long long>> &listed = {});
     void addBuiltinFamily();

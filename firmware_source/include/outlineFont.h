@@ -94,15 +94,21 @@ public:
 
     // A font's kind, as CSS's generic families name them.
     enum Class { SERIF, SANS_SERIF, MONOSPACE };
+    // What a face is for, for the font picker's groups: text, or display as a script, a
+    // decorative face, or symbols.
+    enum Kind { TEXT, CURSIVE, FANTASY, SYMBOL };
 
     // Read a font file's family and style without opening it for rendering. setsText says
     // whether its Unicode character map has characters beyond the symbol and icon blocks, as
     // text fonts do and icon fonts do not. strikes lists the pixel sizes of a bitmap-only
     // font (empty for a scalable one). fontClass is its Class: monospace when a space, an i,
     // and an M are as wide, otherwise serif or sans serif by the font's own classification,
-    // the shape of its capital I, or its name.
+    // the shape of its capital I, or its name. kind, when asked for, is its Kind: as the font
+    // declares it (OS/2's IBM family class, PANOSE's family kind), else, for an upright face,
+    // cursive when its glyphs say so (see kindOf), else text.
     static bool describe(const std::string &path, std::string &family, std::string &style,
-                         bool &bold, bool &italic, bool &setsText, std::vector<int> &strikes, int &fontClass);
+                         bool &bold, bool &italic, bool &setsText, std::vector<int> &strikes, int &fontClass,
+                         int *kind = nullptr);
 
 private:
     void clearCache();
