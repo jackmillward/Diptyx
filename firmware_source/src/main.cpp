@@ -66,6 +66,7 @@ static bool noticeShown = false;
 #include "esp_heap_trace.h"
 #include "esp_heap_caps.h"
 #include "esp_pm.h"
+#include "soc/gpio_reg.h"
 #ifdef CONFIG_HEAP_TASK_TRACKING
 #include "esp_heap_task_info.h"
 #endif
@@ -293,8 +294,10 @@ static void memoryCheckpoint(const char *where)
 // ends), and the main loop's passes that kept it awake because of USB, a key repeat, Wi-Fi,
 // or work in the background.
 static struct {
-    volatile uint32_t taken;
+    volatile uint32_t taken, byTimer, byGpio, byOther, rejected;
     volatile int64_t asleepUs;
+    volatile uint32_t gpioIn, gpioIn1;   // the pins' levels at the last wake by a pin
+    volatile uint32_t gpioStatus, gpioStatus1; // and their interrupt status then
     uint32_t keptByUsb, keptByRepeat, keptByWifi, keptByPaginating, keptByInput;
 } sleepRecord;
 // The chip light-sleeps by itself (ESP-IDF's power management, with FreeRTOS's tickless idle)
@@ -306,8 +309,21 @@ static esp_pm_lock_handle_t loopAwake;
 
 static IRAM_ATTR esp_err_t countLightSleep(int64_t sleptUs, void *)
 {
+    // Called after every try, including those that never slept (a wake source already
+    // pending, or the Bluetooth controller refusing): only a sleep that lasted counts.
+    if (sleptUs <= 0) { sleepRecord.rejected++; return ESP_OK; }
     sleepRecord.taken++;
     sleepRecord.asleepUs += sleptUs;
+    esp_sleep_wakeup_cause_t cause = esp_sleep_get_wakeup_cause();
+    if (cause == ESP_SLEEP_WAKEUP_TIMER) sleepRecord.byTimer++;
+    else if (cause == ESP_SLEEP_WAKEUP_GPIO) {
+        sleepRecord.byGpio++;
+        sleepRecord.gpioIn = REG_READ(GPIO_IN_REG);
+        sleepRecord.gpioIn1 = REG_READ(GPIO_IN1_REG);
+        sleepRecord.gpioStatus = REG_READ(GPIO_STATUS_REG);
+        sleepRecord.gpioStatus1 = REG_READ(GPIO_STATUS1_REG);
+    }
+    else sleepRecord.byOther++;
     return ESP_OK;
 }
 // Where a key goes, taken by the main loop in its place among the presses (Device::latchQueued):
@@ -1944,14 +1960,30 @@ static void printStatus(void *param)
            reason >= 0 && reason < (int)(sizeof resets / sizeof resets[0]) ? resets[reason] : "other",
            (unsigned)crashBoots, (unsigned)(appMainAt / 1000), step, (unsigned)startupCount, esp_app_get_description()->version);
     int64_t up = esp_timer_get_time();
-    printf("sleep: up %lld s, asleep %lld s (%d%%), %u light sleeps, "
+    printf("sleep: up %lld s, asleep %lld ms (%d%%), %u light sleeps (woken by timer %u, gpio %u, other %u, "
+           "%u tries that did not sleep; pins at the last gpio wake %08x %08x), "
            "passes kept awake by usb %u, repeat %u, wifi %u, paginating %u, input %u\n",
-           (long long)(up / 1000000), (long long)(sleepRecord.asleepUs / 1000000),
+           (long long)(up / 1000000), (long long)(sleepRecord.asleepUs / 1000),
            up > 0 ? (int)(100 * sleepRecord.asleepUs / up) : 0, (unsigned)sleepRecord.taken,
+           (unsigned)sleepRecord.byTimer, (unsigned)sleepRecord.byGpio, (unsigned)sleepRecord.byOther,
+           (unsigned)sleepRecord.rejected, (unsigned)sleepRecord.gpioIn, (unsigned)sleepRecord.gpioIn1,
            (unsigned)sleepRecord.keptByUsb, (unsigned)sleepRecord.keptByRepeat, (unsigned)sleepRecord.keptByWifi,
            (unsigned)sleepRecord.keptByPaginating, (unsigned)sleepRecord.keptByInput);
     // The power-management locks now held, and by whom, to see what keeps the chip awake.
     esp_pm_dump_locks(stdout);
+    // Every esp_timer and when it is next due (with CONFIG_ESP_TIMER_PROFILING, how often each
+    // has run, and with CONFIG_PM_PROFILING above, the time in each mode and lock).
+    esp_timer_dump(stdout);
+    // The pins armed to wake the chip from light sleep, with the level each waits for (4 low,
+    // 5 high), and the interrupt status at the last wake by a pin.
+    printf("wake pins:");
+    for (int pin = 0; pin < GPIO_PIN_COUNT; pin++) {
+        if (!GPIO_IS_VALID_GPIO(pin)) continue;
+        uint32_t reg = REG_READ(GPIO_PIN0_REG + 4 * pin);
+        if (reg & GPIO_PIN0_WAKEUP_ENABLE_M)
+            printf(" %d:%u%s", pin, (unsigned)((reg & GPIO_PIN0_INT_TYPE_M) >> GPIO_PIN0_INT_TYPE_S), gpio_get_level((gpio_num_t)pin) ? "^" : "_");
+    }
+    printf("; status at the last gpio wake %08x %08x\n", (unsigned)sleepRecord.gpioStatus, (unsigned)sleepRecord.gpioStatus1);
     // Internal RAM, which Wi-Fi needs about 50 KB of (its receive buffers DMA-capable), and
     // the lowest it has been since boot
     printf("memory: internal %u free, largest %u, DMA largest %u, lowest %u; PSRAM %u free, largest %u\n",
