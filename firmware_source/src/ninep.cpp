@@ -1055,7 +1055,10 @@ static void serve(void *)
             resetSession();
         }
         if (!epOut) {
-            vTaskDelay(pdMS_TO_TICKS(100));
+            // Until a computer configures the port: the driver's open (and a bus reset) gives
+            // this. It looked every 100 ms, which woke the chip from light sleep ten times a
+            // second on battery, with no computer to look for.
+            xSemaphoreTake(received, portMAX_DELAY);
             continue;
         }
         uint32_t size = readMessage(gen);
