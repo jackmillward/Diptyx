@@ -777,12 +777,13 @@ void MenuHandler::openBook(Book *book)
         drawMenu();
         return;
     }
-    Device::getInstance().notificationHandler->drawBookOpeningNotification(book->title);
     Device::getInstance().bookHandler->complete(book); // its page counts, from its record
     // A book with no page counts was paginated while its chapters could not be read;
-    // paginate it again in case they can be read now.
-    if(!book->matchesRenderSettings(book->getCurrentRenderSettings()) || book->chapterPageCounts.empty())
-        Device::getInstance().bookHandler->reindexBook(book);
+    // paginate it again in case they can be read now. That takes a while, so its notice
+    // has its engravings; otherwise only its band is drawn over the library.
+    bool paginate = !book->matchesRenderSettings(book->getCurrentRenderSettings()) || book->chapterPageCounts.empty();
+    Device::getInstance().notificationHandler->drawBookOpeningNotification(book->title, paginate);
+    if(paginate) Device::getInstance().bookHandler->reindexBook(book);
     Reader *reader = Device::getInstance().reader;
     if(book->badParse || !reader->init(book,renderer))
     {

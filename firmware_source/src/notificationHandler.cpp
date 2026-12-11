@@ -1,4 +1,5 @@
 #include "notificationHandler.h"
+#include "frame.h"
 #include "engravings.h"
 #include "menuHandler.h"
 #include "device.h"
@@ -118,11 +119,16 @@ void NotificationHandler::endIndexing()
     indexingBarY = -1;
 }
 
-void NotificationHandler::drawBookOpeningNotification(std::string bookTitle)
+void NotificationHandler::drawBookOpeningNotification(std::string bookTitle, bool engraved)
 {
     ESP_LOGI(TAG, "busy: opening %s", bookTitle.c_str());
     int barHeight = std::max(8, renderer->uiPixels() * 2 / 3);
-    int top = drawSplashNotice(ENGRAVING_BOOK_LEFT, ENGRAVING_BOOK_RIGHT, {{"Opening book:", true}, {bookTitle, true}}, barHeight);
+    // Only a page known to be on the panel can have the band drawn over it; at boot the
+    // panel still shows what the last start left there.
+    renderer->epd.finishRefresh(); // and the page sent last is on it
+    engraved = engraved || !renderer->epd.shownKnown(true);
+    int top = drawSplashNotice(engraved ? ENGRAVING_BOOK_LEFT : nullptr, engraved ? ENGRAVING_BOOK_RIGHT : nullptr,
+                               {{"Opening book:", true}, {bookTitle, true}}, barHeight);
     indexingTitle = bookTitle;
     indexingBarY = top - barHeight;
     indexingBarAt = esp_timer_get_time();
@@ -251,12 +257,31 @@ int NotificationHandler::drawSplashNotice(const Engraving *left, const Engraving
     noticeLeft = menu ? menu->leftPageFrameBuffer : reader->leftPageFrameBuffer;
     noticeRight = menu ? menu->rightPageFrameBuffer : reader->rightPageFrameBuffer;
     indexingBarY = -1; // a new notice replaces any progress bar
-    renderer->framebuffer = noticeRight;
-    renderer->clearScreenBuffer();
-    renderer->drawBitmap(right);
-    renderer->framebuffer = noticeLeft;
-    renderer->clearScreenBuffer();
-    renderer->drawBitmap(left);
+    // An engraving still shown, as the last notice drew it.
+    bool artShown = shownArt && renderer->epd.updates == shownUpdates;
+    const Engraving *art = left;
+    if (left) {
+        renderer->framebuffer = noticeRight;
+        renderer->clearScreenBuffer();
+        renderer->drawBitmap(right);
+        renderer->framebuffer = noticeLeft;
+        renderer->clearScreenBuffer();
+        renderer->drawBitmap(left);
+        if (!artLeft) artLeft = (unsigned char *)heap_caps_malloc(FRAME_BYTES, MALLOC_CAP_SPIRAM);
+        if (artLeft) memcpy(artLeft, noticeLeft, FRAME_BYTES);
+    } else {
+        // Over the engraving still shown, from its copy; otherwise over the page shown.
+        const unsigned char *shown = renderer->epd.shown(true);
+        if (artShown && artLeft) {
+            memcpy(noticeLeft, artLeft, FRAME_BYTES);
+            art = shownArt;
+        } else if (shown) memcpy(noticeLeft, shown, FRAME_BYTES);
+        else {
+            renderer->framebuffer = noticeLeft;
+            renderer->clearScreenBuffer();
+        }
+        renderer->framebuffer = noticeLeft;
+    }
     if (bandRight) renderer->framebuffer = noticeRight;
 
     int pixels = renderer->uiPixels(), ascender, descender, lineHeight;
@@ -272,12 +297,16 @@ int NotificationHandler::drawSplashNotice(const Engraving *left, const Engraving
     // Over the engraving still shown, with its band at the bottom of the left page as
     // before, only the band changes. The redrawn area is as tall as this band or the last,
     // whichever is taller.
-    bool sameArt = shownArt == left && renderer->epd.updates == shownUpdates;
+    // Without engravings, only the left page changes, wherever its band is.
+    bool sameArt = (shownArt == art && artShown) || !left;
     bandOnly = sameArt && !bandRight && !centered;
-    redrawTop = sameArt ? std::max(shownBandTop, bottom + band) : bottom + band;
+    redrawTop = !left ? EPD_WIDTH : sameArt ? std::max(shownBandTop, bottom + band) : bottom + band;
     shownBandTop = bottom + band;
-    shownArt = (bandRight || centered) ? nullptr : left;
+    shownArt = (bandRight || centered) ? nullptr : art;
     renderer->drawRectangle(0, bottom, EPD_HEIGHT, band, false);
+    // A band at the bottom of a page has a rule along its top, as the notices' rules are
+    // drawn, setting it apart from what it is drawn over (the library, an engraving).
+    if (!centered) renderer->drawRectangle(NOTICE_SIDE, bottom + band - 1, EPD_HEIGHT - 2 * NOTICE_SIDE, 1, true);
     int baseline = bottom + band - pad - ascender;
     for (const auto &line : wrapped) {
         renderer->drawUiText((EPD_HEIGHT - renderer->uiTextWidth(line.first, line.second, pixels)) / 2, baseline, line.first, pixels, line.second);

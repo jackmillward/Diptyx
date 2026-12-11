@@ -47,6 +47,7 @@ bool showNotice(const std::string &name)
     else if (name == "loading-book") notices->drawIndexingNotification(title);
     else if (name == "indexing") notices->drawIndexingNotification(title, 40);
     else if (name == "opening") notices->drawBookOpeningNotification(title);
+    else if (name == "opening-band") notices->drawBookOpeningNotification(title, false);
     else if (name == "error") notices->drawErrorNotification(title);
     else if (name == "sd-error") notices->drawSDcardErrorNotification();
     else if (name == "storage") notices->drawStorageAccessNotication();

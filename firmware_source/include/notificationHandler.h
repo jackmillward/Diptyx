@@ -33,8 +33,11 @@ class NotificationHandler
         void drawIndexingNotification(std::string bookTitle);
         void drawIndexingNotification(std::string bookTitle,int percent);
         // Opening a book, with room below its title for a progress bar, which bookProgress
-        // draws once laying out the book's first page has taken a second.
-        void drawBookOpeningNotification(std::string bookTitle);
+        // draws once laying out the book's first page has taken a second. Over its engraving
+        // when the book is to be paginated, which takes a while; otherwise only the band,
+        // over what the left page shows (the library, or a notice's engraving), as decoding
+        // and drawing the two engravings took 0.6 s of every opening.
+        void drawBookOpeningNotification(std::string bookTitle, bool engraved = true);
         void bookProgress(const std::string &bookTitle, int percent);
         void drawNotification(std::string notificationText);
         // A book that cannot be read; reason says why, when the reader knows.
@@ -43,6 +46,8 @@ class NotificationHandler
         void drawStorageAccessNotication();
         void drawFileTransferNotification(bool cabled = true);
         void drawPowerOffNotification();
+        // Without engravings (left null), the band is drawn over what the left page shows,
+        // and only the left page is updated.
         int drawSplashNotice(const Engraving *left, const Engraving *right,
                              const std::vector<std::pair<std::string, bool>> &lines, int below,
                              bool bandRight = false, bool centered = false);
@@ -65,5 +70,8 @@ class NotificationHandler
         unsigned shownUpdates = 0;
         int shownBandTop = 0, redrawTop = 0;
         bool bandOnly = false;
+        // The left page's engraving without its band, kept as the engraving is drawn, for a
+        // band drawn later over it: where the new band is smaller, the engraving shows again.
+        unsigned char *artLeft = nullptr;
 
 };
