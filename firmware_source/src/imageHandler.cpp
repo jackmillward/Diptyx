@@ -34,46 +34,76 @@ namespace {
 constexpr int WEIGHT_BITS = 14;
 constexpr int LINEAR_MAX = 32767;
 
+// The filter's own small buffers (its weights, a source line, a row of sums) in internal
+// RAM while there is some to spare, else PSRAM: they are read for every tap, and from PSRAM
+// a resize of 600 by 479 pixels to 464 by 370 took 400 ms on the device.
+constexpr size_t INTERNAL_SPARE = 64 * 1024;
+void *fastAlloc(size_t bytes)
+{
+    void *p = nullptr;
+    if (heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL) > bytes + INTERNAL_SPARE)
+        p = heap_caps_malloc(bytes, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+    return p ? p : heap_caps_malloc(bytes, MALLOC_CAP_8BIT);
+}
+
+template <typename T> struct FastAllocator {
+    using value_type = T;
+    FastAllocator() = default;
+    template <typename U> FastAllocator(const FastAllocator<U> &) {}
+    T *allocate(size_t n)
+    {
+        T *p = (T *)fastAlloc(n * sizeof(T));
+        if (!p) abort(); // as operator new does when memory runs out
+        return p;
+    }
+    void deallocate(T *p, size_t) { heap_caps_free(p); }
+    bool operator==(const FastAllocator &) const { return true; }
+    bool operator!=(const FastAllocator &) const { return false; }
+};
+template <typename T> using FastVector = std::vector<T, FastAllocator<T>>;
+
 struct Taps {
     int span = 0;              // taps per output pixel, the most any needs
-    std::vector<int> first;    // the first source pixel of each output pixel's taps
-    std::vector<int> count;    // and how many it has, fewer at the edges
-    std::vector<int16_t> weight; // span weights per output pixel, summing to 1 << WEIGHT_BITS
+    FastVector<int> first;     // the first source pixel of each output pixel's taps
+    FastVector<int> count;     // and how many it has, fewer at the edges
+    FastVector<int16_t> weight; // span weights per output pixel, summing to 1 << WEIGHT_BITS
 };
 
-double lanczos3(double x)
+// In single precision, which the ESP32-S3 has in hardware: its double-precision sin, in
+// software, made working out the weights most of a resize's time.
+float lanczos3(float x)
 {
-    x = fabs(x);
-    if (x < 1e-9) return 1;
+    x = fabsf(x);
+    if (x < 1e-6f) return 1;
     if (x >= 3) return 0;
-    double px = M_PI * x;
-    return 3 * sin(px) * sin(px / 3) / (px * px);
+    float px = (float)M_PI * x;
+    return 3 * sinf(px) * sinf(px / 3) / (px * px);
 }
 
 Taps lanczosTaps(int source, int target)
 {
     Taps taps;
-    double scale = (double)source / target, widen = std::max(scale, 1.0), support = 3 * widen;
-    taps.span = std::min(source, (int)ceil(support) * 2 + 1);
+    float scale = (float)source / target, widen = std::max(scale, 1.0f), support = 3 * widen;
+    taps.span = std::min(source, (int)ceilf(support) * 2 + 1);
     taps.first.resize(target);
     taps.count.resize(target);
     taps.weight.assign((size_t)target * taps.span, 0);
-    std::vector<double> w(taps.span);
+    std::vector<float> w(taps.span);
     for (int i = 0; i < target; i++) {
-        double center = (i + 0.5) * scale;
-        int lo = std::max(0, (int)floor(center - support));
-        int hi = std::min(source, (int)ceil(center + support));
+        float center = (i + 0.5f) * scale;
+        int lo = std::max(0, (int)floorf(center - support));
+        int hi = std::min(source, (int)ceilf(center + support));
         if (hi - lo > taps.span) {
             // Keep the span centered on the pixel when rounding gives one tap too many.
             lo = std::max(0, std::min(lo + (hi - lo - taps.span + 1) / 2, source - taps.span));
             hi = lo + taps.span;
         }
-        double total = 0;
-        for (int j = lo; j < hi; j++) total += w[j - lo] = lanczos3((j + 0.5 - center) / widen);
+        float total = 0;
+        for (int j = lo; j < hi; j++) total += w[j - lo] = lanczos3((j + 0.5f - center) / widen);
         int16_t *out = &taps.weight[(size_t)i * taps.span];
         int sum = 0, largest = 0;
         for (int j = lo; j < hi; j++) {
-            out[j - lo] = (int16_t)lround(w[j - lo] / total * (1 << WEIGHT_BITS));
+            out[j - lo] = (int16_t)lroundf(w[j - lo] / total * (1 << WEIGHT_BITS));
             sum += out[j - lo];
             if (out[j - lo] > out[largest]) largest = j - lo;
         }
@@ -85,8 +115,8 @@ Taps lanczosTaps(int source, int target)
     return taps;
 }
 
-// sRGB to linear light, and back by searching the same table, so a gray that is not
-// resized comes back unchanged.
+// sRGB to linear light, and back through a table made by searching the same one, so a gray
+// that is not resized comes back unchanged.
 const uint16_t *toLinear()
 {
     static uint16_t table[256];
@@ -99,11 +129,9 @@ const uint16_t *toLinear()
     return table;
 }
 
-uint8_t toSRGB(int linear)
+uint8_t searchSRGB(int linear)
 {
     const uint16_t *table = toLinear();
-    if (linear <= 0) return 0;
-    if (linear >= LINEAR_MAX) return 255;
     int lo = 0, hi = 255;
     while (hi - lo > 1) {
         int mid = (lo + hi) / 2;
@@ -112,50 +140,116 @@ uint8_t toSRGB(int linear)
     return linear - table[lo] <= table[hi] - linear ? lo : hi;
 }
 
-// Filter a row or column whose values are sourceStride apart into one whose values are
-// targetStride apart.
-void resampleLine(const uint8_t *source, int sourceStride, uint8_t *target, int targetStride, const Taps &taps)
+// Every linear value's sRGB value, 32 KB in PSRAM, made once: the search took eight steps
+// for each pixel a resize wrote. Null if it cannot be allocated, when each is searched.
+const uint8_t *srgbTable()
+{
+    static uint8_t *table;
+    static bool tried;
+    if (!tried) {
+        tried = true;
+        table = (uint8_t *)heap_caps_malloc(LINEAR_MAX + 1, MALLOC_CAP_SPIRAM);
+        if (table) {
+            // Walking up the linear table: the nearest of the two values each lies between,
+            // as the search finds it.
+            const uint16_t *linear = toLinear();
+            int lo = 0;
+            for (int v = 0; v <= LINEAR_MAX; v++) {
+                while (lo < 254 && linear[lo + 1] <= v) lo++;
+                table[v] = v - linear[lo] <= linear[lo + 1] - v ? lo : lo + 1;
+            }
+        }
+    }
+    return table;
+}
+
+uint8_t toSRGB(int linear)
+{
+    if (linear <= 0) return 0;
+    if (linear >= LINEAR_MAX) return 255;
+    const uint8_t *table = srgbTable();
+    return table ? table[linear] : searchSRGB(linear);
+}
+
+void linearizeRow(const uint8_t *source, int width, uint16_t *target)
 {
     const uint16_t *linear = toLinear();
+    for (int x = 0; x < width; x++) target[x] = linear[source[x]];
+}
+
+// Filter a row of linear values to the taps' width. The image stays in linear light, 16 bits
+// a pixel, between the two passes: converting each pixel to sRGB and back, as it did, cost a
+// search and a lookup for every tap.
+void filterRow(const uint16_t *source, uint16_t *target, const Taps &taps)
+{
     int count = taps.first.size();
     for (int i = 0; i < count; i++) {
         const int16_t *w = &taps.weight[(size_t)i * taps.span];
-        const uint8_t *s = source + (size_t)taps.first[i] * sourceStride;
+        const uint16_t *s = source + taps.first[i];
         int32_t sum = 0;
-        for (int k = 0; k < taps.count[i]; k++) sum += linear[s[(size_t)k * sourceStride]] * w[k];
-        target[(size_t)i * targetStride] = toSRGB((sum + (1 << (WEIGHT_BITS - 1))) >> WEIGHT_BITS);
+        for (int k = 0; k < taps.count[i]; k++) sum += s[k] * w[k];
+        sum = (sum + (1 << (WEIGHT_BITS - 1))) >> WEIGHT_BITS;
+        target[i] = (uint16_t)std::min(std::max(sum, (int32_t)0), (int32_t)LINEAR_MAX);
     }
+}
+
+// Filter the columns of a linear image of width by sourceH pixels into sRGB values,
+// targetH rows of them. An output row is the weighted sum of whole source rows, so memory is
+// read in order: down a column, each pixel was a separate line of the PSRAM's cache.
+bool filterColumns(const uint16_t *rows, int width, int sourceH, uint8_t *target, int targetH)
+{
+    if (targetH == sourceH) {
+        for (size_t i = 0; i < (size_t)width * sourceH; i++) target[i] = toSRGB(rows[i]);
+        return true;
+    }
+    Taps taps = lanczosTaps(sourceH, targetH);
+    int32_t *sums = (int32_t *)fastAlloc(width * sizeof(int32_t));
+    if (!sums) return false;
+    for (int i = 0; i < targetH; i++) {
+        const int16_t *w = &taps.weight[(size_t)i * taps.span];
+        memset(sums, 0, width * sizeof(int32_t));
+        for (int k = 0; k < taps.count[i]; k++) {
+            const uint16_t *row = rows + (size_t)(taps.first[i] + k) * width;
+            int32_t weight = w[k];
+            for (int x = 0; x < width; x++) sums[x] += row[x] * weight;
+        }
+        uint8_t *out = target + (size_t)i * width;
+        for (int x = 0; x < width; x++) out[x] = toSRGB((sums[x] + (1 << (WEIGHT_BITS - 1))) >> WEIGHT_BITS);
+    }
+    heap_caps_free(sums);
+    return true;
 }
 
 // Resize a whole gray image; null when the result cannot be allocated.
 uint8_t *resample(const uint8_t *source, int sourceW, int sourceH, int targetW, int targetH)
 {
-    uint8_t *wide = nullptr;
-    const uint8_t *rows = source;
-    if (targetW != sourceW) {
-        wide = (uint8_t *)heap_caps_malloc((size_t)targetW * sourceH, MALLOC_CAP_8BIT);
-        if (!wide) return nullptr;
-        Taps taps = lanczosTaps(sourceW, targetW);
-        for (int y = 0; y < sourceH; y++)
-            resampleLine(source + (size_t)y * sourceW, 1, wide + (size_t)y * targetW, 1, taps);
-        rows = wide;
-    }
+    uint16_t *rows = (uint16_t *)heap_caps_malloc((size_t)targetW * sourceH * sizeof(uint16_t), MALLOC_CAP_8BIT);
+    uint16_t *line = (uint16_t *)fastAlloc((size_t)sourceW * sizeof(uint16_t));
     uint8_t *out = (uint8_t *)heap_caps_malloc((size_t)targetW * targetH, MALLOC_CAP_8BIT);
-    if (out) {
-        if (targetH == sourceH) memcpy(out, rows, (size_t)targetW * targetH);
-        else {
-            Taps taps = lanczosTaps(sourceH, targetH);
-            for (int x = 0; x < targetW; x++) resampleLine(rows + x, targetW, out + x, targetW, taps);
+    bool ok = rows && line && out;
+    if (ok) {
+        Taps taps;
+        if (targetW != sourceW) taps = lanczosTaps(sourceW, targetW);
+        for (int y = 0; y < sourceH; y++) {
+            uint16_t *row = rows + (size_t)y * targetW;
+            linearizeRow(source + (size_t)y * sourceW, sourceW, targetW != sourceW ? line : row);
+            if (targetW != sourceW) filterRow(line, row, taps);
         }
+        ok = filterColumns(rows, targetW, sourceH, out, targetH);
     }
-    free(wide);
+    free(rows);
+    heap_caps_free(line);
+    if (!ok) {
+        free(out);
+        return nullptr;
+    }
     return out;
 }
 
 } // namespace
 
 struct PNGContext {
-    uint8_t* out;
+    uint16_t* out;        // the rows at the target width, in linear light
     int outW;
     int outH;
 
@@ -167,6 +261,9 @@ struct PNGContext {
 
     const Taps* taps;     // the horizontal filter, when the width changes
     uint8_t* row;         // a row at the source's width
+    uint16_t* line;       // and in linear light
+    int paletteSize;      // entries of paletteGray made, from the first row, or 0
+    uint8_t paletteGray[256]; // each palette entry's pixel as pngPixel gives it
 };
 
 static PNGContext* s_pngCtx = nullptr;
@@ -259,10 +356,36 @@ void pngLineCallback(PNGDRAW* pDraw)
     int y = pDraw->y;
     if (y >= ctx->outH) return;
 
-    uint8_t* out = &ctx->out[(size_t)y * ctx->outW];
-    uint8_t* gray = ctx->taps ? ctx->row : out;
-    for (int x = 0; x < ctx->srcW; x++) gray[x] = pngPixel(pDraw, ctx, x);
-    if (ctx->taps) resampleLine(gray, 1, out, 1, *ctx->taps);
+    uint16_t* out = &ctx->out[(size_t)y * ctx->outW];
+    // The common kinds without the general case's work for each pixel: a palette's entries
+    // looked up (a pixel of each made once, through pngPixel), and 8-bit gray or color
+    // without transparency.
+    const uint8_t* pixels = pDraw->pPixels;
+    if (pDraw->iPixelType == PNG_PIXEL_INDEXED) {
+        int entries = 1 << std::min(pDraw->iBpp, 8);
+        if (ctx->paletteSize != entries) {
+            PNGDRAW one = *pDraw;
+            uint8_t sample[1];
+            one.pPixels = sample;
+            for (int i = 0; i < entries; i++) {
+                sample[0] = pDraw->iBpp >= 8 ? i : i << (8 - pDraw->iBpp);
+                ctx->paletteGray[i] = pngPixel(&one, ctx, 0);
+            }
+            ctx->paletteSize = entries;
+        }
+        if (pDraw->iBpp == 8)
+            for (int x = 0; x < ctx->srcW; x++) ctx->row[x] = ctx->paletteGray[pixels[x]];
+        else
+            for (int x = 0; x < ctx->srcW; x++) ctx->row[x] = ctx->paletteGray[pngSample(pixels, x, pDraw->iBpp)];
+    } else if (pDraw->iPixelType == PNG_PIXEL_GRAYSCALE && pDraw->iBpp == 8 && !ctx->hasAlpha)
+        memcpy(ctx->row, pixels, ctx->srcW);
+    else if (pDraw->iPixelType == PNG_PIXEL_TRUECOLOR && pDraw->iBpp == 8 && !ctx->hasAlpha)
+        for (int x = 0; x < ctx->srcW; x++, pixels += 3)
+            ctx->row[x] = (pixels[0] * 299 + pixels[1] * 587 + pixels[2] * 114) / 1000;
+    else
+        for (int x = 0; x < ctx->srcW; x++) ctx->row[x] = pngPixel(pDraw, ctx, x);
+    linearizeRow(ctx->row, ctx->srcW, ctx->taps ? ctx->line : out);
+    if (ctx->taps) filterRow(ctx->line, out, *ctx->taps);
 }
 
 
@@ -872,9 +995,9 @@ void Image::decodePNGAndScale(int targetW, int targetH)
         return;
     }
 
-    // --- Output buffer ---
-    size_t outSize = targetW * imageHeight; // temporary: original height
-    uint8_t* out = (uint8_t*)heap_caps_malloc(outSize, MALLOC_CAP_8BIT);
+    // --- Output buffer: the rows at the target width, in linear light ---
+    size_t outSize = (size_t)targetW * imageHeight; // temporary: original height
+    uint16_t* out = (uint16_t*)heap_caps_malloc(outSize * sizeof(uint16_t), MALLOC_CAP_8BIT);
     if (!out) {
         ESP_LOGE(TAG, "PNG output alloc failed");
         free(data);
@@ -902,15 +1025,20 @@ void Image::decodePNGAndScale(int targetW, int targetH)
         .hasAlpha = 0,
         .transparent = 0,
         .taps     = nullptr,
-        .row      = nullptr
+        .row      = nullptr,
+        .line     = nullptr,
+        .paletteSize = 0,
+        .paletteGray = {}
     };
     Taps taps;
-    std::vector<uint8_t> row;
+    FastVector<uint8_t> row(imageWidth);
+    FastVector<uint16_t> line;
+    ctx.row = row.data();
     if (targetW != imageWidth) {
         taps = lanczosTaps(imageWidth, targetW);
-        row.resize(imageWidth);
+        line.resize(imageWidth);
         ctx.taps = &taps;
-        ctx.row = row.data();
+        ctx.line = line.data();
     }
 
     s_pngCtx = &ctx;
@@ -932,16 +1060,17 @@ void Image::decodePNGAndScale(int targetW, int targetH)
     s_pngCtx = nullptr;
     free(data);
 
-    // --- Copy decoded horizontal scale into imageData ---
-    imageWidth  = targetW;
-    imageHeight = ctx.outH;
-    imageData.assign(out, out + targetW * ctx.outH);
-    free(out);
-
-    // --- Now scale vertically to targetH if needed ---
-    if (imageHeight != targetH) {
-        scaleImage(targetW, targetH);
+    // --- The columns filtered to the target height, into imageData ---
+    imageData.resize((size_t)targetW * targetH);
+    if (!filterColumns(out, targetW, ctx.outH, imageData.data(), targetH)) {
+        ESP_LOGE(TAG, "PNG column filter alloc failed");
+        imageData.clear();
+        free(out);
+        return;
     }
+    free(out);
+    imageWidth  = targetW;
+    imageHeight = targetH;
 
     ESP_LOGI(TAG, "PNG decoded %dx%d (final target %dx%d)", imageWidth, ctx.outH, targetW, targetH);
 }
@@ -1043,6 +1172,7 @@ void Image::floydSteinbergDither() {
     // Four levels: the panels' grays, as reflectances in linear light, by level of ink
     // (frame.h), as grayReflectance gives them.
     const int REFLECTANCE[4] = {WHITE, WHITE * grayReflectance[0] / 1000, WHITE * grayReflectance[1] / 1000, 0};
+    const int BETWEEN[3] = {REFLECTANCE[0] + REFLECTANCE[1], REFLECTANCE[1] + REFLECTANCE[2], REFLECTANCE[2] + REFLECTANCE[3]};
     static int16_t linear[256];
     if (linear[255] == 0)
         for (int v = 0; v < 256; v++) {
@@ -1065,9 +1195,11 @@ void Image::floydSteinbergDither() {
             int x = reverse ? width - 1 - i : i;
             uint8_t &pixel = imageData[y * width + x];
             int value = linear[pixel] + currLine[x + 1];
-            int level = 3;   // its ink, 0 white to 3 black
-            for (int k = 0; k < 4; k++)
-                if (abs(value - REFLECTANCE[k]) < abs(value - REFLECTANCE[level])) level = k;
+            // Its ink, 0 white to 3 black: the nearest level, by the midpoints between them
+            // (twice the value against their sums), a tie going to the lighter level, but
+            // between dark gray and black to black.
+            int twice = 2 * value;
+            int level = twice >= BETWEEN[0] ? 0 : twice >= BETWEEN[1] ? 1 : twice > BETWEEN[2] ? 2 : 3;
             int quantized = REFLECTANCE[level];
             pixel = 255 - level * 85;   // white 255, light gray 170, dark gray 85, black 0
 

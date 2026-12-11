@@ -1279,15 +1279,26 @@ void Renderer::drawImage(Image& image,int startX, int startY)
     int h = image.imageHeight;
     if (w >= EPD_HEIGHT && h >= EPD_WIDTH) fullBleed.insert(this->framebuffer);
     imagePixels += (long)w * h;
-    std::vector<uint8_t> pixels = image.imageData;
-    for(int x=0;x<w;x++)
+    // As drawLevel(x + startX, EPD_WIDTH - y - startY, level) for each pixel, clipped once:
+    // a column of the image is a run of bits in one row of the frame's bytes, its pixel y at
+    // bit y + startY - 1 of the row.
+    const uint8_t *pixels = image.imageData.data();
+    int firstX = std::max(0, -startX), endX = std::min(w, EPD_HEIGHT - startX);
+    int firstY = std::max(0, 1 - startY), endY = std::min(h, EPD_WIDTH - startY + 1);
+    for (int x = firstX; x < endX; x++)
     {
-        for(int y=0;y<h;y++)
+        unsigned char *low = framebuffer + ((EPD_HEIGHT - 1) - (x + startX)) * (EPD_WIDTH / 8);
+        unsigned char *high = low + PLANE_BYTES;
+        for (int y = firstY; y < endY; y++)
         {
-            // The dither's levels: white 255, light gray 170, dark gray 85, black 0.
-            this->drawLevel(x+startX,EPD_WIDTH-y-startY,(255 - pixels[x+y*w] + 42) / 85);
+            int bitY = y + startY - 1;
+            unsigned char bit = 1 << (7 - (bitY & 7));
+            // The dither's levels: white 255, light gray 170, dark gray 85, black 0; the low
+            // plane holds dark gray and black, the high plane light gray and black.
+            int level = (255 - pixels[x + y * w] + 42) / 85;
+            if (level >= 2) low[bitY >> 3] |= bit; else low[bitY >> 3] &= ~bit;
+            if (level & 1) high[bitY >> 3] |= bit; else high[bitY >> 3] &= ~bit;
         }
-
     }
 }
 
