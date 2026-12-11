@@ -49,6 +49,9 @@
 static constexpr int64_t USB_QUESTION_GRACE_US = 1000000;
 static int64_t usbPluggedAt = 0;        // when USB power arrived, for the pending question
 static bool usbQuestionShown = false;   // whether the pending question is drawn yet
+// Whether the console's "show" drew a notice over the screen, which the status line's
+// redraws must leave alone until the screen is drawn again.
+static bool noticeShown = false;
 #include "tusb.h"
 #include "calibre.h"
 #include "bluetooth.h"
@@ -759,6 +762,7 @@ void main_task(void *param) {
         static unsigned readiedPress = 0;
         readyOwed |= device.finishButtonActions();
         readyOwed |= device.lastPress != readiedPress;
+        if(device.lastPress != readiedPress) noticeShown = false;   // the press draws the screen
         if(renderer->epd.displaysPoweredOn)
         {
             esp_sleep_enable_timer_wakeup(displayTimeOut*1000000 + 100000); //if the displays are powered on, we will wakeup  in 10 seconds to turn them off
@@ -903,7 +907,9 @@ void main_task(void *param) {
         if(showRequested)
         {
             showRequested = false;
-            ESP_LOGI(TAG, "show %s: %s", showRequest, showNotice(showRequest) ? "shown" : "no such notice");
+            bool shown = showNotice(showRequest);
+            noticeShown |= shown;
+            ESP_LOGI(TAG, "show %s: %s", showRequest, shown ? "shown" : "no such notice");
             readyOwed = true;
         }
         if(exampleNetworksRequested >= 0)
@@ -938,6 +944,7 @@ void main_task(void *param) {
             // Open a book as the library's Center does, leaving the one being read as Center
             // leaves it, with its position saved.
             openRequested = false;
+            noticeShown = false;
             std::string path = openRequest;
             if(path.rfind("/sdcard/", 0) != 0) path = "/sdcard" + std::string(path[0] == '/' ? "" : "/") + path;
             Book *found = nullptr;
@@ -965,9 +972,15 @@ void main_task(void *param) {
         {
             int chapter = chapterRequested;
             chapterRequested = -1;
+            noticeShown = false;
             bool reading = device.state==Device::State::Reading && reader->book;
-            if(reading) reader->openChapter(chapter);
-            ESP_LOGI(TAG, "chapter %d: %s", chapter, reading ? "opened" : "no book is open");
+            int chapters = reading ? (int)reader->book->chapterPageCounts.size() : 0;
+            if(!reading) ESP_LOGI(TAG, "chapter %d: no book is open", chapter);
+            else if(chapter < 0 || chapter >= chapters) ESP_LOGI(TAG, "chapter %d: no such chapter; the book has %d, from 0", chapter, chapters);
+            else {
+                reader->openChapter(chapter);
+                ESP_LOGI(TAG, "chapter %d: opened", chapter);
+            }
             readyOwed = true;
         }
         // The web server runs beside everything else. The book last read is kept from it;
@@ -1200,14 +1213,21 @@ void main_task(void *param) {
             // and the loop may wait a minute before the next.
             if(device.state==Device::State::Menu) menuHandler->pollBluetooth();
         }
+        // The status line's marks are redrawn as they change, except over the USB question or
+        // a notice, which the reader's or menu's right page would replace: the next drawing
+        // of the screen shows them.
+        auto refreshStatusLine = [&]() {
+            if(noticeShown || usbQuestionShown) return;
+            if(device.state==Device::State::Reading) reader->refreshStatus();
+            else if(device.state==Device::State::Menu) menuHandler->refreshStatus();
+            else if(device.state==Device::State::Notes) NoteEditor::instance().redraw();
+        };
         // The status line's Bluetooth mark shows while Bluetooth runs.
         static bool markBluetooth = false;
         if(Bluetooth::running() != markBluetooth)
         {
             markBluetooth = Bluetooth::running();
-            if(device.state==Device::State::Reading) reader->refreshStatus();
-            else if(device.state==Device::State::Menu) menuHandler->refreshStatus();
-            else if(device.state==Device::State::Notes) NoteEditor::instance().redraw();
+            refreshStatusLine();
         }
         // The status line's USB mark shows whether a computer is using the card; it is drawn
         // while charging, and the question's answer draws it as it was then (below).
@@ -1215,9 +1235,7 @@ void main_task(void *param) {
         if(device.usb_state==Device::usbState::Charging && Ninep::inUse() != markInUse)
         {
             markInUse = Ninep::inUse();
-            if(device.state==Device::State::Reading) reader->refreshStatus();
-            else if(device.state==Device::State::Menu) menuHandler->refreshStatus();
-            else if(device.state==Device::State::Notes) NoteEditor::instance().redraw();
+            refreshStatusLine();
         }
 
         if(consoleRefreshRequested)
@@ -1232,6 +1250,7 @@ void main_task(void *param) {
 
         if (stripeTestRequested) {
             stripeTestRequested = false;
+            noticeShown = true;   // a test page, as a notice
             drawStripeTest(renderer, reader->leftPageFrameBuffer, 0, 3);
             drawStripeTest(renderer, reader->rightPageFrameBuffer, 1, 2);
             renderer->epd.forceRefresh();
@@ -1240,6 +1259,7 @@ void main_task(void *param) {
         }
         if (grayTestRequested) {
             grayTestRequested = false;
+            noticeShown = true;   // a test page, as a notice
             drawGrayTest(renderer, reader->leftPageFrameBuffer, 1, "Light gray", grayTestPercents);
             drawGrayTest(renderer, reader->rightPageFrameBuffer, 2, "Dark gray", grayTestPercents + 10);
             if (grayTestTurn) {
@@ -1261,6 +1281,7 @@ void main_task(void *param) {
         }
         if (reopenRequested) {
             reopenRequested = false;
+            noticeShown = false;
             if (device.state == Device::State::Reading && reader->book) reader->openPage();
             else if (device.state == Device::State::Menu) menuHandler->drawMenu();
             else if (device.state == Device::State::Notes) NoteEditor::instance().redraw();

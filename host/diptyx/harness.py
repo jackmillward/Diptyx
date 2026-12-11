@@ -554,6 +554,8 @@ class Device:
             line = self.wait_for(rf"chapter {number}: ", since=since, timeout=timeout)
         if "no book" in line:
             raise RuntimeError("no book is open")
+        if "no such chapter" in line:
+            raise ValueError(line.split(": ", 1)[1])
         self.wait_for(READY, since=since, timeout=timeout)
 
     def pages(self, timeout=60):
