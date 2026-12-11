@@ -289,53 +289,62 @@ static struct {
     int64_t asleepUs;
     esp_err_t lastRefusal;
 } sleepRecord;
-// Keys of a Bluetooth keyboard typed into the keyboard panel, which the main loop owns.
-static QueueHandle_t textKeys;
-// A key of a Bluetooth keyboard or remote, queued as a press of the button it stands for.
-// The joystick moves only up and down, so left and right are the page buttons, as
-// remotes that send arrows expect.
-static void bluetoothKey(Bluetooth::Key key, bool down)
+// Where a key goes, taken by the main loop in its place among the presses (Device::latchQueued):
+// an open note takes every key, and an open text box (the keyboard panel) its typing;
+// otherwise the keys that stand for buttons press them. The joystick moves only up and down,
+// so left and right are the page buttons, as remotes that send arrows expect. Returns true
+// when the key latched a press.
+static bool dispatchKey(const Device::ButtonEvent &event)
 {
+    Bluetooth::KeyEvent key = {event.page, event.usage, event.modifiers, event.down};
+    Device &device = Device::getInstance();
+    if (NoteEditor::instance().takeKey(key)) return false;
+    if (device.state == Device::State::Menu && device.menuHandler && device.menuHandler->typingText()) {
+        device.menuHandler->textKey(key);
+        last_interaction_time = esp_timer_get_time();
+        return false;
+    }
+    Bluetooth::Key button;
+    if (!Bluetooth::keyFor(key, button)) return false;
     // The arrows and page keys hold their buttons down while they are, so they repeat as the
     // buttons do; Enter and Escape are single presses, as repeating them would open or leave
     // one thing after another.
     static gpio_num_t heldPin[16] = {GPIO_NUM_NC, GPIO_NUM_NC, GPIO_NUM_NC, GPIO_NUM_NC, GPIO_NUM_NC, GPIO_NUM_NC, GPIO_NUM_NC, GPIO_NUM_NC,
                                      GPIO_NUM_NC, GPIO_NUM_NC, GPIO_NUM_NC, GPIO_NUM_NC, GPIO_NUM_NC, GPIO_NUM_NC, GPIO_NUM_NC, GPIO_NUM_NC};
-    int k = (int)key;
-    if (!down) {
-        if (heldPin[k] != GPIO_NUM_NC) Device::getInstance().holdButton(heldPin[k], false);
+    int k = (int)button;
+    if (!event.down) {
+        if (heldPin[k] != GPIO_NUM_NC) device.holdButton(heldPin[k], false);
         heldPin[k] = GPIO_NUM_NC;
-        return;
+        return false;
     }
     gpio_num_t pin;
-    Device &device = Device::getInstance();
-    if (key == Bluetooth::Key::PageUp || key == Bluetooth::Key::PageDown) {
+    if (button == Bluetooth::Key::PageUp || button == Bluetooth::Key::PageDown) {
         // In a book they turn pages; in menus and the chapter and bookmark lists they jump a
         // page, as a double press of up or down does.
         bool page = device.state == Device::State::Reading && device.reader && device.reader->state == Reader::State::Reading;
-        if (page) key = key == Bluetooth::Key::PageUp ? Bluetooth::Key::PageLeft : Bluetooth::Key::PageRight;
+        if (page) button = button == Bluetooth::Key::PageUp ? Bluetooth::Key::PageLeft : Bluetooth::Key::PageRight;
         else {
-            pin = key == Bluetooth::Key::PageUp ? ARROW_UP_BUTTON : ARROW_DOWN_BUTTON;
-            device.queueButton(pin, true, true);
-            return;
+            device.latchPress(button == Bluetooth::Key::PageUp ? ARROW_UP_BUTTON : ARROW_DOWN_BUTTON, true, event.number, event.time);
+            return true;
         }
     }
-    switch (key) {
+    switch (button) {
     case Bluetooth::Key::PageLeft: case Bluetooth::Key::Left: pin = PAGE_LEFT_BUTTON; break;
     case Bluetooth::Key::PageRight: case Bluetooth::Key::Right: pin = PAGE_RIGHT_BUTTON; break;
     case Bluetooth::Key::Up: pin = ARROW_UP_BUTTON; break;
     case Bluetooth::Key::Down: pin = ARROW_DOWN_BUTTON; break;
     case Bluetooth::Key::Back:
         // Escape goes back: in the menus as the left page button does, and from a book to the menus.
-        pin = Device::getInstance().state == Device::State::Reading ? MIDDLE_BUTTON : PAGE_LEFT_BUTTON;
+        pin = device.state == Device::State::Reading ? MIDDLE_BUTTON : PAGE_LEFT_BUTTON;
         break;
     default: pin = MIDDLE_BUTTON; break;
     }
-    device.queueButton(pin, true);
-    if (key != Bluetooth::Key::Middle && key != Bluetooth::Key::Back) {
+    device.latchPress(pin, false, event.number, event.time);
+    if (button != Bluetooth::Key::Middle && button != Bluetooth::Key::Back) {
         heldPin[k] = pin;
-        Device::getInstance().holdButton(pin, true);
+        device.holdButton(pin, true);
     }
+    return true;
 }
 // The number of boots in a row that followed a panic or watchdog reset. app_main holds the
 // power latch through resets, so a crash early in startup would otherwise loop until the
@@ -651,7 +660,7 @@ void main_task(void *param) {
             gpio_wakeup_enable(USB_POWER_TRIGGER,GPIO_INTR_HIGH_LEVEL);
             esp_sleep_enable_gpio_wakeup();
         }
-        while(!gpio_get_level(PAGE_LEFT_BUTTON) || !gpio_get_level(PAGE_RIGHT_BUTTON)) vTaskDelay(10); // until it is let go
+        while(device.buttonStates[PAGE_LEFT_BUTTON] || device.buttonStates[PAGE_RIGHT_BUTTON]) vTaskDelay(10); // until it is let go
         connectAtBoot = device.usb_state==Device::usbState::FileTransfer;
         if(!connectAtBoot) notificationHandler->drawSplash();
     }
@@ -778,11 +787,6 @@ void main_task(void *param) {
             menuHandler->pollLibrarySearch();
             menuHandler->pollWifiScan();
             menuHandler->pollBluetooth();
-            Bluetooth::KeyEvent typed;
-            while(xQueueReceive(textKeys, &typed, 0) == pdTRUE) {
-                menuHandler->textKey(typed);
-                last_interaction_time = esp_timer_get_time();
-            }
         }
         // The web transfer item names the device as it is announced.
         if(Wifi::mdnsPoll() && device.state==Device::State::Menu)
@@ -1543,11 +1547,11 @@ void main_task(void *param) {
             device.notificationHandler->drawFileTransferNotification(false);
             int64_t waitingSince = esp_timer_get_time();
             while(!(cabled = gpio_get_level(GPIO_NUM_16))) {
-                if(!gpio_get_level(PAGE_RIGHT_BUTTON) || esp_timer_get_time() - waitingSince > 10LL * 60 * 1000000) break;
+                if(device.takeQueuedPress(PAGE_RIGHT_BUTTON) || esp_timer_get_time() - waitingSince > 10LL * 60 * 1000000) break;
                 vTaskDelay(10);
             }
             if(!cabled) {
-                while(!gpio_get_level(PAGE_RIGHT_BUTTON)) vTaskDelay(10); // until Exit is let go
+                while(device.buttonStates[PAGE_RIGHT_BUTTON]) vTaskDelay(10); // until Exit is let go
                 device.clearButtonLatches();
                 device.state = Device::State::Menu;
                 device.usb_state = Device::usbState::Unconnected;
@@ -2297,18 +2301,10 @@ extern "C" void app_main(void)
     heapTraceRecords = (heap_trace_record_t *)heap_caps_calloc(HEAP_TRACE_RECORDS, sizeof(heap_trace_record_t), MALLOC_CAP_SPIRAM);
     if(heapTraceRecords) heap_trace_init_standalone(heapTraceRecords, HEAP_TRACE_RECORDS);
 #endif
-    Bluetooth::setKeyHandler(bluetoothKey);
-    // While a note is open, the editor takes every key; while the keyboard panel is open, the
-    // main loop types them into it; otherwise keys stand for the buttons.
-    textKeys = xQueueCreate(32, sizeof(Bluetooth::KeyEvent));
+    // Keys join the buttons' events, and the main loop sends each where it goes (dispatchKey).
+    Device::getInstance().keyDispatcher = dispatchKey;
     Bluetooth::setEventHandler([](const Bluetooth::KeyEvent &event) {
-        if (NoteEditor::instance().queueKey(event)) return true;
-        Device &device = Device::getInstance();
-        if (device.state == Device::State::Menu && device.menuHandler && device.menuHandler->typingText()) {
-            xQueueSend(textKeys, &event, 0);
-            return true;
-        }
-        return false;
+        Device::getInstance().queueKey(event.page, event.usage, event.modifiers, event.down);
     });
     //startup procedure:
     //configure the power pin, rumble, and status led

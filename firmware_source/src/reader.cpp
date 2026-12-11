@@ -73,15 +73,7 @@ void Reader::doWhileListening(std::function<void()> func)
     Device::getInstance().clearButtonLatches();
     Device::getInstance().setLatchTimeOut(100000);
 
-    // Run the provided function
     func();
-
-    // Then check latched button states
-    if(Device::getInstance().buttonLatchedStates[MIDDLE_BUTTON]) { middleButtonAction(); return; }
-    if(Device::getInstance().buttonLatchedStates[PAGE_RIGHT_BUTTON]) { rightPageAction(); return; }
-    if(Device::getInstance().buttonLatchedStates[PAGE_LEFT_BUTTON])  { leftPageAction(); return; }
-    if(Device::getInstance().buttonLatchedStates[ARROW_DOWN_BUTTON]) { downButtonAction(); return; }
-    if(Device::getInstance().buttonLatchedStates[ARROW_UP_BUTTON])   { upButtonAction(); return; }
     Device::getInstance().clearDoubleTap();
     Device::getInstance().clearButtonLatches();
     Device::getInstance().setLatchTimeOut(100000);
@@ -194,11 +186,6 @@ void Reader::openPage()
          static_cast<int>(fileParser->pageImagePresent[1]),
          static_cast<int>(fileParser->pageImagePresent[2]));
     
-    if(Device::getInstance().buttonLatchedStates[MIDDLE_BUTTON]) {middleButtonAction(); return;}
-    if(Device::getInstance().buttonLatchedStates[PAGE_RIGHT_BUTTON]) {rightPageAction(); return;}
-    if(Device::getInstance().buttonLatchedStates[PAGE_LEFT_BUTTON]) {leftPageAction(); return;}
-    if(Device::getInstance().buttonLatchedStates[ARROW_DOWN_BUTTON]) {downButtonAction(); return;}
-    if(Device::getInstance().buttonLatchedStates[ARROW_UP_BUTTON]) {upButtonAction(); return;}
 }
 
 void Reader::nextChapter()
@@ -286,11 +273,6 @@ void Reader::nextPage()
          static_cast<int>(fileParser->pageImagePresent[1]),
          static_cast<int>(fileParser->pageImagePresent[2]));
 
-    if(Device::getInstance().buttonLatchedStates[MIDDLE_BUTTON]) {middleButtonAction(); return;}
-    if(Device::getInstance().buttonLatchedStates[PAGE_RIGHT_BUTTON]) {rightPageAction(); return;}
-    if(Device::getInstance().buttonLatchedStates[PAGE_LEFT_BUTTON]) {leftPageAction(); return;}
-    if(Device::getInstance().buttonLatchedStates[ARROW_DOWN_BUTTON]) {downButtonAction(); return;}
-    if(Device::getInstance().buttonLatchedStates[ARROW_UP_BUTTON]) {upButtonAction(); return;}
 }
 
 void Reader::prevPage()
@@ -356,11 +338,6 @@ void Reader::prevPage()
         middleButtonAction();
     }
 
-    if(Device::getInstance().buttonLatchedStates[MIDDLE_BUTTON]) {middleButtonAction(); return;}
-    if(Device::getInstance().buttonLatchedStates[PAGE_RIGHT_BUTTON]) {rightPageAction(); return;}
-    if(Device::getInstance().buttonLatchedStates[PAGE_LEFT_BUTTON]) {leftPageAction(); return;}
-    if(Device::getInstance().buttonLatchedStates[ARROW_DOWN_BUTTON]) {downButtonAction(); return;}
-    if(Device::getInstance().buttonLatchedStates[ARROW_UP_BUTTON]) {upButtonAction(); return;}
 }
 
 // Paginating a book: every chapter estimated, then the reading position found in its

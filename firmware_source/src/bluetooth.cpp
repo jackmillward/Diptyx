@@ -254,23 +254,17 @@ static uint32_t bits(const uint8_t *data, size_t length, unsigned offset, unsign
 }
 
 // An input report: the usages it holds pressed, compared with those it held before.
-static void (*keyHandler)(Bluetooth::Key, bool) = nullptr;
-static bool (*eventHandler)(const Bluetooth::KeyEvent &) = nullptr;
+static void (*eventHandler)(const Bluetooth::KeyEvent &) = nullptr;
 
-void Bluetooth::setKeyHandler(void (*handler)(Key key, bool down))
-{
-    keyHandler = handler;
-}
-
-void Bluetooth::setEventHandler(bool (*handler)(const KeyEvent &event))
+void Bluetooth::setEventHandler(void (*handler)(const KeyEvent &event))
 {
     eventHandler = handler;
 }
 
-bool Bluetooth::deliver(const KeyEvent &event)
+void Bluetooth::deliver(const KeyEvent &event)
 {
     if (event.down) lastKeyAt = esp_timer_get_time();
-    return eventHandler && eventHandler(event);
+    if (eventHandler) eventHandler(event);
 }
 
 int64_t Bluetooth::lastKey()
@@ -314,12 +308,12 @@ int Bluetooth::character(const KeyEvent &e)
 
 // The button a usage stands for: arrows, Enter, and the keys and remote buttons that turn
 // pages (Page Up and Down, Space and Backspace, volume, and next and previous track).
-static bool keyFor(uint32_t usage, Bluetooth::Key &key)
+bool Bluetooth::keyFor(const KeyEvent &event, Key &key)
 {
-    using Key = Bluetooth::Key;
+    uint32_t usage = (uint32_t)event.page << 16 | event.usage;
     // Escape is Back, and so is ` (0x35), which compact keyboards put on Escape's key, some
-    // sending Escape only with Fn and Shift; text boxes and notes, which take keys before
-    // this, still type it. The consumer page's AC Home and AC Back (0x223, 0x224) are Back
+    // sending Escape only with Fn and Shift; text boxes and notes, which are given keys
+    // first, still type it. The consumer page's AC Home and AC Back (0x223, 0x224) are Back
     // too: one such keyboard sends AC Home for Fn and Escape.
     static const struct { uint32_t usage; Key key; } keys[] = {
         {0x07004F, Key::Right}, {0x070050, Key::Left}, {0x070051, Key::Down}, {0x070052, Key::Up},
@@ -364,28 +358,22 @@ static void inputReport(Peer &p, uint8_t id, const uint8_t *data, size_t length)
     for (int i = 0; i < now.count; i++)
         if (now.usages[i] >= 0x0700E0 && now.usages[i] <= 0x0700E7) modifiers |= 1 << (now.usages[i] - 0x0700E0);
     auto modifier = [](uint32_t u) { return u >= 0x0700E0 && u <= 0x0700E7; };
-    // Modifier keys are reported too, going down and up, so a tap of one alone can be told
-    // from it held with another; they never stand for buttons.
+    // Every key going up or down is handed on, in the order the report changed them, to go
+    // with the buttons into the device's input events; modifier keys too, so a tap of one
+    // alone can be told from it held with another. Where each goes is the main loop's choice.
     for (int i = 0; i < before->count; i++) {
         uint32_t u = before->usages[i];
         if (now.holds(u)) continue;
         Bluetooth::KeyEvent event = {(uint16_t)(u >> 16), (uint16_t)u, modifiers, false};
         if (eventHandler) eventHandler(event);
-        // A key that stands for a button lets it go, so a held key repeats as the button does.
-        Bluetooth::Key key;
-        if (!modifier(u) && keyFor(u, key) && keyHandler) keyHandler(key, false);
     }
     for (int i = 0; i < now.count; i++) {
         uint32_t u = now.usages[i];
         if (before->holds(u)) continue;
         lastKeyAt = esp_timer_get_time();
+        if (!modifier(u)) ESP_LOGI(TAG, "key down %02x:%04x", (unsigned)(u >> 16), (unsigned)(u & 0xFFFF));
         Bluetooth::KeyEvent event = {(uint16_t)(u >> 16), (uint16_t)u, modifiers, true};
-        if (eventHandler && eventHandler(event)) continue;
-        if (modifier(u)) continue;
-        Bluetooth::Key key;
-        bool mapped = keyFor(u, key);
-        ESP_LOGI(TAG, "key down %02x:%04x%s", (unsigned)(u >> 16), (unsigned)(u & 0xFFFF), mapped ? "" : " (unused)");
-        if (mapped && keyHandler) keyHandler(key, true);
+        if (eventHandler) eventHandler(event);
     }
     *before = now;
 }

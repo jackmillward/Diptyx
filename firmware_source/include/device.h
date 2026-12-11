@@ -129,20 +129,32 @@ public:
     
     volatile int buttonStates[7] = {0};
     volatile int buttonLatchedStates[7] = {0};
-    // Button events, in the order they happened: the input task's edges of the buttons, and the
-    // presses keys and the console stand for. Each has a number, for the log, and the time
-    // it happened. Presses are latched from it one at a time, as the actions take them, so
-    // presses made while the device is busy are each acted on, rather than run together.
+    // Input events, in the order they happened: the buttons' changes (the input task's,
+    // debounced), the console's presses, and keys going down and up, from a Bluetooth keyboard
+    // or the console's "key" and "type". Each has a number, for the log, and the time it
+    // happened. The main loop takes them in order (latchQueued), one press at a time, as the
+    // actions take them, so presses made while the device is busy are each acted on rather
+    // than run together, and a key is never taken before a press that came first.
     struct ButtonEvent {
         uint32_t number;
         int64_t time;   // microseconds since boot
         uint8_t pin;
         bool down;
         bool jump;      // a press that jumps a page, as a double press does (Page Up, Page Down)
+        bool key;       // a key, with its usage page, usage, and modifiers, rather than a pin
+        uint16_t page, usage;
+        uint8_t modifiers;
     };
     // Add an event; time 0 is now. When the queue is full, the oldest event is dropped.
     // Returns the event's number.
     uint32_t queueButton(gpio_num_t pin, bool down, bool jump = false, int64_t time = 0);
+    uint32_t queueKey(uint16_t page, uint16_t usage, uint8_t modifiers, bool down);
+    // The main loop's choice of where a key goes: to what takes keys, or to a button, which it
+    // latches (latchPress), returning true. Set once, at startup.
+    bool (*keyDispatcher)(const ButtonEvent &event) = nullptr;
+    // Latch a press of pin, as the event number (a button's, or a key's that stands for it)
+    // that happened at time.
+    void latchPress(gpio_num_t pin, bool jump, uint32_t number, int64_t time);
     // The number of the last press latched, which "ready" reports once its action is done, so
     // a host waits for its own press rather than for whatever finished last.
     uint32_t lastPress = 0;
@@ -150,7 +162,9 @@ public:
     bool takeQueuedPress(gpio_num_t pin);
     // Drop the queued events.
     void clearQueuedButtons();
-    // Latch the next queued press, if no press is latched and presses are not held back.
+    // Take the queued events in order, from the main loop alone: a key goes where the key
+    // dispatcher sends it, and the next press is latched, if no press is latched and presses
+    // are not held back; a key that stands for a button latches it, and ends the taking.
     void latchQueued();
     int64_t buttonDoneAt[7] = {0}; // microseconds, when each button's last action finished
     int64_t buttonStartAt[7] = {0}; // microseconds, when its last repeat started

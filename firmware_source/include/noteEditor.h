@@ -71,10 +71,12 @@ public:
     bool isOpen() const { return opened; }
     // Save, close, and return to the notes menu.
     void close();
-    // Take a key, from Bluetooth's task: all of them while a note is open.
-    bool queueKey(const Bluetooth::KeyEvent &event);
-    // From the main loop: take the queued keys, repeat a held one, save after a pause, and draw
-    // what changed. Returns whether anything happened, which counts as using the device.
+    // Take a key, from the main loop's input events: all of them while a note is open.
+    // Returns false when no note is open. Escape (or AC Home or Back) closes the menus if
+    // open, else ends the selection, else closes the note.
+    bool takeKey(const Bluetooth::KeyEvent &event);
+    // From the main loop: repeat a held key, save after a pause, and draw what changed.
+    // Returns whether anything happened, which counts as using the device.
     bool poll();
     // A button of the device's own: Up and Down move between lines, Left and Right between
     // characters, and Center opens the menu.
@@ -155,7 +157,7 @@ private:
     int pages = 1;
     bool dirty = false, unsaved = false;
     int64_t lastEdit = 0;
-    QueueHandle_t keys;
+    bool keyed = false;   // a key changed something since the last poll
     Bluetooth::KeyEvent held = {};
     int64_t heldSince = 0, lastRepeat = 0;
     int shownSpread = -1;

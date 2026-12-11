@@ -108,7 +108,6 @@ NoteEditor &NoteEditor::instance()
 
 NoteEditor::NoteEditor()
 {
-    keys = xQueueCreate(64, sizeof(Bluetooth::KeyEvent));
 }
 
 bool NoteEditor::open(const std::string &path)
@@ -137,7 +136,7 @@ bool NoteEditor::open(const std::string &path)
     redos.clear();
     lastEdit_ = MOVING;
     held = {};
-    xQueueReset(keys);
+    keyed = altArmed = false;
     if (!soft) soft = new SoftKeyboard(&renderer(), "Menu", "return");
     softShown = !Bluetooth::keyboardConnected();
     opened = true;
@@ -174,10 +173,44 @@ void NoteEditor::deleteNote()
     close();
 }
 
-bool NoteEditor::queueKey(const Bluetooth::KeyEvent &event)
+bool NoteEditor::takeKey(const Bluetooth::KeyEvent &e)
 {
     if (!opened) return false;
-    xQueueSend(keys, &event, 0);
+    // Tapping Alt alone opens the menus, or closes them; any other key with it is a chord.
+    bool alt = e.page == 7 && (e.usage == 0xE2 || e.usage == 0xE6);
+    if (alt && e.down) { altArmed = true; return true; }
+    if (alt && altArmed) {
+        altArmed = false;
+        if (menuOpen) menuOpen = false;
+        else openMenu(MENU_FILE);
+        keyed = true;
+        return true;
+    }
+    if (e.down) altArmed = false;
+    if (e.page == 7 && e.usage >= 0xE0 && e.usage <= 0xE7) return true;  // the other modifiers alone do nothing
+    if (!e.down) {
+        if (e.page == held.page && e.usage == held.usage) held = {};
+        return true;
+    }
+    bool escape = (e.page == 7 && e.usage == K_ESCAPE) || (e.page == 0x0C && (e.usage == 0x223 || e.usage == 0x224));
+    bool repeats = e.page == 7 && e.usage != K_ENTER && e.usage != K_KEYPAD_ENTER && !escape &&
+                   !(e.modifiers & Bluetooth::CTRL);
+    held = repeats ? e : Bluetooth::KeyEvent{};
+    heldSince = lastRepeat = esp_timer_get_time();
+    keyed = true;
+    if (escape && !(e.modifiers & (Bluetooth::CTRL | Bluetooth::ALT))) {
+        // Escape leaves, as it does wherever nothing else needs it: the menus, then the
+        // selection, then the note.
+        if (menuOpen) menuOpen = false;
+        else if (selecting) { selecting = false; dirty = true; }
+        else {
+            EditorInput in;
+            in.command = EditorInput::CLOSE;
+            input(in);
+        }
+        return true;
+    }
+    input(translate(e));
     return true;
 }
 
@@ -1041,37 +1074,9 @@ void NoteEditor::button(gpio_num_t pin)
 bool NoteEditor::poll()
 {
     if (!opened) return false;
-    bool any = false, changed = false;
-    Bluetooth::KeyEvent e;
+    bool any = keyed, changed = keyed;
+    keyed = false;
     int64_t now = esp_timer_get_time();
-    while (xQueueReceive(keys, &e, 0) == pdTRUE) {
-        any = true;
-        // Tapping Alt alone opens the menus, or closes them; any other key with it is a chord.
-        bool alt = e.page == 7 && (e.usage == 0xE2 || e.usage == 0xE6);
-        if (alt && e.down) { altArmed = true; continue; }
-        if (alt && altArmed) {
-            altArmed = false;
-            if (menuOpen) menuOpen = false;
-            else openMenu(MENU_FILE);
-            changed = true;
-            continue;
-        }
-        if (e.down) altArmed = false;
-        if (e.page == 7 && e.usage >= 0xE0 && e.usage <= 0xE7) continue;  // the other modifiers alone do nothing
-        if (!e.down) {
-            if (e.page == held.page && e.usage == held.usage) {
-                held = {};
-            }
-            continue;
-        }
-        bool repeats = e.page == 7 && e.usage != K_ENTER && e.usage != K_KEYPAD_ENTER && e.usage != K_ESCAPE &&
-                       !(e.modifiers & Bluetooth::CTRL);
-        held = repeats ? e : Bluetooth::KeyEvent{};
-        heldSince = lastRepeat = now;
-        input(translate(e));
-        changed = true;
-        if (!opened) return true;
-    }
     // A held key repeats, as keyboards leave that to the computer. Every repeat due since the
     // last is applied before the page is drawn again, so the repeat rate is the key's, not the
     // display's: a held Backspace deletes as fast while the panel catches up.
@@ -1117,7 +1122,7 @@ static uint16_t usageFor(int c, bool &shift)
 
 void NoteEditor::console(const char *line)
 {
-    // Wherever a keyboard's keys would go: an open note, else an open text box.
+    // Into the input events, as a keyboard's keys: they go where a keyboard's would.
     auto send = [](uint16_t usage, uint8_t modifiers) {
         Bluetooth::deliver({7, usage, modifiers, true});
         Bluetooth::deliver({7, usage, modifiers, false});
@@ -1147,8 +1152,8 @@ void NoteEditor::console(const char *line)
     for (const auto &k : keys)
         if (name == k.name) { send(k.usage, modifiers); return; }
     if (name == "alt") {  // a tap of Alt alone
-        queueKey({7, 0xE2, (uint8_t)(Bluetooth::ALT & 0x0F), true});
-        queueKey({7, 0xE2, 0, false});
+        Bluetooth::deliver({7, 0xE2, (uint8_t)(Bluetooth::ALT & 0x0F), true});
+        Bluetooth::deliver({7, 0xE2, 0, false});
         return;
     }
     bool shift;
