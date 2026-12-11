@@ -1,3 +1,4 @@
+#include "profile.h"
 #include "frame.h"
 #include "reader.h"
 #include "esp_log.h"
@@ -181,7 +182,10 @@ void Reader::openPage()
 {
     Device::getInstance().clearButtonLatches();
     Device::getInstance().setLatchTimeOut(100000);
+    int64_t from = esp_timer_get_time();
     renderPages(leftPageFrameBuffer, rightPageFrameBuffer,1);
+    PROFILE_LOG(TAG, "timing: spread laid out in %lld ms", (long long)((esp_timer_get_time() - from) / 1000));
+    profileReport("spread");
     if(needsPictureRefresh()) renderer->epd.forceRefresh();
     imagePreviouslyPresent=pictureRefresh();
     if(!fileParser->blockPageOverlay()) renderer->drawBattery(rightPageFrameBuffer,Device::getInstance().getBatteryPercentage());
@@ -194,8 +198,14 @@ void Reader::openPage()
         rightPageFrameBuffer,
         [this]() {
             nextReady = previousReady = false;
+            int64_t from = esp_timer_get_time();
             prerender(2);
+            int64_t next = esp_timer_get_time();
+            profileReport("next spread");
             if (book->currentPage >= 2) prerender(-2);
+            profileReport("previous spread");
+            PROFILE_LOG(TAG, "timing: next spread laid out in %lld ms, previous in %lld ms",
+                     (long long)((next - from) / 1000), (long long)((esp_timer_get_time() - next) / 1000));
         }
     );
     book->currentPageElementIndex = fileParser->pageElementIndex[1]; //store what chapter and html element the current page is at

@@ -1,3 +1,4 @@
+#include "profile.h"
 #include "imageHandler.h"
 #include "device.h"
 #include "esp_heap_caps.h"  // for heap_caps_get_free_size
@@ -602,6 +603,7 @@ void Image::prepare()
         ESP_LOGE(TAG, "Unsupported image format: %s", imagePath.c_str());
         return;
     }
+    ProfileSpan span(PROFILE_IMAGE_SIZE);
     ImageGeometry geometry(format);
     if (basePath.empty()) {
         FILE *file = fopen(imagePath.c_str(), "rb");
@@ -630,6 +632,7 @@ void Image::prepare()
 
 void Image::decodeAndScale(int targetW, int targetH)
 {
+    ProfileSpan span(PROFILE_IMAGE);
     format = detectFormat(imagePath);
     switch (format) {
         case ImageFormat::JPEG:

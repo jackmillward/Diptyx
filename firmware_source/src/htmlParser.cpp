@@ -1,3 +1,4 @@
+#include "profile.h"
 #include <htmlParser.h>
 #include <strings.h>
 #include <algorithm>
@@ -441,6 +442,7 @@ void HtmlParser::layoutFloat()
 
 bool HtmlParser::VisitEnter(const tinyxml2::XMLElement &element, const tinyxml2::XMLAttribute *firstAttribute)
 {
+    ProfileSpan span(PROFILE_VISIT);
   if(doneParsing || outOfMemory()) return false;
   const char *tag_name = element.Name();
 
@@ -758,6 +760,7 @@ bool HtmlParser::VisitEnter(const tinyxml2::XMLElement &element, const tinyxml2:
 /// Visit a text node.
 bool HtmlParser::Visit(const tinyxml2::XMLText &text)
 {
+    ProfileSpan span(PROFILE_VISIT);
   
   if(doneParsing || outOfMemory()) return false;
   if(styleHierarchy.empty()) return true; // outside the body
@@ -974,6 +977,7 @@ void HtmlParser::emptyTextOverflow()
 
 bool HtmlParser::VisitExit(const tinyxml2::XMLElement &element)
 {
+    ProfileSpan span(PROFILE_VISIT);
   if(figure == &element)
   {
     figure = nullptr;
@@ -1184,7 +1188,7 @@ void HtmlParser::parse()
   // A chapter is laid out as it is parsed, holding only the open elements and their
   // earlier siblings, so even a chapter of tens of thousands of elements fits in memory.
   parsing = this;
-  if (parseInPlace) doc.ParseVisiting(const_cast<char *>(htmlRaw), htmlLength, this, parsedWhole);
+  if (parseInPlace) { ProfileSpan span(PROFILE_PARSE); doc.ParseVisiting(const_cast<char *>(htmlRaw), htmlLength, this, parsedWhole); }
   else
   {
     doc.Parse(htmlRaw, htmlLength);

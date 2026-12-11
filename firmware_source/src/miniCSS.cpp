@@ -1,3 +1,4 @@
+#include "profile.h"
 #include "miniCSS.h"
 #include <tinyxml2.h>
 #include <sstream>
@@ -354,6 +355,7 @@ bool StyleSheet::matches(const std::vector<Compound> &selector, int last, const 
 
 const StyleMap &StyleSheet::computed(const tinyxml2::XMLElement &element) const
 {
+    ProfileSpan span(PROFILE_STYLE);
     const char *id = element.Attribute("id");
     const char *classes = element.Attribute("class");
     const char *attribute = element.Attribute("style");

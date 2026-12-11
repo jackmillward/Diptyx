@@ -1,3 +1,4 @@
+#include "profile.h"
 #include "frame.h"
 #include "esp_app_desc.h"
 #include <climits>
@@ -782,10 +783,18 @@ void MenuHandler::openBook(Book *book)
     // paginate it again in case they can be read now. That takes a while, so its notice
     // has its engravings; otherwise only its band is drawn over the library.
     bool paginate = !book->matchesRenderSettings(book->getCurrentRenderSettings()) || book->chapterPageCounts.empty();
+    int64_t noticeFrom = esp_timer_get_time();
+    profileReport("before opening");
     Device::getInstance().notificationHandler->drawBookOpeningNotification(book->title, paginate);
+    PROFILE_LOG("menu", "timing: opening notice drawn in %lld ms", (long long)((esp_timer_get_time() - noticeFrom) / 1000));
+    profileReport("opening notice");
     if(paginate) Device::getInstance().bookHandler->reindexBook(book);
     Reader *reader = Device::getInstance().reader;
-    if(book->badParse || !reader->init(book,renderer))
+    int64_t loadFrom = esp_timer_get_time();
+    bool loaded = !book->badParse && reader->init(book,renderer);
+    PROFILE_LOG("menu", "timing: book loaded in %lld ms", (long long)((esp_timer_get_time() - loadFrom) / 1000));
+    profileReport("book loaded");
+    if(!loaded)
     {
         Device::getInstance().notificationHandler->endIndexing();
         Device::getInstance().notificationHandler->drawErrorNotification(book->title, book->parseError);

@@ -1,3 +1,4 @@
+#include "profile.h"
 /*
  * SPDX-License-Identifier: MIT
  *
@@ -162,6 +163,7 @@ static FILE *streamFile(const std::string &path)
 // returns the number of bytes read.
 static unsigned long streamRead(FT_Stream stream, unsigned long offset, unsigned char *buffer, unsigned long count)
 {
+    ProfileSpan span(PROFILE_FONT_READ);
     FILE *file = streamFile(static_cast<StreamSource *>(stream->descriptor.pointer)->path);
     if (!file || fseek(file, offset, SEEK_SET) != 0) return count ? 0 : 1;
     return count ? fread(buffer, 1, count, file) : 0;
@@ -355,6 +357,7 @@ const OutlineFont::Glyph &OutlineFont::glyph(int codepoint, bool gray)
     int scaled = face && FT_IS_SCALABLE(face) ? advance(codepoint) : 0;
     Glyph &glyph = cache[key];
     if (!face) return glyph;
+    ProfileSpan span(PROFILE_GLYPH);
     // The target mode lets FreeType choose the font's hints, or the auto-hinter for a
     // TrueType font without hinting instructions. Gray glyphs keep the same hints: the
     // outline hinted for black and white, rendered as coverage.

@@ -1,3 +1,4 @@
+#include "profile.h"
 #include "frame.h"
 #include <cmath>
 #include "lineBreak.h"
@@ -600,6 +601,7 @@ int Renderer::drawCharacter(int x, int y, int UTF8Index, bool bold,bool italics,
 
 int Renderer::drawTextCharacter(int x, int baseline, int index, const FontHandler::TextStyle &style, bool color)
 {
+    ProfileSpan span(PROFILE_TEXT);
     if (index == ' ' || index == 0x00A0) return fontHandler.textWidth(' ', style);
     if (index == 0x2003) return style.pixels > 0 ? style.pixels : fontHandler.currentFont.pixels; // an em space
     if (!fontHandler.hasTextGlyph(index, style))
@@ -1029,6 +1031,7 @@ static void drawEngravingRow(PNGDRAW *row)
 
 void Renderer::drawBitmap(const Engraving *engraving, int x, int top)
 {
+    ProfileSpan span(PROFILE_ENGRAVING);
     // The decoder holds its inflate window and buffers, about 50 KB, too much for a stack.
     std::unique_ptr<PNG> png(new (std::nothrow) PNG);
     if (!png) {

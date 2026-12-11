@@ -1,3 +1,4 @@
+#include "profile.h"
 #include "frame.h"
 #include <stdlib.h>
 #include "epd5in83b_V2.h"
@@ -82,7 +83,10 @@ void Epd::beginJob()
 {
     if (xTaskGetCurrentTaskHandle() == EpdIf::displayTask) return;
     if (jobDepth++ > 0) return;
+    int64_t waitFrom = esp_timer_get_time();
+    bool inFlight = jobInFlight && uxSemaphoreGetCount(jobDone) == 0;
     waitJobs();
+    if (inFlight) PROFILE_LOG(TAG, "timing: waited %lld ms for the panels' last update", (long long)((esp_timer_get_time() - waitFrom) / 1000));
     jobOps.clear();
     EpdIf::job = &jobOps;
 }
@@ -102,7 +106,9 @@ void Epd::endJob()
             xTaskCreate([](void *) {
                 for (;;) {
                     xSemaphoreTake(jobReady, portMAX_DELAY);
+                    int64_t from = esp_timer_get_time();
                     EpdIf::runJob(jobOps);
+                    PROFILE_LOG(TAG, "timing: update done in %lld ms", (long long)((esp_timer_get_time() - from) / 1000));
                     xSemaphoreGive(jobDone);
                     Device::wake();   // the main loop says "ready" once the panels show it
                 }

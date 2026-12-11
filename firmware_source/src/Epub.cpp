@@ -1,3 +1,4 @@
+#include "profile.h"
 #include "mbedtls/sha1.h"
 #include <strings.h>
 #include <sys/types.h>
@@ -1294,6 +1295,7 @@ std::string EpubParser::cache_font(const std::string &item_href, int &fontClass)
 
 uint8_t *EpubParser::get_item_contents(const std::string &item_href, size_t *size)
 {
+  ProfileSpan span(PROFILE_CHAPTER);
   std::string path = normalise_path(item_href);
   auto content = zip.read_file_to_memory(path.c_str(), size);
   if (!content)

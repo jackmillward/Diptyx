@@ -1,3 +1,4 @@
+#include "profile.h"
 #include "lineBreak.h"
 #include "contentParser.h"
 #include "hyphenator.h"
@@ -184,6 +185,7 @@ int ContentParser::characterWidth(const Character &c) const
 
 int ContentParser::measure(const Character &c) const
 {
+    ProfileSpan span(PROFILE_MEASURE);
     if (c.index == 0x00AD) return 0; // a soft hyphen
     if (c.index == 0x2003) return c.style.pixels; // an em space
     return renderer->fontHandler.textWidth(c.index == 0x00A0 ? ' ' : c.index, c.style);
@@ -211,6 +213,7 @@ void ContentParser::addCharacter(const Character &c)
 
 void ContentParser::finishLine(bool draw, int align, bool wrapped)
 {
+    ProfileSpan span(PROFILE_LINE);
     // A line's trailing spaces are not set.
     int width = lineBufferWidth;
     size_t end = line.size();
@@ -966,6 +969,7 @@ void ContentParser::parseFloatImage(Image &image, Style &style, bool draw)
 // characters, counting first, before the latest break whose part and hyphen fit room.
 int ContentParser::hyphenation(const Character &first, const std::vector<Character> &rest, int room, const Style &style, int family)
 {
+    ProfileSpan span(PROFILE_HYPHEN);
     int setting = Device::getInstance().renderSettings.hyphenation;
     if (setting == HYPHENATE_OFF || style.hyphens == HYPHENS_NONE) return 0;
     bool patterns = setting == HYPHENATE_ALWAYS || style.hyphens == HYPHENS_AUTO;
