@@ -760,6 +760,34 @@ int Renderer::drawUiCharacter(int x, int baseline, int codepoint, int pixels, bo
     return fontHandler.fallbackWidth(codepoint)*scale;
 }
 
+int Renderer::faceTextWidth(OutlineFont &face, const std::string &utf8String)
+{
+    int width = 0;
+    for (int c : utf8ToCodePoints(utf8String)) {
+        if (c != ' ' && !face.hasGlyph(c)) return -1;
+        width += face.advance(c);
+    }
+    return width;
+}
+
+int Renderer::drawFaceText(OutlineFont &face, int x, int baseline, const std::string &utf8String, bool color)
+{
+    std::vector<int> text = utf8ToCodePoints(utf8String);
+    for (int c : text)
+        if (c != ' ' && !face.hasGlyph(c)) return -1;
+    int start = x;
+    for (int c : text) {
+        const OutlineFont::Glyph &glyph = face.glyph(c, true);
+        for (int r = 0; r < glyph.rows; r++)
+            for (int col = 0; col < glyph.width; col++) {
+                int level = glyph.level(r, col);
+                if (level) inkLevel(x + glyph.left + col, baseline + glyph.top - 1 - r, level, color);
+            }
+        x += glyph.advance;
+    }
+    return x - start;
+}
+
 void Renderer::drawUiText(int x, int baseline, const std::string &utf8String, int pixels, bool bold, bool color)
 {
     for(int codepoint : utf8ToCodePoints(utf8String)) x += drawUiCharacter(x, baseline, codepoint, pixels, bold, color);
@@ -1074,6 +1102,8 @@ void Renderer::drawBitmap(const Engraving *engraving, int x, int top)
 
 void Renderer::drawInset(const Engraving *engraving)
 {
+    // A menu without one, such as a level of the font picker, leaves the right page empty.
+    if (!engraving) return;
     drawBitmap(engraving, (EPD_HEIGHT - INSET_WIDTH) / 2, (EPD_WIDTH + INSET_HEIGHT) / 2);
 }
 

@@ -317,6 +317,26 @@ uint32_t OutlineFont::glyphIndex(int codepoint)
     return index;
 }
 
+int OutlineFont::unitsPerEm() const
+{
+    return face ? face->units_per_EM : 0;
+}
+
+int OutlineFont::capHeightUnits()
+{
+    if (!face || !FT_IS_SCALABLE(face)) return 0;
+    if (const TT_OS2 *os2 = (const TT_OS2 *)FT_Get_Sfnt_Table(face, FT_SFNT_OS2))
+        if (os2->version >= 2 && os2->sCapHeight > 0) return os2->sCapHeight;
+    activate();
+    FT_UInt index = FT_Get_Char_Index(face, 'H');
+    if (!index || FT_Load_Glyph(face, index, FT_LOAD_NO_SCALE | FT_LOAD_NO_HINTING) != 0 ||
+        face->glyph->format != FT_GLYPH_FORMAT_OUTLINE)
+        return 0;
+    FT_BBox box;
+    FT_Outline_Get_CBox(&face->glyph->outline, &box);
+    return box.yMax > 0 ? (int)box.yMax : 0;
+}
+
 bool OutlineFont::hasGlyph(int codepoint)
 {
     return face && glyphIndex(codepoint) != 0;

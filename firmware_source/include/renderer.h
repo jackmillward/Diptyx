@@ -65,6 +65,10 @@ public:
     int uiTextWidth(const std::string &utf8String, bool bold, int pixels);
     int drawUiCharacter(int x, int baseline, int codepoint, int pixels, bool bold, bool color = true);
     void drawUiText(int x, int baseline, const std::string &utf8String, int pixels, bool bold, bool color = true);
+    // Text in a face of its own, in gray: its width, and drawing it. Both return -1, drawing
+    // nothing, when the face lacks one of its characters.
+    int faceTextWidth(OutlineFont &face, const std::string &utf8String);
+    int drawFaceText(OutlineFont &face, int x, int baseline, const std::string &utf8String, bool color = true);
     // Returns the menu text size in pixels per em, which interface text outside books uses.
     int uiPixels();
     // Returns the book font's size, which interface text drawn over a book uses.

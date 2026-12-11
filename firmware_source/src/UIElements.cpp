@@ -187,7 +187,7 @@ void MenuElement::renderElement(unsigned char *rightPage)
         for (int i = breaks[c]; i < breaks[c + 1]; i++) {
             if (i > breaks[c]) {
                 y -= 1;
-                renderer->drawRectangle(MENU_SIDE, y, EPD_HEIGHT - 2 * MENU_SIDE, 1, true); // the rule between items
+                if (rules) renderer->drawRectangle(MENU_SIDE, y, EPD_HEIGHT - 2 * MENU_SIDE, 1, true); // the rule between items
             }
             y -= children[i]->getElementHeight();
             children[i]->onRight = c > 0;
@@ -409,6 +409,34 @@ void ValueElement::ReadValue()
 
 
 
+
+int FontEntryElement::getElementHeight() const
+{
+    MenuMetrics m = menuMetrics(renderer);
+    return (heading.empty() ? 1 : 2) * (m.line + 2 * m.pad);
+}
+
+void FontEntryElement::renderIcon(int y, bool highlight)
+{
+    MenuMetrics m = menuMetrics(renderer);
+    int rowHeight = m.line + 2 * m.pad; // the name's row, at the bottom; the heading's above it
+    if (!heading.empty()) {
+        // The heading in its own row, set as the menu's text is in a row, a rule below it.
+        renderer->drawUiText(MENU_SIDE + m.pad, y + 2 * rowHeight - m.pad - m.ascent, heading, m.pixels, false, true);
+        renderer->drawRectangle(MENU_SIDE, y + rowHeight, EPD_HEIGHT - 2 * MENU_SIDE, 1, true);
+    }
+    if (highlight) renderer->drawRectangle(MENU_SIDE, y + MENU_GAP, EPD_HEIGHT - 2 * MENU_SIDE, rowHeight - 2 * MENU_GAP, true);
+    int x = MENU_SIDE + 2 * m.pad, width = EPD_HEIGHT - MENU_SIDE - m.pad - x;
+    int cap = renderer->fontHandler.uiCapHeight(m.pixels);
+    // The name's capitals centered in its row, as the menu's text sits in its own.
+    int baseline = y + (rowHeight - cap) / 2;
+    if (OutlineFont *face = renderer->fontHandler.previewFace(family, cap)) {
+        int textWidth = renderer->faceTextWidth(*face, elementName);
+        if (textWidth >= 0 && textWidth <= width && renderer->drawFaceText(*face, x, baseline, elementName, !highlight) >= 0)
+            return;
+    }
+    renderer->drawUiText(x, baseline, fitText(renderer, elementName, true, m.pixels, width), m.pixels, true, !highlight);
+}
 
 // A dropdown shows its label, then the value centered in a column as wide as the widest
 // value, then ▼. When selected, the values open as a list in that column, starting at the

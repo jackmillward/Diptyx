@@ -198,6 +198,18 @@ private:
     static UiFont uiFonts[3];  // text, bold text, icons
     bool uiBoldSynthetic = false; // the chosen family has no bold face: bold is overstruck
     OutlineFont *uiFont(UiFont &font, int pixels);
+public:
+    // A family's regular face at the size that sets its capital H capHeight pixels tall, for
+    // the font picker to show a family's name in its own face, as large as the menu's text
+    // looks; the last dozen are kept, as a page of names is drawn again. Null for a family
+    // that cannot be opened, or a bitmap family.
+    OutlineFont *previewFace(int family, int capHeight);
+    // The menu font's capital H at a pixel size, in pixels.
+    int uiCapHeight(int pixels);
+private:
+    struct Preview { int family, capHeight; uint32_t used; std::unique_ptr<OutlineFont> font; };
+    std::vector<Preview> previews;
+    uint32_t previewUse = 0;
     std::unique_ptr<OutlineFont> outlineStyles[4]; // bold, italic, and bold italic faces, opened when first used
     std::map<std::pair<int, int>, std::unique_ptr<OutlineFont>> scaledFaces; // by style and pixel size
     // Faces holds a family's faces other than the book font's, by style. They are opened at

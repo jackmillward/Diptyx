@@ -46,6 +46,10 @@ class MenuHandler
         std::string screenJson();
         // Apply a value item's value as confirming it in the menu does.
         void applyValue(const std::shared_ptr<ValueElement> &value);
+        // The font picker: a family picker's families as a menu filling both pages, grouped
+        // by what they are for, each name set in its own face (FontEntryElement).
+        void openFontPicker(const std::shared_ptr<ValueElement> &value);
+        std::shared_ptr<MenuElement> fontPicker; // the picker last opened, held while it is in use
         // The console's "set NAME=VALUE": find the value item of that name anywhere in the
         // menus and give it the value whose label (or number) is VALUE. Returns what was done.
         std::string setByName(const std::string &name, const std::string &value);

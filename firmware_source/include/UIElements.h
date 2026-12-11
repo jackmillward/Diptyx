@@ -128,6 +128,7 @@ class MenuElement : public UIElement {
     int pageEnd = -1;   // and the one after its last
     std::vector<int> pageStarts; // the first item of each page or spread, up to the one last drawn
     const Engraving *inset = ENGRAVING_MENU_INSET; // the engraving on an otherwise empty right page
+    bool rules = true; // a rule between items; the font picker's names stand without them
     private:
 
 };
@@ -292,6 +293,20 @@ public:
 
 private:
     ActionCallback action;
+};
+
+// A family in the font picker, its name set in its own regular face, as tall in capitals as
+// the menu's text, so faces are chosen by their look; in the menu font when the face cannot
+// set its name. The first of a group carries the group's heading above it, not selectable.
+class FontEntryElement : public ActionElement {
+public:
+    FontEntryElement(Renderer *renderer, int family, std::string name, std::string heading, ActionCallback choose)
+        : ActionElement(renderer, std::move(name), "", std::move(choose)), family(family), heading(std::move(heading)) {}
+    int family;
+    std::string heading;
+    int textLines() const override { return 1; }
+    int getElementHeight() const override; // a row for the name, and one for the heading above it
+    void renderIcon(int y, bool highlight) override;
 };
 
 class DropdownElement : public UIHorizontalElement {

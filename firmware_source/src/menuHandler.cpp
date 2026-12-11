@@ -561,6 +561,11 @@ void MenuHandler::middleButtonAction()
             {
                 //if(!this->buzzDisabled) Device::buzz();
                 auto valueElement = std::static_pointer_cast<ValueElement>(menu->children[menu->selectedChildIndex]);
+                if(valueElement == fontSelectBox || valueElement == menuFontBox)
+                {
+                    openFontPicker(valueElement);
+                    return;
+                }
                 if(valueElement->toggles() && !valueElement->selected)
                 {
                     valueElement->selectedValueIndex = 1 - valueElement->selectedValueIndex;
@@ -617,6 +622,130 @@ void MenuHandler::middleButtonAction()
             // }
         }
     }
+}
+
+// The font picker's groups. Serif and Sans serif hold the families one reads books in: text
+// faces with all four of their faces. The rest, a level further, are Other's.
+namespace {
+enum FontGroup { SERIF_TEXT, SANS_TEXT, MONOSPACE_GROUP, SCRIPT, DISPLAY, SERIF_INCOMPLETE, SANS_INCOMPLETE, BITMAP, GROUPS };
+const char *const FONT_GROUP_NAMES[GROUPS] = {"Serif", "Sans serif", "Monospace", "Script", "Display",
+                                               "Serif, incomplete", "Sans serif, incomplete", "Bitmap"};
+int fontGroup(const FontHandler::fontFamily &fam)
+{
+    if (!fam.strikes.empty() || fam.stylePaths[0].empty()) return BITMAP;
+    if (fam.kind == OutlineFont::CURSIVE) return SCRIPT;
+    if (fam.kind == OutlineFont::FANTASY || fam.kind == OutlineFont::SYMBOL) return DISPLAY;
+    if (fam.fontClass == OutlineFont::MONOSPACE) return MONOSPACE_GROUP;
+    bool serif = fam.fontClass == OutlineFont::SERIF;
+    if (fam.complete()) return serif ? SERIF_TEXT : SANS_TEXT;
+    return serif ? SERIF_INCOMPLETE : SANS_INCOMPLETE;
+}
+}
+
+void MenuHandler::openFontPicker(const std::shared_ptr<ValueElement> &value)
+{
+    auto settings = currentElement;
+    FontHandler &fonts = renderer->fontHandler;
+    int current = value->values.empty() ? -1 : value->values[value->selectedValueIndex];
+    std::vector<int> members[GROUPS];
+    for (int i = 0; i < (int)fonts.families.size(); i++) members[fontGroup(fonts.families[i])].push_back(i);
+    for (auto &group : members)
+        std::sort(group.begin(), group.end(), [&](int a, int b) {
+            return strcasecmp(fonts.families[a].label.c_str(), fonts.families[b].label.c_str()) < 0;
+        });
+
+    // Whether entries of these heights fill no more than the screen, both pages, laid out as
+    // MenuElement::renderElement lays them out.
+    MenuMetrics m = menuMetrics(renderer);
+    int room = (EPD_WIDTH - m.titleHeight - m.line) - m.titleHeight;
+    int line = m.line + 2 * m.pad + 1, headed = 2 * (m.line + 2 * m.pad) + 1;   // FontEntryElement's heights
+    auto fits = [&](const std::vector<int> &heights) {
+        int pages = 1, used = 0;
+        for (int h : heights) {
+            if (used + h > room) { pages++; used = 0; }
+            used += h;
+        }
+        return pages <= 2;
+    };
+    auto choose = [this, value, settings](int family) {
+        for (size_t i = 0; i < value->values.size(); i++)
+            if (value->values[i] == family) value->selectedValueIndex = i;
+        applyValue(value);
+        currentElement = settings;   // the picker is kept until the next replaces it: this runs in it
+        renderer->epd.forceRefresh();
+        drawMenu();
+    };
+    // A level of the picker: units in order, each a group, or several (Other's); every group
+    // shown in place under its heading if all fit, else each unit in place while the rest
+    // still fit as entries, and the rest as entries leading to levels of their own.
+    std::function<std::shared_ptr<MenuElement>(const std::string &, const std::vector<std::vector<int>> &, bool)> level;
+    level = [&](const std::string &title, const std::vector<std::vector<int>> &units, bool top)
+        -> std::shared_ptr<MenuElement> {
+        auto menu = std::make_shared<MenuElement>(renderer, title, "");
+        menu->inset = nullptr;
+        menu->rules = false;   // the names stand alone, each group under its heading's rule
+        std::vector<std::vector<int>> shown;
+        for (const auto &unit : units) {
+            std::vector<int> groups;
+            for (int g : unit) if (!members[g].empty()) groups.push_back(g);
+            if (!groups.empty()) shown.push_back(groups);
+        }
+        auto groupHeights = [&](int g, std::vector<int> &heights) {
+            for (size_t i = 0; i < members[g].size(); i++) heights.push_back(i == 0 ? headed : line);
+        };
+        (void)top;
+        std::vector<int> all;
+        for (const auto &unit : shown) for (int g : unit) groupHeights(g, all);
+        std::vector<bool> inPlace(shown.size(), true);
+        bool single = shown.size() == 1 && shown[0].size() == 1;   // pages through, however long
+        if (!single && !fits(all)) {
+            // In place while they fit with an entry for each unit after; a unit of several
+            // groups (Other) only when everything fits, which it did not.
+            std::vector<int> heights;
+            for (size_t u = 0; u < shown.size(); u++) {
+                std::vector<int> trial = heights;
+                for (int g : shown[u]) groupHeights(g, trial);
+                for (size_t rest = u + 1; rest < shown.size(); rest++) trial.push_back(line);
+                inPlace[u] = shown[u].size() == 1 && fits(trial);
+                if (inPlace[u]) for (int g : shown[u]) groupHeights(g, heights);
+                else heights.push_back(line);
+            }
+        }
+        for (size_t u = 0; u < shown.size(); u++) {
+            if (inPlace[u]) {
+                for (int g : shown[u])
+                    for (size_t i = 0; i < members[g].size(); i++) {
+                        int family = members[g][i];
+                        auto entry = std::make_shared<FontEntryElement>(renderer, family, fonts.families[family].label,
+                                                                        i == 0 && !single ? FONT_GROUP_NAMES[g] : "",
+                                                                        [choose, family]() { choose(family); });
+                        menu->addChild(entry);
+                        if (family == current) menu->selectedChildIndex = menu->children.size() - 1;
+                    }
+                continue;
+            }
+            // A unit too long for the page: a level of its own, its groups each a unit there.
+            std::vector<std::vector<int>> inner;
+            for (int g : shown[u]) inner.push_back({g});
+            std::string name = shown[u].size() == 1 ? FONT_GROUP_NAMES[shown[u][0]] : "Other";
+            auto sub = level(name, inner, false);
+            menu->addChild(sub);
+            // (the picker's actions are all FontEntryElements)
+            for (const auto &child : sub->children)
+                if (child->getType() == UIElementType::Action &&
+                    std::static_pointer_cast<FontEntryElement>(child)->family == current)
+                    menu->selectedChildIndex = menu->children.size() - 1;
+            // A level of one group too long for both pages pages through it, as menus do.
+        }
+        return menu;
+    };
+    std::vector<std::vector<int>> units = {{SERIF_TEXT}, {SANS_TEXT},
+                                           {MONOSPACE_GROUP, SCRIPT, DISPLAY, SERIF_INCOMPLETE, SANS_INCOMPLETE, BITMAP}};
+    fontPicker = level(value->elementName, units, true);
+    fontPicker->setParent(settings);
+    currentElement = fontPicker;
+    renderer->epd.forceRefresh();
+    drawMenu();
 }
 
 void MenuHandler::applyValue(const std::shared_ptr<ValueElement> &valueElement)

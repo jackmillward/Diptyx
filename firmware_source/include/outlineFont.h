@@ -79,6 +79,10 @@ public:
     bool setPixelSize(int pixels);
 
     bool hasGlyph(int codepoint);
+    // The height of the face's capital letters, in its design units over unitsPerEm: OS/2's
+    // sCapHeight, else the top of its H. 0 for a bitmap font.
+    int capHeightUnits();
+    int unitsPerEm() const;
     // This returns the glyph for a code point, or the font's .notdef glyph when it has none.
     // With gray, the glyph is the same hinted outline rendered as coverage, in four levels of
     // ink (frame.h) rather than inked or not; a bitmap font's glyphs are as they are.

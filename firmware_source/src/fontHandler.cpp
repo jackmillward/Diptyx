@@ -171,6 +171,39 @@ static bool openFontPath(OutlineFont &font, const std::string &path)
     return false;
 }
 
+OutlineFont *FontHandler::previewFace(int family, int capHeight)
+{
+    if (family < 0 || family >= (int)families.size() || capHeight <= 0) return nullptr;
+    for (auto &preview : previews)
+        if (preview.family == family && preview.capHeight == capHeight) {
+            preview.used = ++previewUse;
+            return preview.font.get();
+        }
+    const fontFamily &fam = families[family];
+    if (fam.stylePaths[0].empty() || !fam.strikes.empty()) return nullptr;
+    auto font = std::make_unique<OutlineFont>();
+    if (!openFontPath(*font, fam.stylePaths[0]) || !font->isScalable()) return nullptr;
+    int units = font->capHeightUnits(), em = font->unitsPerEm();
+    if (units <= 0 || em <= 0) return nullptr;
+    int pixels = std::max(4, std::min(96, (capHeight * em + units / 2) / units));
+    if (!font->setPixelSize(pixels)) return nullptr;
+    if (previews.size() >= 12) {
+        auto oldest = std::min_element(previews.begin(), previews.end(),
+                                       [](const Preview &a, const Preview &b) { return a.used < b.used; });
+        previews.erase(oldest);
+    }
+    previews.push_back({family, capHeight, ++previewUse, std::move(font)});
+    return previews.back().font.get();
+}
+
+int FontHandler::uiCapHeight(int pixels)
+{
+    OutlineFont *font = uiFont(uiFonts[0], pixels);
+    if (!font) return pixels * 3 / 4;
+    const OutlineFont::Glyph &h = font->glyph('H');
+    return h.top > 0 ? h.top : pixels * 3 / 4;
+}
+
 int FontHandler::familyIndex(const std::string &name)
 {
     int builtin = 0;
