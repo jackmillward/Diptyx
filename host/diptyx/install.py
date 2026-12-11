@@ -124,6 +124,11 @@ def collection_files(collection, base, local, offline):
     here = [n for n in names if n in local]
     missing = [n for n in names if n not in local]
     files = []
+    # What its families are, where their fonts do not say, for the font picker: carried in
+    # the index, so it is written whether the fonts come from here or from the zip.
+    classes = collection.get("classes")
+    if classes:
+        files.append(("fonts", classes["file"], classes["text"].encode()))
     licenses = {}
     for name in here:
         files.append(("fonts", name, local[name].read_bytes()))
@@ -145,6 +150,8 @@ def collection_files(collection, base, local, offline):
         for name in z.namelist():
             folder, _, base_name = name.rpartition("/")
             if not base_name or not folder or folder.startswith("/") or ".." in folder.split("/"):
+                continue
+            if classes and base_name == classes["file"]:
                 continue
             if folder.endswith("licenses") or base_name not in local:
                 files.append((folder, base_name, z.read(name)))
