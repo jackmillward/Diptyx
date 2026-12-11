@@ -21,6 +21,7 @@
  */
 
 #pragma once
+#include <unordered_map>
 #include <stdint.h>
 #include <string>
 #include <vector>
@@ -50,15 +51,16 @@ public:
 private:
     struct Source;
     bool parse(Source &source);
-    // The packed digits of the pattern with these letters, or nullptr.
-    const uint8_t *find(const char *key, size_t length) const;
+    // The packed digits of the pattern with these letters, or nullptr; and whether a longer
+    // pattern begins with them, so a longer key can match.
+    const uint8_t *find(const char *key, size_t length, bool &longer) const;
     // The patterns, sorted by their letters' bytes as the file lists them: each a length byte,
     // its letters (UTF-8), and a digit a nibble for each gap, low nibble first. Every 16th
     // pattern's offset is kept, and a search finds its block, then reads along it.
     std::string table;
     std::vector<uint32_t> blocks;
     size_t count = 0;
-    std::vector<std::string> exceptions; // each word as its letters, a 0, then 1 where it breaks
+    std::unordered_map<std::string, std::string> exceptions; // each word's letters, to 1 after each letter it breaks after
     int longest = 0;                     // the most letters in a pattern
 };
 
