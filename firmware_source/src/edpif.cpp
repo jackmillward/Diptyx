@@ -10,9 +10,11 @@ bool EpdIf::panelsOff = false;
 std::vector<uint8_t> *EpdIf::job = nullptr;
 TaskHandle_t EpdIf::displayTask = nullptr;
 void (*EpdIf::waitHook)(gpio_num_t, gpio_num_t, int) = nullptr;
+bool (*EpdIf::skipHook)() = nullptr;
+volatile uint8_t EpdIf::skipped = 0;
 
 // A recorded job is a list of operations, each an opcode and its arguments.
-enum : uint8_t { OP_WRITE, OP_BYTE, OP_BLOCK, OP_DELAY, OP_WAIT, OP_INIT, OP_SHUTDOWN };
+enum : uint8_t { OP_WRITE, OP_BYTE, OP_BLOCK, OP_DELAY, OP_WAIT, OP_INIT, OP_SHUTDOWN, OP_SKIPPABLE };
 
 bool EpdIf::recording()
 {
@@ -178,6 +180,24 @@ void EpdIf::recordWait(gpio_num_t first, gpio_num_t second, int blinks)
     job->insert(job->end(), {OP_WAIT, (uint8_t)first, (uint8_t)second, (uint8_t)blinks});
 }
 
+// A skippable part is its opcode, its bit, and the length of the operations it holds.
+size_t EpdIf::beginSkippable(uint8_t bit)
+{
+    if (!recording()) return SIZE_MAX;
+    job->push_back(OP_SKIPPABLE);
+    job->push_back(bit);
+    size_t at = job->size();
+    put32(*job, 0);
+    return at;
+}
+
+void EpdIf::endSkippable(size_t at)
+{
+    if (at == SIZE_MAX || !recording()) return;
+    uint32_t length = job->size() - (at + 4);
+    for (int i = 0; i < 4; i++) (*job)[at + i] = length >> (8 * i);
+}
+
 // Do a recorded job, in the display task. Blocks go out through a DMA buffer of their own,
 // as the recording is in PSRAM.
 void EpdIf::runJob(const std::vector<uint8_t> &ops)
@@ -206,6 +226,16 @@ void EpdIf::runJob(const std::vector<uint8_t> &ops)
         case OP_WAIT: waitHook((gpio_num_t)(int8_t)p[0], (gpio_num_t)(int8_t)p[1], p[2]); p += 3; break;
         case OP_INIT: initSPI(); break;
         case OP_SHUTDOWN: shutDownSPI(); break;
+        case OP_SKIPPABLE: {
+            uint8_t bit = p[0];
+            uint32_t length = get32(p + 1);
+            p += 5;
+            if (skipHook && skipHook()) {
+                skipped = skipped | bit;
+                p += length;
+            }
+            break;
+        }
         }
     }
 }

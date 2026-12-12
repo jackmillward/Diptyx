@@ -54,6 +54,13 @@ public:
     static void recordWait(gpio_num_t first, gpio_num_t second, int blinks);
     static void (*waitHook)(gpio_num_t first, gpio_num_t second, int blinks);
     static void runJob(const std::vector<uint8_t> &ops);
+    // A part of a job the display task may skip, recorded between beginSkippable and
+    // endSkippable: as the task comes to it, it asks skipHook, and when told to, goes on after
+    // it and sets the part's bit in skipped, for the recording code to account for.
+    static size_t beginSkippable(uint8_t bit);
+    static void endSkippable(size_t at);
+    static bool (*skipHook)();
+    static volatile uint8_t skipped;
 
 private:
     

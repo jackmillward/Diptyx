@@ -903,6 +903,9 @@ void main_task(void *param) {
         esp_err_t configured = esp_pm_configure(&pm);
         if (configured != ESP_OK) ESP_LOGE("power", "No automatic light sleep: %s", esp_err_to_name(configured));
     }
+    // A turn's gray pass is skipped when the screen has changed again while it was drawn
+    // (drawing is owed): input that changes nothing leaves it to finish.
+    EpdIf::skipHook = []() { return Device::getInstance().drawOwed; };
     pauseStartupDeadline();
     while(1) //this is the main interaction loop
     {
@@ -953,6 +956,11 @@ void main_task(void *param) {
         // the display task wakes the loop as it finishes.
         if(!anyButtonDown && !renderer->epd.updating() && !device.drawOwed && NoteEditor::instance().finishDue() == INT64_MAX) {
             renderer->epd.finishRefresh();
+            // Grays a press skipped, with nothing drawn since that would bring them.
+            if(renderer->epd.graysPending() && !device.pressWaiting()) renderer->epd.finishGrays();
+        }
+        if(!anyButtonDown && !renderer->epd.updating() && !device.drawOwed && NoteEditor::instance().finishDue() == INT64_MAX &&
+           !renderer->epd.graysPending()) {
             if(readyOwed) {
                 ESP_LOGI(TAG, "ready %u", (unsigned)device.lastPress);
                 readiedPress = device.lastPress;

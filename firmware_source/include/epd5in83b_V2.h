@@ -117,6 +117,19 @@ public:
     void displayGray(const unsigned char *left, const unsigned char *right, bool full);
     void runGray(const unsigned char *left, const unsigned char *right, bool full);
     unsigned char *draftMask[2] = {nullptr, nullptr};   // one plane each, by isLeft
+    // A turn's second pass, the grays, is skipped when the next screen is waiting
+    // (EpdIf::skipHook): the pixels it would have brought to a gray (grayPending, by isLeft)
+    // were left white by the first, and are recorded so once the job is done.
+    unsigned char *grayPending[2] = {nullptr, nullptr};
+    void settleSkipped();
+    // What each panel's last turn was to show (by isLeft), and whether its grays are still
+    // owed after a skip: finishGrays sends them once nothing waits, as the input that skipped
+    // them may draw nothing (a Shift pressed alone), and any later turn of the panel covers
+    // them.
+    unsigned char *intended[2] = {nullptr, nullptr};
+    bool graysOwed[2] = {false, false};
+    bool graysPending() const { return graysOwed[0] || graysOwed[1]; }
+    void finishGrays();
     bool draftedAny[2] = {false, false};
     // Whether each panel's controller is set up and powered (by isLeft), and the dark mode
     // it was set up for (its VCOM and data interval).

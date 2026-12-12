@@ -136,6 +136,49 @@ void Epd::waitJobs()
     if (!jobInFlight || xTaskGetCurrentTaskHandle() == EpdIf::displayTask) return;
     xSemaphoreTake(jobDone, portMAX_DELAY);
     jobInFlight = false;
+    settleSkipped();
+}
+
+// A panel whose gray pass was skipped shows white where the grays were to be.
+void Epd::settleSkipped()
+{
+    uint8_t bits = EpdIf::skipped;
+    EpdIf::skipped = 0;
+    for (bool isLeft : {true, false}) {
+        if (!(bits & (isLeft ? 1 : 2)) || !grayPending[isLeft] || !grayShown[isLeft]) continue;
+        unsigned char *shownPage = grayShown[isLeft];
+        for (size_t i = 0; i < PLANE_BYTES; i++) {
+            shownPage[i] &= ~grayPending[isLeft][i];
+            shownPage[PLANE_BYTES + i] &= ~grayPending[isLeft][i];
+        }
+        graysOwed[isLeft] = true;
+        ESP_LOGI(TAG, "%s panel's grays left for the next update", isLeft ? "left" : "right");
+    }
+}
+
+void Epd::finishGrays()
+{
+    finishRefresh();
+    const unsigned char *left = graysOwed[1] && intended[1] ? intended[1] : nullptr;
+    const unsigned char *right = graysOwed[0] && intended[0] ? intended[0] : nullptr;
+    graysOwed[0] = graysOwed[1] = false;
+    if (!left && !right) return;
+    // runGray copies the page into grayShown, so it is sent from a copy of its own.
+    static unsigned char *copies[2] = {nullptr, nullptr};
+    const unsigned char *pages[2] = {right, left};
+    for (int side = 0; side < 2; side++) {
+        if (!pages[side]) continue;
+        if (!copies[side]) copies[side] = (unsigned char *)heap_caps_malloc(FRAME_BYTES, MALLOC_CAP_SPIRAM);
+        if (!copies[side]) return;
+        memcpy(copies[side], pages[side], FRAME_BYTES);
+        pages[side] = copies[side];
+    }
+    ESP_LOGI(TAG, "finishing the grays left");
+    bool deferred = deferFullRefresh;
+    deferFullRefresh = true;
+    Job job(*this);
+    displayGray(pages[1], pages[0], false);
+    deferFullRefresh = deferred;
 }
 
 const unsigned char *Epd::shown(bool isLeft) const
@@ -909,23 +952,38 @@ void Epd::runGray(const unsigned char *left, const unsigned char *right, bool fu
         }
         // Pass 2: the pixels going to a gray, from white, each panel as soon as its first
         // pass is done.
+        for (bool isLeft : sides) {
+            if (!grayPending[isLeft]) grayPending[isLeft] = (unsigned char *)heap_caps_malloc(PLANE_BYTES, MALLOC_CAP_SPIRAM);
+            if (grayPending[isLeft] && !toGray) memset(grayPending[isLeft], 0, PLANE_BYTES);
+        }
         if (toGray)
             for (bool isLeft : sides) {
                 const unsigned char *page = pages[isLeft], *shownPage = grayShown[isLeft];
                 for (size_t i = 0; i < PLANE_BYTES; i++) {
                     unsigned char changed = (page[i] ^ shownPage[i]) | (page[PLANE_BYTES + i] ^ shownPage[PLANE_BYTES + i]);
-                    unsigned char gray = changed & (page[i] ^ page[PLANE_BYTES + i]);
+                        unsigned char gray = changed & (page[i] ^ page[PLANE_BYTES + i]);
                     old[i] = page[PLANE_BYTES + i] & gray;
                     fresh[i] = page[i] & gray;
+                    if (grayPending[isLeft]) grayPending[isLeft][i] = gray;
                 }
                 activateDisplay(isLeft);
                 WaitUntilIdle();
+                // Skipped when the next screen is waiting: its text is shown, its grays wait.
+                size_t skippable = EpdIf::beginSkippable(isLeft ? 1 : 2);
                 tables(0, 0, t.light, t.dark, 0, 0);
                 pulled(0x22, t.light, t.lightBack);
                 pulled(0x23, t.dark, t.darkBack);
                 pass(isLeft, old, fresh);
+                EpdIf::endSkippable(skippable);
             }
         waitSides();
+    }
+    // What the panels are to show, kept in case their grays are skipped; this update covers
+    // any grays owed before it.
+    for (bool isLeft : sides) {
+        if (!intended[isLeft]) intended[isLeft] = (unsigned char *)heap_caps_malloc(FRAME_BYTES, MALLOC_CAP_SPIRAM);
+        if (intended[isLeft] && intended[isLeft] != pages[isLeft]) memcpy(intended[isLeft], pages[isLeft], FRAME_BYTES);
+        graysOwed[isLeft] = false;
     }
     if (left) memcpy(grayShown[1], left, FRAME_BYTES);
     if (right) memcpy(grayShown[0], right, FRAME_BYTES);
