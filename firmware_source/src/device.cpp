@@ -852,6 +852,37 @@ void Device::resetLatchTimeOut(int duration)
     latchTimeOut = esp_timer_get_time() + duration;
 }
 
+// The right page as its panel shows it, for the standby band to be drawn over, at the bottom
+// of the right page, above the power button that enters standby and leaves it.
+static unsigned char *standbyRightPage(Renderer *renderer)
+{
+    static unsigned char *page = (unsigned char *)heap_caps_malloc(FRAME_BYTES, MALLOC_CAP_SPIRAM);
+    renderer->epd.finishRefresh();
+    const unsigned char *shown = renderer->epd.shown(false);
+    if (!page) return nullptr;
+    if (shown) memcpy(page, shown, FRAME_BYTES);
+    else memset(page, 0, FRAME_BYTES);
+    return page;
+}
+
+// The book's cover, drawn in the renderer's buffer, on the left page, with the standby band
+// over the right page as it is shown.
+static void standbyCover(Renderer *renderer, const std::string &message)
+{
+    unsigned char *cover = renderer->framebuffer;
+    unsigned char *right = standbyRightPage(renderer);
+    renderer->epd.forceRefresh();
+    if (!right) {
+        renderer->epd.DisplayPicture(true, cover);
+        return;
+    }
+    renderer->framebuffer = right;
+    int width, height;
+    renderer->drawStandbyBand(message, width, height);
+    renderer->framebuffer = cover;
+    renderer->epd.DisplayPictureBoth(cover, right);
+}
+
 void Device::displayOffScreen(std::string message)
 {
     //when entering deep sleep, there are 3 possible idle screens. 
@@ -878,9 +909,12 @@ void Device::displayOffScreen(std::string message)
             }
         }
 
-        renderer->framebuffer = menuHandler->leftPageFrameBuffer;
+        // The message at the bottom of the right page, above the power button that enters
+        // standby and leaves it, as the power-off notice is placed.
+        renderer->framebuffer = menuHandler->rightPageFrameBuffer;
         int width, height;
         renderer->drawStandbyBand(message, width, height);
+        renderer->framebuffer = menuHandler->leftPageFrameBuffer;
 
         renderer->epd.forceRefresh();
         renderer->epd.DisplayPictureBoth(menuHandler->leftPageFrameBuffer,menuHandler->rightPageFrameBuffer);
@@ -894,11 +928,7 @@ void Device::displayOffScreen(std::string message)
         cover_image.decodeToPage(EPD_HEIGHT,EPD_WIDTH);
         cover_image.floydSteinbergDither();
         renderer->drawImage(cover_image,0,0);
-        
-        int width, height;
-        renderer->drawStandbyBand(message, width, height);
-        renderer->epd.forceRefresh();
-        renderer->epd.DisplayPicture(true,renderer->framebuffer);
+        standbyCover(renderer, message);
     }
     else if(Device::getInstance().deviceSettings.standbyScreen==1 && Device::getInstance().state==Device::State::simpleReader) //Idle screen 2: the cover of the current book
     {
@@ -909,25 +939,17 @@ void Device::displayOffScreen(std::string message)
         cover_image.decodeToPage(EPD_HEIGHT,EPD_WIDTH);
         cover_image.floydSteinbergDither();
         renderer->drawImage(cover_image,0,0);
-        
-        int width, height;
-        renderer->drawStandbyBand(message, width, height);
-        renderer->epd.forceRefresh();
-        renderer->epd.DisplayPicture(true,renderer->framebuffer);
+        standbyCover(renderer, message);
     }
-    else { // Idle screen 3: a standby band at the bottom of the left page
-        // Over what the left panel shows, whatever drew it: the renderer's buffer may be
+    else { // Idle screen 3: a standby band at the bottom of the right page
+        // Over what the right panel shows, whatever drew it: the renderer's buffer may be
         // none of the pages (nullptr after a start into the menus).
-        static unsigned char *page = (unsigned char *)heap_caps_malloc(FRAME_BYTES, MALLOC_CAP_SPIRAM);
-        renderer->epd.finishRefresh();
-        const unsigned char *shown = renderer->epd.shown(true);
+        unsigned char *page = standbyRightPage(renderer);
         if (!page) return;
-        if (shown) memcpy(page, shown, FRAME_BYTES);
-        else memset(page, 0, FRAME_BYTES);
         renderer->framebuffer = page;
         int width, height;
         renderer->drawStandbyBand(message, width, height);
-        renderer->drawScreenPartial(true,0,0,width,height);
+        renderer->drawScreenPartial(false,0,0,width,height);
     }
 }
 

@@ -997,17 +997,25 @@ int Renderer::statusHeight()
 
 // Draw a message centered in a white band across the bottom of the page, like the notices
 // over the engravings. width and height return the band's size.
+// Standby's band, laid out as the power-off notice's is: across the bottom of the page, a rule
+// along its top, its message, and below it a key over the power button, which leaves standby,
+// named for what it does there.
 void Renderer::drawStandbyBand(const std::string &message, int &width, int &height)
 {
     int pixels = uiPixels(), ascender, descender, lineHeight;
     fontHandler.uiLineMetrics(pixels, ascender, descender, lineHeight);
     int pad = std::max(4, pixels / 2);
+    int side = 2 * GLYPH_WIDTH;   // the notices' margin
+    static const char *const key = "Resume";
+    int keyWidth = uiTextWidth(key, true, pixels) + 4 * pad, keyHeight = lineHeight + 2 * pad;
     width = EPD_HEIGHT;
-    height = lineHeight + 2 * pad;
+    height = 2 * pad + lineHeight + keyHeight + pad;
     drawRectangle(0, 0, width, height, false);
-    // A rule along its top, as the notices' bands have, setting it apart from the page.
-    drawRectangle(2 * GLYPH_WIDTH, height - 1, width - 4 * GLYPH_WIDTH, 1, true);
+    drawRectangle(side, height - 1, width - 2 * side, 1, true);
     drawUiText((width - uiTextWidth(message, true, pixels)) / 2, height - pad - ascender, message, pixels, true);
+    int x = POWER_BUTTON_X - keyWidth / 2;   // centered over the button, as power-off's key is
+    drawPaddedBox(x, pad, keyWidth, keyHeight, 1, true);
+    drawUiText(x + 2 * pad, 2 * pad - descender, key, pixels, true);
 }
 
 void Renderer::drawString(int x, int y,std::string textString, int size, bool bold,bool italics,bool color)

@@ -95,6 +95,12 @@ public:
     // Draw a message centered in a white band across the bottom of the page; returns the
     // band's width and height.
     void drawStandbyBand(const std::string &message, int &width, int &height);
+    // The power button's center, on the bottom edge under the right page, in pixels from the
+    // right page's left edge: the keys standby and power-off draw are centered over it.
+    // Measured from diptyx.dev's top view photo with the screen corners "capture --photo"
+    // fits: the button at x 1046 of the panel's bottom edge, which runs from 901.8 to 1419.4
+    // for the page's 480 pixels.
+    static const int POWER_BUTTON_X = 134;
     int drawCharacter(int x, int y, int UTF8Index, bool bold=false,bool italics=false,int size=1,bool color = true, bool uniFont = true);
     // Draw a character of book text in a style with its baseline at y; returns its advance.
     int drawTextCharacter(int x, int baseline, int index, const FontHandler::TextStyle &style, bool color = true);

@@ -193,7 +193,7 @@ void NotificationHandler::drawPowerOffNotification()
     int pad = std::max(4, pixels / 2);
     int width = renderer->uiTextWidth("Power", true, pixels) + 4 * pad, height = lineHeight + 2 * pad;
     int top = drawSplashNotice(ENGRAVING_POWER_OFF_LEFT, ENGRAVING_POWER_OFF_RIGHT, {{"Powered off", true}}, height, true);
-    int x = NOTICE_SIDE, y = top - height;
+    int x = Renderer::POWER_BUTTON_X - width / 2, y = top - height;   // centered over the power button
     renderer->drawPaddedBox(x, y, width, height, 1, true);
     renderer->drawUiText(x + 2 * pad, y + pad - descender, "Power", pixels, true);
     showSplashNotice(true);
