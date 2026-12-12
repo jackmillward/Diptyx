@@ -872,7 +872,9 @@ void main_task(void *param) {
     }
     
     last_interaction_time = esp_timer_get_time();
-    esp_sleep_enable_timer_wakeup(device.deviceSettings.standbyTimeout*60000000 + 100000); //start the sleep timer
+    // Standby's timer, unless its timeout is Never (0).
+    if(device.deviceSettings.standbyTimeout > 0)
+        esp_sleep_enable_timer_wakeup(device.deviceSettings.standbyTimeout*60000000 + 100000); //start the sleep timer
 
 
 
@@ -1017,7 +1019,8 @@ void main_task(void *param) {
         // The rest of what is due: standby after the chosen idle minutes, a note's save after
         // a pause in typing, the USB question once its grace period passes without a computer
         // attaching, and Bluetooth's stop after its idle minutes.
-        dueBy(last_interaction_time + device.deviceSettings.standbyTimeout*60000000LL + 100000);
+        if(device.deviceSettings.standbyTimeout > 0)   // 0 is Never
+            dueBy(last_interaction_time + device.deviceSettings.standbyTimeout*60000000LL + 100000);
         dueBy(NoteEditor::instance().saveDue());
         dueBy(NoteEditor::instance().finishDue());
         if(device.state != Device::State::Notes) dueBy(renderer->epd.draftsFinishDue());
@@ -1541,7 +1544,7 @@ void main_task(void *param) {
         //check if we wake because we need to enter deep sleep
         now = esp_timer_get_time();
         if (debugStandbyRequested || tapStandby || consoleStandbyRequested ||
-            now - last_interaction_time > device.deviceSettings.standbyTimeout*60000000) {
+            (device.deviceSettings.standbyTimeout > 0 && now - last_interaction_time > device.deviceSettings.standbyTimeout*60000000LL)) {
             ESP_LOGI(TAG, "Entering standby: %s", tapStandby ? "the power button" : consoleStandbyRequested ? "the console" : "inactivity");
             consoleStandbyRequested = false;
             if(!standbyDrawn)   // the power button drew it already
@@ -1586,7 +1589,8 @@ void main_task(void *param) {
                 // As after any press: the main loop's wakeups, and the idle time from now.
                 if(!gpio_get_level(GPIO_NUM_16)) gpio_wakeup_enable(USB_POWER_TRIGGER, GPIO_INTR_LOW_LEVEL);
                 esp_sleep_disable_wakeup_source(ESP_SLEEP_WAKEUP_TIMER);
-                esp_sleep_enable_timer_wakeup(device.deviceSettings.standbyTimeout*60000000 + 100000);
+                if(device.deviceSettings.standbyTimeout > 0)
+                    esp_sleep_enable_timer_wakeup(device.deviceSettings.standbyTimeout*60000000 + 100000);
                 last_interaction_time = esp_timer_get_time();
                 readyOwed = true;   // the console's "ready" once the redraw is shown
                 continue;
