@@ -37,6 +37,14 @@ int pictureDeadZone = PICTURE_DEAD_ZONE_DEFAULT;
 
 static const char *TAG = "Image";
 
+// Without C++ exceptions, a std::vector that cannot be allocated aborts, so a picture's large
+// buffers are checked first: whether bytes fit in the largest free block, with room left for
+// the rest of the page.
+static bool fits(size_t bytes)
+{
+    return heap_caps_get_largest_free_block(MALLOC_CAP_8BIT) >= bytes + 64 * 1024;
+}
+
 // Resampling. Images are resized by a Lanczos filter of three lobes, widened by the
 // reduction when shrinking so that every source pixel contributes (as Pillow and
 // ImageMagick resize), in linear light, where averaging light is what the eye sees from
@@ -747,6 +755,14 @@ ESP_LOGI(TAG, "timestamp 03 %d %d",1,esp_timer_get_time());
         scale++;
     }
 
+    // When the decoded picture would not fit in memory, decode it smaller, as JPEGDEC scales
+    // as it decodes, and resize it up: a softer picture rather than none.
+    auto decodedBytes = [&](int s) {
+        int d = 1 << s;
+        return (size_t)((srcW + d - 1) / d) * ((srcH + d - 1) / d);
+    };
+    while (scale < 3 && !fits(decodedBytes(scale))) scale++;
+
     const int divisor = 1 << scale;
     const int decodeOptions = (scale == 0) ? 0 : divisor;
 
@@ -764,6 +780,12 @@ ESP_LOGI(TAG, "timestamp 03 %d %d",1,esp_timer_get_time());
     }
 ESP_LOGI(TAG, "timestamp 05 %d %d",1,esp_timer_get_time());
     // ---------- Allocate output ----------
+    if (!fits((size_t)outW * outH)) {
+        ESP_LOGE(TAG, "JPEG of %dx%d left out: %dx%d does not fit in memory", srcW, srcH, outW, outH);
+        jpeg.close();
+        free(data);
+        return;
+    }
     std::vector<uint8_t> decodeBuffer(outW * outH);
 
     JpegDecodeContext ctx {
@@ -989,6 +1011,11 @@ void Image::decodePNGAndScale(int targetW, int targetH)
             ESP_LOGE(TAG, "Interlaced PNG decode failed: %s", stbi_failure_reason());
             return;
         }
+        if (!fits((size_t)width * height)) {
+            ESP_LOGE(TAG, "Interlaced PNG of %dx%d left out: it does not fit in memory", width, height);
+            stbi_image_free(pixels);
+            return;
+        }
         std::vector<uint8_t> gray((size_t)width * height);
         for (size_t i = 0; i < gray.size(); i++) {
             unsigned v = pixels[2 * i], a = pixels[2 * i + 1];
@@ -1165,6 +1192,10 @@ void Image::fillPage(int width, int height)
     uint8_t fill = 0;
     for (long seen = 0; fill < 255 && (seen += histogram[fill]) <= count / 2; fill++);
     int left = (width - std::min(imageWidth, width)) / 2, top = (height - std::min(imageHeight, height)) / 2;
+    if (!fits((size_t)width * height)) {
+        ESP_LOGE(TAG, "Page of %dx%d for the picture does not fit in memory", width, height);
+        return;
+    }
     std::vector<uint8_t> page(width * height, fill);
     for (int y = 0; y < std::min(imageHeight, height); y++)
         memcpy(&page[(top + y) * width + left], &imageData[y * imageWidth], std::min(imageWidth, width));
