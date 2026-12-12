@@ -89,7 +89,20 @@ static FontHandler::TextStyle textStyle(const Note &note, const NoteStyle &s, ui
     t.pixels = std::max(4, pixelsFor(s) * percent / 100);
     t.family = FontHandler::BOOK_FAMILY;
     if (!family.empty()) {
-        int f = fonts.findFamily(family);
+        // The family is looked up by name for every character, through every family, so the
+        // last found (or not found, or built in) is remembered while the list of families is
+        // the same one: a rescan builds it anew.
+        static std::string lastName;
+        static int lastIndex = -1;
+        static const void *lastList = nullptr;
+        static size_t lastCount = 0;
+        if (family != lastName || fonts.families.data() != lastList || fonts.families.size() != lastCount) {
+            lastName = family;
+            lastIndex = fonts.findFamily(family);
+            lastList = fonts.families.data();
+            lastCount = fonts.families.size();
+        }
+        int f = lastIndex;
         if (f >= 0 && f < (int)fonts.families.size()) {
             t.family = f;
             t.pixels = fonts.families[f].nearestPixels(t.pixels);
@@ -1355,12 +1368,23 @@ void NoteEditor::show()
             if (line.page != page) continue;
             const NoteParagraph &p = note.paragraphs[line.paragraph];
             int drawn = line.last || line.next == line.start || p.text[line.next - 1] != ' ' ? line.next : line.next - 1;
+            // Each character's x is the last's plus its width, as xOf adds them up, measured
+            // once: xOf for each character measured its line again from its start.
+            bool justify = p.style.align == NoteStyle::JUSTIFY && !line.last && line.spaces > 0;
+            int indent = line.start == 0 ? pixelsFor(p.style) * p.style.indent / 100 : 0;
+            int extra = justify ? TEXT_W - indent - line.width : 0, space = 0;
+            int x = lineX(line);
             for (int i = line.start; i < drawn; i++) {
+                FontHandler::TextStyle style = textStyle(note, p.style, p.marks[i]);
+                int next = x + fonts.textWidth(p.text[i], style);
+                if (justify && p.text[i] == ' ') {
+                    next += extra / line.spaces + (space < extra % line.spaces ? 1 : 0);
+                    space++;
+                }
                 bool inverted = selected(line.paragraph, i);
-                int x = xOf(line, i);
-                if (inverted) fill(x, line.y, xOf(line, i + 1) - x, line.height, true);
-                if (p.text[i] == ' ') continue;
-                r.drawTextCharacter(x, up(line.y + line.baseline), p.text[i], textStyle(note, p.style, p.marks[i]), !inverted);
+                if (inverted) fill(x, line.y, next - x, line.height, true);
+                if (p.text[i] != ' ') r.drawTextCharacter(x, up(line.y + line.baseline), p.text[i], style, !inverted);
+                x = next;
             }
         }
         if (page == cursorPage) {
