@@ -5,11 +5,11 @@ work on fonts and books' styles. **Before** is upstream's firmware 1.2.0, with o
 fixes for book metadata and the developer tooling needed to capture its screens, which sets
 text in bitmap fonts and reads little of a book's CSS: bold, italic, headings, and
 alignment. **After** is
-release `v1.2.0+keithp3`, which lays books out by their style sheets, with selectors, the
+release `v1.2.0+keithp4`, which lays books out by their style sheets, with selectors, the
 cascade, and the properties a page of text needs, sets them in their own fonts or in fonts
 of the same kinds, and hyphenates words at the ends of lines by the patterns for the book's
 language (Book settings' "Hyphenation", here "Always"), so justified lines are spaced more
-evenly.
+evenly, and draws text antialiased and pictures dithered in the panels' four levels of gray.
 
 Before, the books are set in 1.2.0's default book font, Espy Sans, at 12 pixels (the
 default 11 has no Espy Sans strike), with its other default book settings. After, they are
@@ -18,12 +18,13 @@ paragraph spacing, and paragraph indent are "As book", the defaults, so lines,
 paragraphs, and indents are as the book's style sheet sets them, and
 "Use my font for" is "Body", the default, under which body text is in the
 reader's font and the rest is in a font of the kind the book asks for (serif, sans serif,
-or monospace). The books are in the
-card's "Style tests" folder: *Eloquent JavaScript* (Marijn Haverbeke, CC BY-NC 3.0), the
-EPUB 3.0 specification (IDPF), *Moby Dick* from Standard Ebooks, and Einstein's
-*Relativity* from Project Gutenberg. Each scene opens a chapter through the firmware's
-`chapter` command, as the firmwares paginate differently. Select a spread to see it at
-full size.
+or monospace). The books are *Eloquent JavaScript* (Marijn Haverbeke, CC BY-NC 3.0),
+*Moby Dick* from Standard Ebooks, *Alice's Adventures in Wonderland* with Tenniel's cuts
+placed as the first edition (Macmillan, 1866) places them, the 1894 George Allen *Pride and
+Prejudice* illustrated by Hugh Thomson, from Project Gutenberg, and Akutagawa's 羅生門
+(*Rashōmon*), also from Project Gutenberg, set in Noto Sans CJK JP, as Vera Serif has no
+Japanese. Each scene opens a chapter through the firmware's `chapter` command, as the
+firmwares paginate differently. Select a spread to see it at full size.
 
 ## Code and verse
 
@@ -44,17 +45,6 @@ decodes it whole, and it is drawn at the 75% of the column the book's CSS allows
 Images are resized by a Lanczos filter and dithered, both in linear light, the dithering in
 rows of alternating direction.
 
-### Moby Dick: the hymn
-
-<table>
-<tr><th>Before</th><th>After</th></tr>
-<tr><td width="50%"><a href="upstream/sermon.png"><img src="upstream/sermon.png" alt="Moby Dick: the hymn, before" width="100%"></a></td><td width="50%"><a href="keithp/sermon.png"><img src="keithp/sermon.png" alt="Moby Dick: the hymn, after" width="100%"></a></td></tr>
-</table>
-
-The hymn's lines are set flush left with a hanging indent, the indented lines further
-in, as the book's style sheet places them; before, each verse was set flush right. The
-chapter's number and title are centered, the title in small capitals.
-
 ### Moby Dick: Midnight, Forecastle
 
 <table>
@@ -68,17 +58,6 @@ paragraphs. Songs are set like the hymn.
 
 ## Structure
 
-### The EPUB specification: a definition list
-
-<table>
-<tr><th>Before</th><th>After</th></tr>
-<tr><td width="50%"><a href="upstream/terminology.png"><img src="upstream/terminology.png" alt="The EPUB specification: a definition list, before" width="100%"></a></td><td width="50%"><a href="keithp/terminology.png"><img src="keithp/terminology.png" alt="The EPUB specification: a definition list, after" width="100%"></a></td></tr>
-</table>
-
-Each term is bold on its own line, with its definition indented below it; before, each
-term ran into its definition. The heading is in sans serif, the kind of the
-specification's Arial.
-
 ### Moby Dick: Etymology
 
 <table>
@@ -91,18 +70,51 @@ Before, each cell was its own paragraph, alternating flush left and right. Citat
 italic and set flush right, and quotations are indented. Small capitals, from
 `font-variant`, are capitals at four fifths of the size.
 
-### Relativity: Appendix I
+## Pictures, pages, and Japanese
+
+### Alice: the Cheshire Cat
 
 <table>
 <tr><th>Before</th><th>After</th></tr>
-<tr><td width="50%"><a href="upstream/appendix.png"><img src="upstream/appendix.png" alt="Relativity: Appendix I, before" width="100%"></a></td><td width="50%"><a href="keithp/appendix.png"><img src="keithp/appendix.png" alt="Relativity: Appendix I, after" width="100%"></a></td></tr>
+<tr><td width="50%"><a href="upstream/cheshire.png"><img src="upstream/cheshire.png" alt="Alice: the Cheshire Cat, before" width="100%"></a></td><td width="50%"><a href="keithp/cheshire.png"><img src="keithp/cheshire.png" alt="Alice: the Cheshire Cat, after" width="100%"></a></td></tr>
 </table>
 
-"Appendices" stands alone, as the book starts each appendix on a new page, and the
-headings begin as far down their pages as the book's CSS asks. The heading is centered, the text justified, and the equations centered on lines of their
-own; the primes are superscripts, raised and set smaller. Before, "Appendices" ran
-straight into Appendix I, the headings were flush left, and the book's pictures of
-equations, later in the appendix, filled the page beside it.
+The Cheshire Cat heads a left-hand page, as the first edition places it: the cut floats
+to the top of the page (`float-reference: page`, from CSS Page Floats), and the book's
+`shape-outside` polygon lets the text run in under the branch, beside Alice, half an em
+clear of the drawing (`shape-margin`). The next cut, the Cat vanishing, floats beside its
+paragraph. Tenniel's engravings are dithered to the panels' four levels of gray. Before,
+each cut was drawn as a negative, its transparent background black, with the text above or
+below it, never beside.
+
+### Pride and Prejudice: Chapter I
+
+<table>
+<tr><th>Before</th><th>After</th></tr>
+<tr><td width="50%"><a href="upstream/pride.png"><img src="upstream/pride.png" alt="Pride and Prejudice: Chapter I, before" width="100%"></a></td><td width="50%"><a href="keithp/pride.png"><img src="keithp/pride.png" alt="Pride and Prejudice: Chapter I, after" width="100%"></a></td></tr>
+</table>
+
+Chapter I begins on a right-hand page, as the 1894 edition prints it (`break-before:
+recto`), facing the end of the List of Illustrations; a book's request for a left- or
+right-hand page is honored, a blank page left before it when needed. Thomson's heading
+and the decorated initial float to the left of the opening sentence. Before, the heading
+and the peacock filled a page of their own, and the text began on the next spread.
+
+### Rashōmon
+
+<table>
+<tr><th>Before</th><th>After</th></tr>
+<tr><td width="50%"><a href="upstream/rashomon.png"><img src="upstream/rashomon.png" alt="Rashōmon, before" width="100%"></a></td><td width="50%"><a href="keithp/rashomon.png"><img src="keithp/rashomon.png" alt="Rashōmon, after" width="100%"></a></td></tr>
+</table>
+
+Gutenberg's transcription keeps the source's line breaks. A break between two Japanese
+characters is removed rather than set as a space (CSS Text 3's segment break rule), and
+lines break between any two characters except where kinsoku forbids: no closing bracket,
+comma, or full stop begins a line, and no opening bracket ends one. Readings stay in
+parentheses, as the transcription gives them. The face is Gothic (sans serif), as
+horizontal Japanese usually is, chosen in Book settings. Before, Japanese came from Unifont,
+the fallback for characters Espy Sans lacks, and every source line ended a line, leaving a
+short line after each.
 
 ## The book's own fonts
 
@@ -115,8 +127,9 @@ lacks is replaced by a metric-compatible one when the card has it: Arial and Hel
 Arimo, Times New Roman and Times by Tinos, Courier New and Courier by Cousine, Palatino by
 P052, and so on, the fonts page's book fonts, hinted for the panel. The card's fonts are indexed once, in
 `fonts.idx`, and the index is read again at each boot while the fonts are unchanged.
-*Moby Dick* and *Relativity* name no fonts, so their pages are the same in either
-setting.
+Of these books only *Eloquent JavaScript* embeds fonts; the others name none, or only
+families of the kinds the reader's font already stands for, so their pages are the same in
+either setting, and only its page is shown.
 
 ### Eloquent JavaScript
 
@@ -129,15 +142,6 @@ The book embeds Cinzel for its headings and PT Mono for code, and asks for Georg
 then Nimbus Roman No9 L, for body text; the card has Microsoft's Georgia, installed from
 the fonts page, so body text is in Georgia.
 
-### The EPUB specification
-
-<table>
-<tr><th>"Body"</th><th>"None"</th></tr>
-<tr><td width="50%"><a href="keithp/terminology.png"><img src="keithp/terminology.png" alt="The EPUB specification, "body"" width="100%"></a></td><td width="50%"><a href="keithp-own-fonts/terminology.png"><img src="keithp-own-fonts/terminology.png" alt="The EPUB specification, "none"" width="100%"></a></td></tr>
-</table>
-
-The specification asks for Arial, which Arimo replaces.
-
 
 ## Making these
 
@@ -146,4 +150,4 @@ button, `chapter N` opens a chapter by its place in the book's spine, and a 3840
 coding change dumps the screens as they were last sent to the panels. Before is upstream's
 1.2.0 with the commit that added them, "tools: Drive and inspect the device over the USB
 console", and the metadata fixes and build pin beneath it; after is release
-`v1.2.0+keithp3`.
+`v1.2.0+keithp4`.

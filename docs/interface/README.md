@@ -1,9 +1,10 @@
 # The Diptyx interface, before and after
 
 These are the Diptyx's two screens as the firmware drew them, side by side, before and
-in this fork's release 1.2.0+keithp3. **Before** is upstream's firmware 1.2.0, with only
+in this fork's release 1.2.0+keithp4. **Before** is upstream's firmware 1.2.0, with only
 the fixes for book metadata and the developer tooling needed to capture its screens, and
-its default book settings, Espy Sans at 12 pixels. **After** is release `v1.2.0+keithp3`.
+its default book settings, Espy Sans at 12 pixels. **After** is release `v1.2.0+keithp4`, which draws
+text antialiased and pictures dithered in the panels' four levels of gray.
 Both were captured on the same device, with the same SD card, by pressing its buttons and
 reading back its
 screens over USB, through commands the firmware takes on its USB console for testing; the
@@ -14,7 +15,7 @@ Select a spread to see it at full size.
 
 ### Starting up
 
-<a href="keithp/splash.png"><img src="keithp/splash-photo.jpg" alt="Starting up" width="100%"></a>
+<a href="keithp/splash.png"><img src="keithp/splash-photo.png" alt="Starting up" width="100%"></a>
 
 *The screens as the firmware draws them, set into a photograph of the Diptyx from [diptyx.dev](https://www.diptyx.dev/); select it for [the screens alone](keithp/splash.png), pixel for pixel.*
 
@@ -102,8 +103,8 @@ than "?%".
 
 A book new to the device is read for its title and author, over the engraver's
 workshop of Stradanus's *Sculptura in Aes*, with the book's whole title, which the box cut
-off at 50 bytes; at power on, the splash's progress bar stands for these. Indexing and
-opening a book use the same engraving.
+off at 50 bytes; at power on, the splash's progress bar stands for these. Opening a
+book uses the same engraving.
 
 ### Indexing a book
 
@@ -112,8 +113,14 @@ opening a book use the same engraving.
 <tr><td width="50%"><a href="upstream/indexing.png"><img src="upstream/indexing.png" alt="Indexing a book before" width="100%"></a></td><td width="50%"><a href="keithp/indexing.png"><img src="keithp/indexing.png" alt="Indexing a book after" width="100%"></a></td></tr>
 </table>
 
-The progress bar sits in the white band, counting each chapter's size rather than
-the number of chapters, and is redrawn without waiting for the panel.
+A book is no longer indexed before it opens. Each chapter's page count is estimated
+from its size, the reading position's chapter is laid out up to the position, and that
+page is drawn: Periodic Tales, never opened before, shows its first page in 5 seconds.
+The rest is counted a chapter at a time while the book is read, giving way to each press,
+and page numbers resting on estimates are drawn in italics: here 850 pages, which became
+802 when the count ended, 26 seconds after opening. The opening screen's progress bar,
+counting each chapter's size, appears only when finding the position takes over a
+second.
 
 ### Opening an indexed book
 
@@ -122,7 +129,7 @@ the number of chapters, and is redrawn without waiting for the panel.
 <tr><td width="50%"><a href="upstream/opening.png"><img src="upstream/opening.png" alt="Opening an indexed book before" width="100%"></a></td><td width="50%"><a href="keithp/opening.png"><img src="keithp/opening.png" alt="Opening an indexed book after" width="100%"></a></td></tr>
 </table>
 
-The same engraving, for a book already indexed.
+The same engraving, with its progress bar when finding the position is slow.
 
 ## Reading
 
@@ -137,9 +144,9 @@ Text is rendered by FreeType from the book font, with the font's own hints, plac
 its unhinted advances so words are spaced as designed. Headings are set at their real size
 in a scaled face, rather than as bitmap glyphs doubled pixel for pixel. The status line,
 with the page number and the battery, is set in the face of the book's text, a size
-smaller, and the page leaves room for its height. Both show the start of Appendix I of Einstein's *Relativity* (Project
-Gutenberg), reached through the in-book menu's chapter list, as the two firmwares paginate
-differently.
+smaller, and the page leaves room for its height. Pictures are resized and dithered to the
+panels' four levels of gray: here Hugh Thomson's "Cheerful prognostics", facing a page of
+dialogue, in the 1894 *Pride and Prejudice* (from Project Gutenberg).
 
 ### The in-book menu
 
@@ -186,6 +193,18 @@ below, since they keep text clear of the bezels, which do not change with the fo
 Hyphenation breaks words at the ends of lines by the patterns for the book's language. The
 right page shows a sample in the chosen settings.
 
+### Choosing a font
+
+<table>
+<tr><th>Before</th><th>After</th></tr>
+<tr><td width="50%"><a href="upstream/font-picker.png"><img src="upstream/font-picker.png" alt="Choosing a font before" width="100%"></a></td><td width="50%"><a href="keithp/font-picker.png"><img src="keithp/font-picker.png" alt="Choosing a font after" width="100%"></a></td></tr>
+</table>
+
+Book settings' Font opens a list of the card's families grouped by kind (serif, sans
+serif, and others), each name set in its own face, so a font can be judged before it is
+chosen. Before, Active font was a name stepped through with the page buttons, and the
+Example Page showed a font only once it was chosen.
+
 ### Device settings
 
 <table>
@@ -218,8 +237,9 @@ did not.
 <tr><td width="50%"><a href="upstream/standby.png"><img src="upstream/standby.png" alt="Standby before" width="100%"></a></td><td width="50%"><a href="keithp/standby.png"><img src="keithp/standby.png" alt="Standby after" width="100%"></a></td></tr>
 </table>
 
-Standby keeps the cover of the book being read on the left page, with the message in a
-white band across its bottom rather than in a black box in its corner.
+Standby now looks as power off does: "Standby" in a white band at the foot of the
+right page, with a Resume key drawn above the power button, which wakes the device. Before,
+the message was a black box in the corner of the left page.
 
 ### Powered off
 
@@ -316,7 +336,7 @@ The firmware takes a few commands on its USB console for testing: `press NAME` p
 button, `show NAME` draws a notice, and a 38400 bps line coding change dumps the screens as
 they were last sent to the panels. Before is upstream's 1.2.0 with the commit that added
 them, "tools: Drive and inspect the device over the USB console", and the metadata fixes
-and build pin beneath it; after is release `v1.2.0+keithp3`, whose `screen` command lets
+and build pin beneath it; after is release `v1.2.0+keithp4`, whose `screen` command lets
 `tools/ux-tour` choose menu items by name. Upstream's book settings were reset with its own
 "Restore book settings", then its font size set to 12 pixels: at the default 11, for which
 Espy Sans has no strike, it would not open the books.
