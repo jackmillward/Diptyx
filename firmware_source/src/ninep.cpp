@@ -108,6 +108,7 @@ static uint32_t linuxErrno(int e)
 static std::mutex lock;
 static std::vector<Ninep::Change> changes;
 static bool fontsChanged = false;
+static std::atomic<int64_t> writtenAt{0};
 static std::string protectedPath;
 static volatile int64_t lastRequestTime = 0;
 static volatile bool isAttached = false;
@@ -178,6 +179,7 @@ static void noteChange(const std::string &path, bool removed, bool isDir)
         return;
     }
     std::lock_guard<std::mutex> guard(lock);
+    writtenAt = esp_timer_get_time();
     if (inFonts(path)) fontsChanged = true;
     else if (isBook(path)) changes.push_back({path, removed});
 }
@@ -596,8 +598,27 @@ static int localFlags(uint32_t l)
 
 static bool writes(uint32_t l) { return (l & 3) != 0 || (l & (01000 | 00100)); }
 
+// Requests served, by type, and bytes read and written, for the console's "status".
+static std::atomic<uint32_t> requestCounts[128];
+static std::atomic<uint64_t> bytesRead, bytesWritten;
+
+void Ninep::printStats()
+{
+    static const struct { uint8_t type; const char *name; } names[] = {
+        {Twalk, "walk"}, {Tgetattr, "getattr"}, {Tlopen, "open"}, {Tread, "read"}, {Treaddir, "readdir"},
+        {Tclunk, "clunk"}, {Twrite, "write"}, {Tlcreate, "create"}, {Tsetattr, "setattr"}, {Tmkdir, "mkdir"},
+        {Trenameat, "rename"}, {Trename, "rename"}, {Tunlinkat, "unlink"}, {Tremove, "remove"}, {Tfsync, "fsync"},
+        {Tstatfs, "statfs"}, {Tattach, "attach"}, {Txattrwalk, "xattrwalk"}, {Tlock, "lock"}, {Tgetlock, "getlock"},
+    };
+    printf("9p:");
+    for (const auto &n : names)
+        if (uint32_t count = requestCounts[n.type / 2 % 128]) printf(" %s %u", n.name, (unsigned)count);
+    printf("; %llu bytes read, %llu written\n", (unsigned long long)bytesRead, (unsigned long long)bytesWritten);
+}
+
 static void handle(In &in, Out &o, uint8_t type, uint16_t tag)
 {
+    requestCounts[type / 2 % 128]++;
     CardJob done = finishCardWork();
     auto fidOf = [&](uint32_t id) -> Fid * {
         auto it = fids.find(id);
@@ -817,6 +838,7 @@ static void handle(In &in, Out &o, uint8_t type, uint16_t tag)
             if (n < 0) return fail(linuxErrno(errno));
         }
         o.pos += n;
+        bytesRead += n;
         uint8_t *c = o.buf + at;
         c[0] = n; c[1] = n >> 8; c[2] = n >> 16; c[3] = n >> 24;
         if (n == (ssize_t)count && count) startCardWork(false, id, f->fd, offset + n, count);
@@ -834,6 +856,8 @@ static void handle(In &in, Out &o, uint8_t type, uint16_t tag)
             f->lateError = 0;
             return fail(e);
         }
+        bytesWritten += count;
+        writtenAt = esp_timer_get_time();
         if (count && roomToDefer(count)) {
             memcpy(jobBuf, data, count);
             startCardWork(true, id, f->fd, offset, count);
@@ -1186,6 +1210,11 @@ std::vector<Ninep::Change> Ninep::takeChanges()
     std::vector<Change> taken;
     taken.swap(changes);
     return taken;
+}
+
+int64_t Ninep::lastWrite()
+{
+    return writtenAt;
 }
 
 bool Ninep::takeFontsChanged()

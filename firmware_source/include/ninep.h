@@ -59,6 +59,11 @@ namespace Ninep {
     std::vector<Change> takeChanges();
     // Whether fonts were added to or deleted from the card's fonts folder since the last call.
     bool takeFontsChanged();
+    // Print the requests served by type, and the bytes read and written, for "status".
+    void printStats();
+    // When the card was last written (data written, or a file made, renamed, or removed),
+    // as esp_timer_get_time() counts.
+    int64_t lastWrite();
     // The book that is open: it may not be deleted or renamed, and a write over it moves it
     // aside first (replaced).
     void protect(const std::string &path);

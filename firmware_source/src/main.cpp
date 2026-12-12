@@ -1191,14 +1191,16 @@ void main_task(void *param) {
             if(device.state==Device::State::Menu) menuHandler->drawMenu();
         }
         // Fonts sent or deleted over Wi-Fi are indexed once uploads have paused for a few
-        // seconds, while the menu shows and none of its font pickers is open, so nothing
+        // seconds (over USB, once nothing has been written for as long, a copy in progress
+        // included: a mounted card is never without requests, as the computer and programs
+        // such as calibre look at it), while the menu shows and none of its font pickers is open, so nothing
         // laid out or drawn changes its fonts underneath.
         static bool fontsOwed = false;
         if(WebServer::takeFontsChanged()) fontsOwed = true;
         if(Ninep::takeFontsChanged()) fontsOwed = true;
         if(fontsOwed && device.state==Device::State::Menu && !menuHandler->showingFontPickers() &&
            (!WebServer::running() || esp_timer_get_time() - WebServer::lastRequest() > FONT_QUIET_US) &&
-           esp_timer_get_time() - Ninep::lastRequest() > FONT_QUIET_US)
+           esp_timer_get_time() - Ninep::lastWrite() > FONT_QUIET_US)
         {
             fontsOwed = false;
             ESP_LOGI(TAG, "Indexing the fonts again");
@@ -1970,6 +1972,7 @@ static void printStatus(void *param)
            (unsigned)sleepRecord.rejected, (unsigned)sleepRecord.gpioIn, (unsigned)sleepRecord.gpioIn1,
            (unsigned)sleepRecord.keptByUsb, (unsigned)sleepRecord.keptByRepeat, (unsigned)sleepRecord.keptByWifi,
            (unsigned)sleepRecord.keptByPaginating, (unsigned)sleepRecord.keptByInput);
+    Ninep::printStats();
     // The power-management locks now held, and by whom, to see what keeps the chip awake.
     esp_pm_dump_locks(stdout);
     // Every esp_timer and when it is next due (with CONFIG_ESP_TIMER_PROFILING, how often each
