@@ -1398,7 +1398,7 @@ void MenuHandler::layoutBluetoothMenu()
     if (on) {
         auto idleBox = std::make_shared<ValueElement>(renderer, std::string("Turn off when idle"),
             std::string("Minutes without a key"),
-            std::vector<int>{5, 10, 15, 30, 0}, std::vector<std::string>{"5", "10", "15", "30", "Never"},
+            std::vector<int>{0, 5, 10, 15, 30}, std::vector<std::string>{"Never", "5", "10", "15", "30"},
             &device.deviceSettings.bluetoothIdle);
         idleBox->ReadValue();
         bluetoothMenu->addChild(idleBox);

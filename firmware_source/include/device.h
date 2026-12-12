@@ -84,7 +84,7 @@ public:
         int repeatDelay = 500; // milliseconds a button is held before it repeats, 0 for never
         int repeatInterval = 200; // milliseconds between repeats
         int bluetooth = 0;     // keyboards and remotes: Bluetooth starts at boot when on
-        int bluetoothIdle = 10; // minutes without a key before Bluetooth stops (0: never)
+        int bluetoothIdle = 0;  // minutes without a key before Bluetooth stops (0: never)
         BookSortingMethod bookSortingMethod = BookSortingMethod::Author;
     };
 

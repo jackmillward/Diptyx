@@ -1387,7 +1387,8 @@ void main_task(void *param) {
         }
 
         // Bluetooth stops after the reader's chosen minutes without a key from a keyboard or
-        // remote, connected or not, as it keeps the loop from light sleep.
+        // remote, connected or not, if they choose a time: it no longer keeps the chip from
+        // light sleep (the link slows after a pause in typing), so by default it never stops.
         int idleMinutes = device.deviceSettings.bluetoothIdle;
         if(idleMinutes > 0 && Bluetooth::running() && esp_timer_get_time() - Bluetooth::lastKey() > (int64_t)idleMinutes * 60000000)
         {
