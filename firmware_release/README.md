@@ -3,6 +3,58 @@ are in [MartijndenHoed/Diptyx](https://github.com/MartijndenHoed/Diptyx/tree/mai
 
 ## Releases
 
+### 1.2.0+keithp4
+
+- `diptyx_firmware_1.2.0+keithp4.bin`: the full image, flashed at 0x0
+- `diptyx_firmware_1.2.0+keithp4_patch.bin`: the app alone, flashed at 0x10000
+
+A release of gray pages, speed, and the card on your computer:
+
+- Gray: pages are drawn in four levels of gray. Text is antialiased, and pictures and
+  engravings are dithered to gray. Turns update only the pixels that change, refreshing
+  fully when a large picture leaves the page.
+- Keeping up: presses and keys taken while the panels update are all applied before the
+  next screen is drawn, so the screen shows where they end, not each step on the way. Menu
+  moves, the keyboard in text boxes such as the Wi-Fi password, and typing in notes show in
+  black and white at once, settling to gray a moment after the last; the menus refresh fully when you go in or out once a page's worth has
+  changed.
+- Books open quickly: their pages are counted in the background, a chapter at a time,
+  page numbers resting on estimates shown in italics until then; each page is drawn from
+  where it starts, so turns late in a long chapter are as quick as early ones. The library
+  loads in about a third of the time, and a firmware update keeps the library and font
+  indexes.
+- The card over the cable: with the Diptyx plugged in, a Linux computer mounts its card as
+  a folder while you keep reading (the `diptyx` package mounts it for the user at the
+  seat), and `diptyx cp`, `ls`, and `rm` work over USB. Fonts copied there appear once the
+  copy ends. The Diptyx takes its clock and time zone from the computer.
+- Power: tap the power button for standby, hold it to power off; standby keeps the page in
+  memory and resumes at once. The chip sleeps between presses, even with a Bluetooth
+  keyboard connected, so Bluetooth now stays on until you choose otherwise. Standby's
+  screen shows a Resume key over the power button, and Standby timeout offers Never.
+- Reading: the in-book bar shows all its actions, in icons and words; the contents list
+  reads downward; a double press of a page button goes to the next chapter, or back, by
+  the table of contents, and the page buttons and joystick each have their own double
+  press time. Pages begin on the side a book asks for (recto or verso).
+- Layout: Chinese and Japanese text breaks between characters, with kinsoku; tables are
+  set by their widths and each cell's alignment; headings stay with what follows, and
+  figures with their captions; CSS's `:first-child`, `:last-child`, and `:only-child`
+  match.
+- Fonts: Book settings' font picker lists each family by kind, its name in its own face;
+  URW's code-named families show as Palladio, Schoolbook, and Chancery. Notes' Font menu
+  uses the same groups.
+- Notes: typing keeps up, notes can be deleted from the notes list (Right), and each note
+  names the device as its author.
+- Book settings' "Use my font for" and "Page display" are the former "User specified font
+  used for" and "Reading progress percentage/pages".
+- For the host tools: numbered presses, settings set by name, background work reported,
+  core dumps read with `diptyx dev core`, the battery's readings in `status`, the console
+  found on macOS and Windows, and a device test suite.
+
+Coming from 1.2.0+keithp3, the patch keeps your settings. Each book is paginated again in
+the background when first opened, as the layout has changed. On Linux, the card is
+mounted on plug-in once the host tools from this release are installed (the `diptyx`
+package, or `host/` by hand: its udev rules, `mount.diptyx`, and `diptyx-mount.service`).
+
 ### 1.2.0+keithp3
 
 - `diptyx_firmware_1.2.0+keithp3.bin`: the full image, flashed at 0x0
