@@ -121,9 +121,9 @@ public:
     // The family the open chapter's body text is set in, which the status line (the page
     // number and battery) is set in too, as a printed book's folios are set in its text face.
     int statusFamily = BOOK_FAMILY;
-    // Usage says how much of a book is set in the reader's font ("User specified font used
-    // for"). USE_ALL sets all of it but monospaced text. USE_BODY sets its body text, with text
-    // of other kinds in faces of those kinds. USE_NONE sets none of it, following the book's CSS.
+    // Usage says how much of a book is set in the reader's font ("Use my font for"). USE_ALL
+    // sets all of it but monospaced text. USE_BODY sets its body text, with text of other kinds
+    // in faces of those kinds. USE_NONE sets none of it, following the book's CSS.
     enum Usage { USE_ALL, USE_BODY, USE_NONE };
     static const int NO_CLASS = -1; // text whose CSS names no generic family
     // This returns the family for text whose CSS asks for fontClass (an OutlineFont::Class,

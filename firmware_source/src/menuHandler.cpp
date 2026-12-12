@@ -115,14 +115,14 @@ MenuHandler::MenuHandler(Renderer *renderer)
     auto textBoldBox = std::make_shared<ValueElement>(renderer, std::string("Default font weight"),std::string("Default boldness of text in books"),
     std::vector<int> {0,1}, std::vector<std::string> {std::string("Auto"),std::string("Bold")},&(Device::getInstance().renderSettings.fontBold));
 
-    auto fontUsageBox = std::make_shared<ValueElement>(renderer, std::string("User specified font used for"),std::string("Text in your font rather than the book's"),
+    auto fontUsageBox = std::make_shared<ValueElement>(renderer, std::string("Use my font for"),std::string("Text in your font rather than the book's"),
     std::vector<int> {0,1,2}, std::vector<std::string> {std::string("All"),std::string("Body"),std::string("None")},&(Device::getInstance().renderSettings.fontUsage));
     // Always hyphenates by the language's patterns unless the book's CSS says not to, which
     // departs from CSS's default (only the soft hyphens a book holds) for evener justified text.
     auto hyphenationBox = std::make_shared<ValueElement>(renderer, std::string("Hyphenation"),std::string("Words broken at the ends of lines"),
     std::vector<int> {HYPHENATE_ALWAYS,HYPHENATE_BOOK,HYPHENATE_OFF}, std::vector<std::string> {std::string("Always"),std::string("Book's choice"),std::string("Off")},&(Device::getInstance().renderSettings.hyphenation));
 
-    auto showPagePercentageBox = std::make_shared<ValueElement>(renderer, std::string("Reading progress percentage/pages"),std::string("Page number or percentage"),
+    auto showPagePercentageBox = std::make_shared<ValueElement>(renderer, std::string("Page display"),std::string("Page number or percentage"),
     std::vector<int> {1,0}, std::vector<std::string> {std::string("Percentage"),std::string("Number")},&(Device::getInstance().deviceSettings.showPagePercentage));
 
     auto displayRefreshBox = std::make_shared<ValueElement>(renderer, std::string("Full refresh interval"),std::string("Fully refresh displays after x pages"),

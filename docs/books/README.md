@@ -16,7 +16,7 @@ default 11 has no Espy Sans strike), with its other default book settings. After
 set in Bitstream Vera Serif at 9 points, built into the firmware, and line height,
 paragraph spacing, and paragraph indent are "As book", the defaults, so lines,
 paragraphs, and indents are as the book's style sheet sets them, and
-"User specified font used for" is "Body", the default, under which body text is in the
+"Use my font for" is "Body", the default, under which body text is in the
 reader's font and the rest is in a font of the kind the book asks for (serif, sans serif,
 or monospace). The books are in the
 card's "Style tests" folder: *Eloquent JavaScript* (Marijn Haverbeke, CC BY-NC 3.0), the
@@ -106,7 +106,7 @@ equations, later in the appendix, filled the page beside it.
 
 ## The book's own fonts
 
-The same pages with "User specified font used for" set to "None": everything in the
+The same pages with "Use my font for" set to "None": everything in the
 book's own fonts, from the book or from `/sdcard/fonts`, then in fonts of their kinds. A
 book's `@font-face` fonts are read from the book, de-obfuscated when the book obscures
 them (the IDPF and Adobe schemes), and cached on the card, from which FreeType reads
