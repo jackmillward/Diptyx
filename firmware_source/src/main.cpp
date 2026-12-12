@@ -2003,6 +2003,11 @@ static void printStatus(void *param)
            reason >= 0 && reason < (int)(sizeof resets / sizeof resets[0]) ? resets[reason] : "other",
            (unsigned)crashBoots, (unsigned)(appMainAt / 1000), step, (unsigned)startupCount, esp_app_get_description()->version);
     int64_t up = esp_timer_get_time();
+    // The battery as last read (the status line reads it as it is drawn): last of all, and
+    // last on battery power, for drain away from USB.
+    if (device.lastVoltsAt)
+        printf("battery: %.3f V %lld s ago; on battery %.3f V %lld s ago\n", device.lastVolts, (long long)((up - device.lastVoltsAt) / 1000000),
+               device.lastBatteryVolts, device.lastBatteryVoltsAt ? (long long)((up - device.lastBatteryVoltsAt) / 1000000) : -1LL);
     printf("sleep: up %lld s, asleep %lld ms (%d%%), %u light sleeps (woken by timer %u, gpio %u, other %u, "
            "%u tries that did not sleep; pins at the last gpio wake %08x %08x), "
            "passes kept awake by usb %u, repeat %u, wifi %u, paginating %u, input %u\n",

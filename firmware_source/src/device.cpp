@@ -412,7 +412,14 @@ float Device::getBatteryVoltage()
     // Scale up for divider (100k / 100k = ×2)
     gpio_set_level(B_SENSE_CTRL, 0);
     gpio_hold_en(B_SENSE_CTRL);
-    return (voltage_mv / 1000.0f) * 2.0f;
+    float volts = (voltage_mv / 1000.0f) * 2.0f;
+    lastVolts = volts;
+    lastVoltsAt = esp_timer_get_time();
+    if (!gpio_get_level(GPIO_NUM_16)) {   // no USB power
+        lastBatteryVolts = volts;
+        lastBatteryVoltsAt = lastVoltsAt;
+    }
+    return volts;
 }
 
 int Device::getBatteryPercentage()

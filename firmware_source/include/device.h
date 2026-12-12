@@ -352,6 +352,11 @@ public:
     bool rescanFonts();
     void initADC();
     float getBatteryVoltage();
+    // The last reading, and the last taken on battery power (on USB the battery reads at its
+    // charging voltage), each with when it was taken (esp_timer time; 0 for none), for the
+    // console's "status": a measure of drain over a time away from USB.
+    float lastVolts = 0, lastBatteryVolts = 0;
+    int64_t lastVoltsAt = 0, lastBatteryVoltsAt = 0;
     int getBatteryPercentage();
 
 private:
