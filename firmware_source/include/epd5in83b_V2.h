@@ -193,6 +193,15 @@ public:
     // For a press after which the screen is likely to be looked at for a while. The next
     // update refreshes fully if the interface owes a full refresh.
     void takeOwedRefresh() { if (idleRefreshPending) fullRefreshNext = true; }
+    // In the menus, the pixels changed since every pixel was last driven (a full update), by
+    // turns and drafts: their residue builds as they add up. Once they come to uiRefreshKpx
+    // thousand (311, one panel's worth, by default; console "panel uiRefreshKpx=N"), a full
+    // update is due, taken at the next change of menu (takeDueRefresh), never on a step
+    // within one or unasked.
+    long uiChanged = 0;
+    int uiRefreshKpx = 311;
+    bool uiRefreshDue() const { return uiChanged >= uiRefreshKpx * 1000L; }
+    void takeDueRefresh() { if (uiRefreshDue()) fullRefreshNext = true; }
     bool displaysPoweredOn = false;
     int64_t DisplayPowerTimer = 0;
 

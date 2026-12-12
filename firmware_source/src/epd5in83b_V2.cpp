@@ -383,6 +383,7 @@ std::vector<Epd::PanelSetting> Epd::panelSettings()
         {"clearBlack", &t.clear, d.clear, 1, 255},
         {"clearGray", &t.clearGray, d.clearGray, 1, 255},
         {"draftBlack", &t.draftBlack, d.draftBlack, 1, 255},
+        {"uiRefreshKpx", &uiRefreshKpx, 311, 10, 10000},
         {"draftClear", &t.draftClear, d.draftClear, 1, 255},
         {"ditherLight", &grayReflectance[0], GRAY_REFLECTANCE_DEFAULT[0], 0, 1000},
         {"ditherDark", &grayReflectance[1], GRAY_REFLECTANCE_DEFAULT[1], 0, 1000},
@@ -694,7 +695,7 @@ void Epd::draftPicture(bool isLeft, const unsigned char *page)
     // already on the same side of that line is left; the others are driven to black or white
     // and recorded so, and marked for the next gray update.
     unsigned char *shownPage = grayShown[isLeft], *mask = draftMask[isLeft];
-    bool driven = false, differs = false;
+    bool driven = false, differs = false, ui = uiActive();
     for (size_t i = 0; i < PLANE_BYTES; i++) {
         unsigned char want = page[i], have = shownPage[i];
         unsigned char changed = want ^ have;
@@ -705,6 +706,7 @@ void Epd::draftPicture(bool isLeft, const unsigned char *page)
         shownPage[PLANE_BYTES + i] = (shownPage[PLANE_BYTES + i] & ~changed) | blacken;
         mask[i] |= changed;
         driven |= changed != 0;
+        if (ui) uiChanged += __builtin_popcount(changed);
         // A gray level a draft leaves standing (a pixel on the same side whose level
         // differs) is the gray update's to set as well.
         differs |= ((want ^ shownPage[i]) | (page[PLANE_BYTES + i] ^ shownPage[PLANE_BYTES + i])) != 0;
@@ -905,6 +907,7 @@ void Epd::runGray(const unsigned char *left, const unsigned char *right, bool fu
             pass(isLeft, pages[isLeft] + PLANE_BYTES, pages[isLeft]);
         }
         waitSides();
+        uiChanged = 0;   // every pixel driven
     } else {
         // A panel's drafted pixels are short of their levels: they are driven as if from the
         // opposite extreme, toward black from white, or toward white (then a gray) from black.
@@ -945,6 +948,7 @@ void Epd::runGray(const unsigned char *left, const unsigned char *right, bool fu
         // classes from the undriven by the planes (high as old data, low as new), so the two
         // grays share one clearing time.
         bool toGray = false;
+        bool ui = uiActive();
         for (bool isLeft : sides) {
             const unsigned char *page = pages[isLeft], *shownPage = grayShown[isLeft];
             for (size_t i = 0; i < PLANE_BYTES; i++) {
@@ -958,6 +962,7 @@ void Epd::runGray(const unsigned char *left, const unsigned char *right, bool fu
                 old[i] = whitenBlack | whitenGray;
                 fresh[i] = whitenBlack | blacken;
                 toGray |= (page[i] ^ page[PLANE_BYTES + i]) & changed;
+                if (ui) uiChanged += __builtin_popcount(changed);
             }
             activateDisplay(isLeft);
             table(0x20, 0, 0);

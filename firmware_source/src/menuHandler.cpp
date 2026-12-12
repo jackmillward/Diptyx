@@ -2478,6 +2478,16 @@ void MenuHandler::showMenu()
     if(choiceBar) { choiceBar->show(); return; }
     Device::getInstance().clearButtonLatches();
     Device::getInstance().setLatchTimeOut(100000);
+    // Going into a menu or out of one, or opening or closing a picker, takes the full update
+    // the steps before it have made due, clearing their residue at a change of screen.
+    {
+        static std::shared_ptr<UIElement> shownElement;
+        static bool shownPicker = false;
+        bool picker = openPicker(std::static_pointer_cast<MenuElement>(currentElement)) != nullptr;
+        if (currentElement != shownElement || picker != shownPicker) renderer->epd.takeDueRefresh();
+        shownElement = currentElement;
+        shownPicker = picker;
+    }
     //this->displayIdleCallbackReturn = nullptr;
     renderMenu();
     // An open picker is redrawn partially, however often. Closing it refreshes fully.
