@@ -382,10 +382,15 @@ static void inputReport(Peer &p, uint8_t id, const uint8_t *data, size_t length)
     auto before = std::find_if(p.held.begin(), p.held.end(), [id](const Held &h) { return h.id == id; });
     if (before == p.held.end()) { p.held.push_back(Held()); before = p.held.end() - 1; before->id = id; }
     const Held previous = *before;
-    // The modifier keys are the keyboard page's usages E0 to E7, in order, as the report's bits.
+    // The modifier keys are the keyboard page's usages E0 to E7, in order, as the report's bits,
+    // held in any of the keyboard's reports: some send Home, End, and the other keys of a Fn
+    // layer in a report of their own, while Shift stays in the keyboard report.
     uint8_t modifiers = 0;
-    for (int i = 0; i < now.count; i++)
-        if (now.usages[i] >= 0x0700E0 && now.usages[i] <= 0x0700E7) modifiers |= 1 << (now.usages[i] - 0x0700E0);
+    for (const Held &h : p.held) {
+        const Held &keys = h.id == id ? now : h;
+        for (int i = 0; i < keys.count; i++)
+            if (keys.usages[i] >= 0x0700E0 && keys.usages[i] <= 0x0700E7) modifiers |= 1 << (keys.usages[i] - 0x0700E0);
+    }
     auto modifier = [](uint32_t u) { return u >= 0x0700E0 && u <= 0x0700E7; };
     // Every key going up or down is handed on, in the order the report changed them, to go
     // with the buttons into the device's input events; modifier keys too, so a tap of one
@@ -410,7 +415,8 @@ static void inputReport(Peer &p, uint8_t id, const uint8_t *data, size_t length)
         if (std::find(previous.usages, previous.usages + previous.count, u) != previous.usages + previous.count) continue;
         lastKeyAt = esp_timer_get_time();
         if (linkSlow) setLinkPace(false);
-        if (!modifier(u)) ESP_LOGI(TAG, "key down %02x:%04x", (unsigned)(u >> 16), (unsigned)(u & 0xFFFF));
+        if (!modifier(u)) ESP_LOGI(TAG, "key down %02x:%04x, report %u, modifiers %02x", (unsigned)(u >> 16), (unsigned)(u & 0xFFFF),
+                                   (unsigned)id, (unsigned)modifiers);
         Bluetooth::KeyEvent event = {(uint16_t)(u >> 16), (uint16_t)u, modifiers, true};
         if (eventHandler) eventHandler(event);
     }
