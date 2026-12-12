@@ -110,6 +110,13 @@ public:
     void draftPicture(bool isLeft, const unsigned char *page);
     // Whether a panel has drafts the next gray update is to finish (indexed by isLeft).
     bool drafted(bool isLeft) const { return draftedAny[isLeft]; }
+    bool draftsPending() const { return draftedAny[0] || draftedAny[1]; }
+    // When the drafts are due to be finished in gray: a second after the last, or INT64_MAX.
+    int64_t lastDraftAt = 0;
+    int64_t draftsFinishDue() const { return draftsPending() ? lastDraftAt + 1000000 : INT64_MAX; }
+    // Finish the drafts in gray: a turn of each drafted panel to the page last drafted.
+    void finishDrafts();
+    unsigned char *draftPage[2] = {nullptr, nullptr};   // the page last drafted, by isLeft
     // The tuning as settings, by name (Device::saveSettings's "panel", the console's
     // "panel"): each value, its default, and its range.
     struct PanelSetting { const char *name; int *value; int byDefault, low, high; };

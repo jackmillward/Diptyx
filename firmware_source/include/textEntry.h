@@ -57,6 +57,9 @@ public:
     const std::string &heading() const { return title; }
     const std::string &question() const { return prompt; }
     bool spread() const { return keyboard.spread(); }
+    // Draw the changes owed since the last drawing (see owe): with draft, in black and white
+    // (Epd::draftPicture), which the main loop finishes in gray after a pause.
+    void drawChange(bool draft);
 
 private:
     // The layout, in pixels with y growing up: the top of the keyboard, the framed box above,
@@ -71,11 +74,13 @@ private:
     void redraw(bool text, bool keys);
     void updateText();
     void updateKeys();
+    void owe(bool keys);
 
     Renderer *renderer;
     unsigned char *leftPage, *rightPage;
     std::string title, prompt, typed;
     SoftKeyboard keyboard;
     size_t cursor = 0; // where typing inserts, in bytes of typed
+    bool owedKeys = false; // whether the keys changed since they were last drawn
     std::vector<uint8_t> leftUnder, rightUnder; // the pages as they were, under the panel
 };

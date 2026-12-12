@@ -75,6 +75,8 @@ class MenuHandler
         void drawMenu();
         void drawValuePartial();
         void drawMenuSelection();
+        // A change in the open text box or choice bar, drawn as the selection's move is.
+        void drawEntry();
         enum class Owed { None, Value, Selection, Menu };
         Owed owed = Owed::None;
         void drawOwed();
@@ -86,6 +88,7 @@ class MenuHandler
         Renderer *renderer;
     private:
         void owe(Owed what);
+        bool drafting() const;
         void showMenu();
         void showValue();
         void showSelection();

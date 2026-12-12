@@ -24,6 +24,8 @@
 #include "choiceBar.h"
 #include <string.h>
 #include "UIElements.h"
+#include "device.h"
+#include "menuHandler.h"
 
 static const int MARGIN = 16; // pixels around the message and the buttons, as for the keyboard
 
@@ -35,7 +37,7 @@ ChoiceBar::ChoiceBar(Renderer *renderer, unsigned char *leftPage, std::string me
 
 // The buttons are as tall as the keyboard's keys, 2.5 em, and share the width, half an em
 // apart; the message is above them, under a rule.
-void ChoiceBar::draw()
+void ChoiceBar::draw(bool draft)
 {
     MenuMetrics m = menuMetrics(renderer);
     int key = m.pixels * 5 / 2, gap = m.pixels / 2, width = EPD_HEIGHT - 2 * MARGIN;
@@ -60,6 +62,7 @@ void ChoiceBar::draw()
         renderer->drawUiText(x + (buttonWidth - labelWidth) / 2, MARGIN + (key - m.ascent) / 2, label, m.pixels, false,
                              i != selected);
     }
+    if (draft) { renderer->epd.draftPicture(true, leftPage); return; }
     renderer->epd.deferFullRefresh = true;
     renderer->epd.DisplayPicturePartial(true, leftPage, 0, 0, EPD_HEIGHT, EPD_WIDTH);
     renderer->epd.deferFullRefresh = false;
@@ -74,11 +77,11 @@ void ChoiceBar::show()
 void ChoiceBar::left()
 {
     selected = (selected + choices.size() - 1) % choices.size();
-    draw();
+    Device::getInstance().menuHandler->drawEntry();
 }
 
 void ChoiceBar::right()
 {
     selected = (selected + 1) % choices.size();
-    draw();
+    Device::getInstance().menuHandler->drawEntry();
 }

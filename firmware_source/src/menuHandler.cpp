@@ -2435,9 +2435,18 @@ void MenuHandler::renderMenu()
     renderer->fontHandler.saveNamePictures();
 }
 
+// Moves (the selection's, a value's, a picker's) are drawn as drafts, in black and white,
+// which take a third of a gray turn's time; the main loop finishes them in gray a second after
+// the last. Sunlight mode asks for full updates in the interface instead.
+bool MenuHandler::drafting() const
+{
+    return !Device::getInstance().deviceSettings.sunlightMode;
+}
+
 void MenuHandler::drawMenu() { owe(Owed::Menu); }
 void MenuHandler::drawMenuSelection() { owe(Owed::Selection); }
 void MenuHandler::drawValuePartial() { owe(Owed::Value); }
+void MenuHandler::drawEntry() { owe(Owed::Selection); }
 
 // Record what the screen owes, keeping the most asked for since it was last drawn: a value's
 // redraw is part of the selection's, and both of the whole menu's. Unless the main loop is
@@ -2517,12 +2526,22 @@ void MenuHandler::showMenu()
 // two pages update together.
 void MenuHandler::showSelection()
 {
+    // An open text box or choice bar is what the menu shows, and draws its own changes.
+    if (textEntry) { textEntry->drawChange(drafting()); return; }
+    if (choiceBar) { choiceBar->draw(drafting()); return; }
     Device::getInstance().clearButtonLatches();
     Device::getInstance().setLatchTimeOut(100000);
     auto menu = std::static_pointer_cast<MenuElement>(currentElement);
     int pageBefore = menu->pageStart;
     renderMenu();
     bool newPage = menu->pageStart != pageBefore;
+    if (drafting()) {
+        // The selection moves in drafts, finished in gray after a pause.
+        renderer->epd.draftPicture(true, leftPageFrameBuffer);
+        if (spread()) renderer->epd.draftPicture(false, rightPageFrameBuffer);
+        if (newPage) Device::getInstance().restartRepeatTiming();
+        return;
+    }
     renderer->epd.deferFullRefresh = !renderer->epd.forcedFullRefresh;
     if (spread()) renderer->epd.DisplayPictureBoth(leftPageFrameBuffer, rightPageFrameBuffer);
     else renderer->epd.DisplayPicturePartial(true, leftPageFrameBuffer, 0, 0, EPD_HEIGHT, EPD_WIDTH);
@@ -2533,6 +2552,7 @@ void MenuHandler::showSelection()
 
 void MenuHandler::showValue()
 {ESP_LOGI("MenuHandler", "Draw value called");
+    if (textEntry || choiceBar) { showSelection(); return; }
     Device::getInstance().clearButtonLatches();
     Device::getInstance().setLatchTimeOut(200000);
   
@@ -2563,7 +2583,8 @@ void MenuHandler::showValue()
     }
 
 
-    renderer->epd.DisplayPicturePartial(!activeValueElement->onRight, page,
+    if (drafting()) renderer->epd.draftPicture(!activeValueElement->onRight, page);
+    else renderer->epd.DisplayPicturePartial(!activeValueElement->onRight, page,
                                 x,y,x+width,y+height);
 
 

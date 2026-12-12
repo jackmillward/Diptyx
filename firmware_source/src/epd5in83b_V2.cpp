@@ -156,6 +156,20 @@ void Epd::settleSkipped()
     }
 }
 
+void Epd::finishDrafts()
+{
+    finishRefresh();
+    const unsigned char *left = draftedAny[1] ? draftPage[1] : nullptr;
+    const unsigned char *right = draftedAny[0] ? draftPage[0] : nullptr;
+    if (!left && !right) return;
+    ESP_LOGI(TAG, "finishing the drafts in gray");
+    bool deferred = deferFullRefresh;
+    deferFullRefresh = true;
+    Job job(*this);
+    displayGray(left, right, false);
+    deferFullRefresh = deferred;
+}
+
 void Epd::finishGrays()
 {
     finishRefresh();
@@ -667,6 +681,8 @@ void Epd::draftPicture(bool isLeft, const unsigned char *page)
     if (!fresh) fresh = (unsigned char *)heap_caps_malloc(PLANE_BYTES, MALLOC_CAP_SPIRAM);
     if (!draftMask[isLeft]) draftMask[isLeft] = (unsigned char *)heap_caps_calloc(1, PLANE_BYTES, MALLOC_CAP_SPIRAM);
     if (!old || !fresh || !draftMask[isLeft]) return;
+    if (!draftPage[isLeft]) draftPage[isLeft] = (unsigned char *)heap_caps_malloc(FRAME_BYTES, MALLOC_CAP_SPIRAM);
+    if (draftPage[isLeft]) memcpy(draftPage[isLeft], page, FRAME_BYTES);
     // In dark mode the levels are inverted here, as runGray inverts them.
     if (Device::getInstance().deviceSettings.nightMode) {
         if (!inverted) inverted = (unsigned char *)heap_caps_malloc(FRAME_BYTES, MALLOC_CAP_SPIRAM);
@@ -694,6 +710,7 @@ void Epd::draftPicture(bool isLeft, const unsigned char *page)
         differs |= ((want ^ shownPage[i]) | (page[PLANE_BYTES + i] ^ shownPage[PLANE_BYTES + i])) != 0;
     }
     draftedAny[isLeft] |= driven || differs;
+    lastDraftAt = esp_timer_get_time();
     if (!driven) return;
     initSPI();
     bool powered = panelReady(isLeft);

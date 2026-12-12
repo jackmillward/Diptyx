@@ -27,6 +27,7 @@
 #include <algorithm>
 #include "UIElements.h"
 #include "device.h"
+#include "menuHandler.h"
 
 static const int MARGIN = 16;  // pixels around the keys and the text
 
@@ -124,14 +125,34 @@ void TextEntry::show()
     redraw(true, true);
 }
 
+// A change is owed to the menus' drawing (MenuHandler::drawEntry), which draws it once no
+// press waits, so presses made during an update are all shown by the next.
+void TextEntry::owe(bool keys)
+{
+    owedKeys |= keys;
+    Device::getInstance().menuHandler->drawEntry();
+}
+
 void TextEntry::updateText()
 {
-    redraw(true, false);
+    owe(false);
 }
 
 void TextEntry::updateKeys()
 {
-    redraw(false, true);
+    owe(true);
+}
+
+void TextEntry::drawChange(bool draft)
+{
+    bool keys = owedKeys;
+    owedKeys = false;
+    if (!draft) { redraw(true, keys); return; }
+    Panel p = panel();
+    drawGround(p);
+    drawText(p);
+    renderer->epd.draftPicture(true, leftPage);
+    if (keys && keyboard.spread()) renderer->epd.draftPicture(false, rightPage);
 }
 
 TextEntry::Outcome TextEntry::up() { keyboard.up(); updateKeys(); return Outcome::Typing; }

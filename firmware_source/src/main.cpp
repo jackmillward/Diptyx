@@ -956,11 +956,15 @@ void main_task(void *param) {
         // the display task wakes the loop as it finishes.
         if(!anyButtonDown && !renderer->epd.updating() && !device.drawOwed && NoteEditor::instance().finishDue() == INT64_MAX) {
             renderer->epd.finishRefresh();
-            // Grays a press skipped, with nothing drawn since that would bring them.
+            // Grays a press skipped, with nothing drawn since that would bring them, and the
+            // menus' drafts a second after the last (a note finishes its own).
             if(renderer->epd.graysPending() && !device.pressWaiting()) renderer->epd.finishGrays();
+            else if(device.state != Device::State::Notes && esp_timer_get_time() >= renderer->epd.draftsFinishDue() &&
+                    !device.pressWaiting())
+                renderer->epd.finishDrafts();
         }
         if(!anyButtonDown && !renderer->epd.updating() && !device.drawOwed && NoteEditor::instance().finishDue() == INT64_MAX &&
-           !renderer->epd.graysPending()) {
+           !renderer->epd.graysPending() && (device.state == Device::State::Notes || !renderer->epd.draftsPending())) {
             if(readyOwed) {
                 ESP_LOGI(TAG, "ready %u", (unsigned)device.lastPress);
                 readiedPress = device.lastPress;
@@ -1013,6 +1017,7 @@ void main_task(void *param) {
         dueBy(last_interaction_time + device.deviceSettings.standbyTimeout*60000000LL + 100000);
         dueBy(NoteEditor::instance().saveDue());
         dueBy(NoteEditor::instance().finishDue());
+        if(device.state != Device::State::Notes) dueBy(renderer->epd.draftsFinishDue());
         if(device.usb_state==Device::usbState::Query && !usbQuestionShown)
             dueBy(usbMountedAt ? usbMountedAt + USB_QUESTION_GRACE_US : usbPluggedAt + USB_NO_HOST_GRACE_US);
         if(bluetoothUp && device.deviceSettings.bluetoothIdle > 0)

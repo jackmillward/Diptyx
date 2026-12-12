@@ -37,9 +37,12 @@ public:
     void left();
     void right();
     int chosen() const { return selected; }
+    // Draw the bar: with draft, in black and white (Epd::draftPicture), which the main loop
+    // finishes in gray after a pause. A move is owed to the menus' drawing
+    // (MenuHandler::drawEntry), which calls this once no press waits.
+    void draw(bool draft = false);
 
 private:
-    void draw();
     Renderer *renderer;
     unsigned char *leftPage;
     std::string message;

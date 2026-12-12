@@ -170,10 +170,16 @@ void BookMarkMenuHandler::drawMenu()
     }
 
     // Refresh only what the menu covers now or covered before, partially however often.
-    // Returning to the book refreshes fully.
+    // Returning to the book refreshes fully. The bar's first drawing, over the page, is in
+    // gray; the moves after it are drafts, in black and white (Epd::draftPicture), which the
+    // main loop finishes in gray after a pause, as the menus' are, but in Sunlight mode.
     int top = std::max(menuElementHeight + 2, menuElementHeight + subElementHeight);
-    renderer->epd.deferFullRefresh = true;
-    renderer->epd.DisplayPicturePartial(true, leftPageFrameBuffer, 0, 0, EPD_HEIGHT, std::max(top, drawnTop));
-    renderer->epd.deferFullRefresh = false;
+    if (drawnTop != 0 && !Device::getInstance().deviceSettings.sunlightMode)
+        renderer->epd.draftPicture(true, leftPageFrameBuffer);
+    else {
+        renderer->epd.deferFullRefresh = true;
+        renderer->epd.DisplayPicturePartial(true, leftPageFrameBuffer, 0, 0, EPD_HEIGHT, std::max(top, drawnTop));
+        renderer->epd.deferFullRefresh = false;
+    }
     drawnTop = top;
 }
