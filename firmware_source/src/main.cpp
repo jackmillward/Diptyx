@@ -918,6 +918,11 @@ void main_task(void *param) {
         if(device.lastPress != readiedPress) noticeShown = false;   // the press draws the screen
         Device::getInstance().resetLatchTimeOut(10000);
         Device::getInstance().clearButtonLatches();
+        // Draw what the presses and keys acted on left owed, once none waits and the panels
+        // show the last update: presses that came while they updated have all been taken,
+        // and the screen shows where they ended. The display task wakes the loop as it
+        // finishes an update.
+        if(device.drawOwed && !device.pressWaiting() && !renderer->epd.updating()) device.drawOwedNow();
         // With no button down, let the refresh in flight finish and the panels power down.
         bool anyButtonDown = false;
         for(int i=0;i<NUM_BUTTONS;i++) anyButtonDown |= device.buttonStates[button_pins[i]];
@@ -947,7 +952,7 @@ void main_task(void *param) {
         // the pages may be drawn again at once, and a press that comes meanwhile is taken
         // now (the next chapter's page laid out while the last page is still being shown);
         // the display task wakes the loop as it finishes.
-        if(!anyButtonDown && !renderer->epd.updating()) {
+        if(!anyButtonDown && !renderer->epd.updating() && !device.drawOwed) {
             renderer->epd.finishRefresh();
             if(readyOwed) {
                 ESP_LOGI(TAG, "ready %u", (unsigned)device.lastPress);
@@ -983,7 +988,7 @@ void main_task(void *param) {
         // The open book is paginated a chapter at a time while the reader is idle; a press
         // stops it, and the chapter is laid out again at the next pause.
         bool paginating = false;
-        if(device.state==Device::State::Reading && reader->book && !anyButtonDown && !device.inputPending())
+        if(device.state==Device::State::Reading && reader->book && !anyButtonDown && !device.inputPending() && !device.drawOwed)
             paginating = reader->paginateInBackground();
         // Light sleep would stop USB, and drop the Wi-Fi connection while the radio is up.
         // Bluetooth's connection keeps through it.
@@ -994,7 +999,7 @@ void main_task(void *param) {
         // stop in light sleep, and a held button's pin wakes the chip only as it is let go,
         // so a held button would not repeat.
         // The display task keeps the chip awake while it draws, with its own lock.
-        bool inputBusy = Device::inputSettlingNow() || device.inputPending() || anyButtonDown;
+        bool inputBusy = Device::inputSettlingNow() || device.inputPending() || anyButtonDown || device.drawOwed;
         // The rest of what is due: standby after the chosen idle minutes, a note's save after
         // a pause in typing, the USB question once its grace period passes without a computer
         // attaching, and Bluetooth's stop after its idle minutes.
@@ -1032,7 +1037,9 @@ void main_task(void *param) {
         if(mayRest) esp_pm_lock_acquire(loopAwake);
         // The input task reads the buttons as they change; the next press it queued is
         // latched here, if it has not been already.
+        device.deferDraws = true;   // keys typed into a note change it; it is drawn above
         device.latchQueued();
+        device.deferDraws = false;
         // Presses made while the actions below run are held back until the latches they
         // act on are cleared, then latched for the next pass.
         device.setLatchTimeOut(INT32_MAX);
@@ -1576,6 +1583,14 @@ void main_task(void *param) {
         }
         last_interaction_time = now;
 
+        // The actions below change what is shown and owe its drawing, which waits until no
+        // press waits (the top of the loop); the guard ends it however the pass ends.
+        struct DeferDraws {
+            DeferDraws() { Device::getInstance().deferDraws = true; }
+            ~DeferDraws() { Device::getInstance().deferDraws = false; }
+        };
+        {
+        DeferDraws deferring;
         //Now, we check if the buttons are pressed, and act depending on the current state:
         // A note being written takes the buttons, its keys, and its saves, unless the device
         // is asking about USB.
@@ -1719,6 +1734,7 @@ void main_task(void *param) {
             {
                 simpleReader->rightPageAction();
             }
+        }
         }
     //check if we have entered file transfer mode
     if(device.state == Device::State::USB_FileTransfer) {

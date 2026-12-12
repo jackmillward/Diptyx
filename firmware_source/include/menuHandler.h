@@ -69,15 +69,27 @@ class MenuHandler
         
         bool spread() const;
         void renderMenu();
+        // Draw the whole menu, the selection's move, or the selected value; while the main
+        // loop acts on input (Device::deferDraws), each is recorded, the most it asks for
+        // kept, and drawn by drawOwed once no input waits.
         void drawMenu();
         void drawValuePartial();
         void drawMenuSelection();
+        enum class Owed { None, Value, Selection, Menu };
+        Owed owed = Owed::None;
+        void drawOwed();
         void openBook(Book *book);
         void openBookSettings(Book *book);
         bool buzzDisabled = false;
         std::function<void()> displayIdleCallbackReturn;
 
         Renderer *renderer;
+    private:
+        void owe(Owed what);
+        void showMenu();
+        void showValue();
+        void showSelection();
+    public:
         std::shared_ptr<UIElement> currentElement;
         std::shared_ptr<MenuElement> mainMenu;
         std::shared_ptr<MenuElement> settingsMenu;

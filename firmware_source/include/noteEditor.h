@@ -89,6 +89,9 @@ public:
     void button(gpio_num_t pin);
     // Draw the spread again, as after a notice covered it.
     void redraw();
+    // Draw the note as it now is, if a draw is owed (see Device::deferDraws).
+    void drawOwed();
+    void dropOwed() { owed = false; }
     // Save now, if anything changed.
     void save();
     // Console lines that type into the open note, for testing without a keyboard: "type TEXT"
@@ -149,7 +152,10 @@ private:
     void openMenu(int menu);
     void activate(const MenuItem &item);
     void drawFormatBar(int page);
+    // Draw the note, or, while the main loop acts on input, owe it.
     void draw();
+    void show();
+    bool owed = false;
     void drawMenu(unsigned char *page);  // the menu bar and the open menu, filling the page
     void deleteNote();
 

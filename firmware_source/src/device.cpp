@@ -8,6 +8,9 @@
 #include <algorithm>
 #include <time.h>
 #include "wifi.h"
+#include "menuHandler.h"
+#include "reader.h"
+#include "noteEditor.h"
 
 const TimeZone TIME_ZONES[] = {
     {"Automatic", nullptr, ""},
@@ -652,6 +655,37 @@ bool Device::takeQueuedPress(gpio_num_t pin)
     }
     taskEXIT_CRITICAL(&buttonEventLock);
     return found;
+}
+
+void Device::drawOwedNow()
+{
+    drawOwed = false;
+    if (menuHandler) {
+        if (state == State::Menu) menuHandler->drawOwed();
+        else menuHandler->owed = MenuHandler::Owed::None;
+    }
+    if (reader) reader->drawOwed();   // only while reading
+    NoteEditor::instance().drawOwed();   // only while the note is open
+}
+
+void Device::dropOwedDraws()
+{
+    drawOwed = false;
+    if (menuHandler) menuHandler->owed = MenuHandler::Owed::None;
+    if (reader) reader->dropOwed();
+    NoteEditor::instance().dropOwed();
+}
+
+bool Device::pressWaiting()
+{
+    for (int i = 0; i < NUM_BUTTONS; i++)
+        if (buttonLatchedStates[button_pins[i]]) return true;
+    bool waiting = false;
+    taskENTER_CRITICAL(&buttonEventLock);
+    for (int k = 0; k < buttonEventCount && !waiting; k++)
+        waiting = buttonEvents[(buttonEventHead + k) % BUTTON_EVENTS].down;
+    taskEXIT_CRITICAL(&buttonEventLock);
+    return waiting;
 }
 
 void Device::clearQueuedButtons()

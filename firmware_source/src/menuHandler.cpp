@@ -1051,6 +1051,8 @@ bool MenuHandler::tickClock()
 // and redrawn when the panels power down after each one.
 void MenuHandler::refreshStatus()
 {
+    // A drawing owed draws the status line with it.
+    if (owed != Owed::None) return;
     bool owed = renderer->epd.idleRefreshPending;
     renderMenu();
     renderer->epd.deferFullRefresh = true;
@@ -2433,7 +2435,33 @@ void MenuHandler::renderMenu()
     renderer->fontHandler.saveNamePictures();
 }
 
-void MenuHandler::drawMenu()
+void MenuHandler::drawMenu() { owe(Owed::Menu); }
+void MenuHandler::drawMenuSelection() { owe(Owed::Selection); }
+void MenuHandler::drawValuePartial() { owe(Owed::Value); }
+
+// Record what the screen owes, keeping the most asked for since it was last drawn: a value's
+// redraw is part of the selection's, and both of the whole menu's. Unless the main loop is
+// acting on input, it is drawn at once.
+void MenuHandler::owe(Owed what)
+{
+    owed = std::max(owed, what);
+    if (Device::getInstance().deferDraws) Device::getInstance().drawOwed = true;
+    else drawOwed();
+}
+
+void MenuHandler::drawOwed()
+{
+    Owed what = owed;
+    owed = Owed::None;
+    switch (what) {
+    case Owed::Menu: showMenu(); break;
+    case Owed::Selection: showSelection(); break;
+    case Owed::Value: showValue(); break;
+    case Owed::None: break;
+    }
+}
+
+void MenuHandler::showMenu()
 {   ESP_LOGI("MenuHandler", "Draw menu called");
     // While the keyboard is open, it is what the menu shows; redraws (a change in USB
     // power, say) draw it again rather than the menu under it.
@@ -2487,7 +2515,7 @@ void MenuHandler::drawMenu()
 
 // Moving the selection changes only the menu's pages, so redraw them as a turn. A spread's
 // two pages update together.
-void MenuHandler::drawMenuSelection()
+void MenuHandler::showSelection()
 {
     Device::getInstance().clearButtonLatches();
     Device::getInstance().setLatchTimeOut(100000);
@@ -2503,7 +2531,7 @@ void MenuHandler::drawMenuSelection()
 
 }
 
-void MenuHandler::drawValuePartial()
+void MenuHandler::showValue()
 {ESP_LOGI("MenuHandler", "Draw value called");
     Device::getInstance().clearButtonLatches();
     Device::getInstance().setLatchTimeOut(200000);

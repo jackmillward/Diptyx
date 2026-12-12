@@ -75,6 +75,7 @@ static void drawNoticeChoices(Renderer *renderer, int noticeBottom, const std::v
 // (Epd::chooseFullRefresh).
 static void showNotice(Renderer *renderer, unsigned char *right)
 {
+    Device::getInstance().dropOwedDraws();
     renderer->epd.DisplayPictureBoth(renderer->framebuffer, right);
 }
 
@@ -320,6 +321,7 @@ int NotificationHandler::drawSplashNotice(const Engraving *left, const Engraving
 // a full refresh the interface owes, as showNotice does.
 void NotificationHandler::showSplashNotice(bool full)
 {
+    Device::getInstance().dropOwedDraws();
     Epd &epd = renderer->epd;
     if (!full && bandOnly) {
         // Update only the band, partially, so the engraving stays as it is, without a flash.

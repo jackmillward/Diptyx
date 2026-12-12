@@ -1324,6 +1324,20 @@ void NoteEditor::drawFormatBar(int page)
 
 void NoteEditor::draw()
 {
+    owed = true;
+    if (Device::getInstance().deferDraws) Device::getInstance().drawOwed = true;
+    else drawOwed();
+}
+
+void NoteEditor::drawOwed()
+{
+    bool was = owed;
+    owed = false;
+    if (was && opened && Device::getInstance().state == Device::State::Notes) show();
+}
+
+void NoteEditor::show()
+{
     layout();
     Renderer &r = renderer();
     MenuHandler *menu = Device::getInstance().menuHandler;

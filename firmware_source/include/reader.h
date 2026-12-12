@@ -58,15 +58,28 @@ public:
     // Open the start of a chapter, by its place in the book's spine.
     void openChapter(int chapter);
     void prevChapter(void);
-    void nextPage(void);
-    void prevPage(void);
     void turnPage(bool forward);
+    // What the screen owes (see Device::deferDraws): the chapter and bookmark menu, the
+    // spreads turned through since the one shown (turnsOwed, one a spread forward, minus one
+    // back), or the spread at the reading position laid out afresh.
+    enum class Owed { None, Menu, Turn, Open };
+    Owed owed = Owed::None;
+    int turnsOwed = 0;
+    void drawOwed();
+    void dropOwed();
+    // Turns left undrawn: the spread shown is no longer the one before or after the reading
+    // position's, so the next is laid out afresh.
+    bool shownStale = false;
+    // Draw what is owed now, before an action that draws over the spread shown or saves the
+    // reading position.
+    void settle();
     // Whether the spreads beside the one shown are laid out in the next and previous buffers.
     bool nextReady = false, previousReady = false;
     std::vector<int> chapterStops();
     int tocIndexAt(int page);
     bool prerender(int offset);
     int turnedFrom = -1;   // the page a page button's last press turned from
+    // Show the spread at the reading position, laid out afresh.
     void openPage(void);
     // Draw the status line again, as for a change in its USB mark, into the spread shown and
     // those drawn ahead, updating only the right page's changed pixels.
@@ -83,6 +96,12 @@ public:
     void leftPageAction();
 
     void doWhileListening(std::function<void()> func);
+private:
+    void owe(Owed what);
+    void showPage();
+    void showNext();
+    void showPrevious();
+public:
     void addBookMark();
     bool checkBookMark();
     // Show the bookmark just added or removed: its dog-ear drawn, or the page drawn again

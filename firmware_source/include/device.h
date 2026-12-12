@@ -305,6 +305,20 @@ public:
     int buttonEventHead = 0, buttonEventCount = 0;
     uint32_t buttonEventNumber = 0;
     portMUX_TYPE buttonEventLock = portMUX_INITIALIZER_UNLOCKED;
+    // Drawing follows input: while the main loop acts on presses and keys (deferDraws), the
+    // menus, the reader, and the note editor change their state and record what the screen
+    // owes (drawOwed) rather than draw it, and the main loop draws it once no press or key
+    // waits and the panels show the last update. Presses that come while the panels update
+    // are all taken before the screen is drawn again, which shows where they ended.
+    bool deferDraws = false;
+    bool drawOwed = false;
+    // Draw what is owed, for the current state alone: a menu's owed drawing is dropped once a
+    // book is open, say.
+    void drawOwedNow();
+    // A notice covers the screen: what was owed before it is not drawn over it.
+    void dropOwedDraws();
+    // Whether a press or a key waits: one latched, or one queued (a release does not count).
+    bool pressWaiting();
     // Whether a press waits to be acted on, for work done between presses to give way to.
     bool inputPending() const
     {

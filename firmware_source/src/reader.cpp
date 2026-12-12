@@ -149,6 +149,7 @@ void Reader::showBookMarkChange()
 
 void Reader::refreshStatus()
 {
+    if(owed != Owed::None) return;   // drawn with what is owed
     if(!fileParser || fileParser->blockPageOverlay()) return;
     int level = Device::getInstance().getBatteryPercentage();
     for(unsigned char *page : {rightPageFrameBuffer, rightPageFrameBufferNext, rightPageFrameBufferPrevious})
@@ -178,8 +179,60 @@ bool Reader::needsPictureRefresh() const
     return imagePreviouslyPresent != now || now;
 }
 
-void Reader::openPage()
+void Reader::openPage() { owe(Owed::Open); }
+
+// Record what the screen owes, keeping the most asked for: turns, as they add up, are drawn
+// from the spreads laid out beside the one shown when they come to one spread; a spread laid
+// out afresh covers them. Unless the main loop is acting on input, it is drawn at once.
+void Reader::owe(Owed what)
 {
+    owed = std::max(owed, what);
+    if (Device::getInstance().deferDraws) Device::getInstance().drawOwed = true;
+    else drawOwed();
+}
+
+void Reader::settle()
+{
+    if (owed != Owed::None) drawOwed();
+}
+
+void Reader::dropOwed()
+{
+    shownStale |= turnsOwed != 0;
+    owed = Owed::None;
+    turnsOwed = 0;
+}
+
+void Reader::drawOwed()
+{
+    Owed what = owed;
+    int turns = turnsOwed;
+    if (!book || Device::getInstance().state != Device::State::Reading) { dropOwed(); return; }
+    if (what == Owed::Menu) {
+        owed = Owed::None;
+        if (state == State::BookMarkMenu && bookMarkMenuHandler) doWhileListening([&]() {bookMarkMenuHandler->drawMenu();});
+        return;
+    }
+    if (state != State::Reading) { dropOwed(); return; }
+    owed = Owed::None;
+    turnsOwed = 0;
+    if (what == Owed::None) return;
+    if (what == Owed::Turn && !shownStale) {
+        if (turns == 0) return;   // turned back to the spread shown
+        if (turns == 1 || turns == -1) {
+            // From the spread shown to the one laid out beside it.
+            book->currentPage -= 2 * turns;
+            if (turns > 0) showNext();
+            else showPrevious();
+            return;
+        }
+    }
+    showPage();
+}
+
+void Reader::showPage()
+{
+    shownStale = false;
     Device::getInstance().clearButtonLatches();
     Device::getInstance().setLatchTimeOut(100000);
     int64_t from = esp_timer_get_time();
@@ -275,15 +328,10 @@ int Reader::tocIndexAt(int page)
     return found;
 }
 
-void Reader::nextPage()
+void Reader::showNext()
 {
     Device::getInstance().clearButtonLatches();
     Device::getInstance().setLatchTimeOut(100000);
-    if(book->currentPage >= book->totalPageCount-2)
-    {
-        middleButtonAction();
-        return;
-    }
     // The next spread, if a press stopped its prerendering, is laid out now.
     if(!nextReady) renderPages(leftPageFrameBufferNext, rightPageFrameBufferNext, 2, 2);
     book->currentPage += 2;
@@ -339,11 +387,10 @@ void Reader::nextPage()
 
 }
 
-void Reader::prevPage()
+void Reader::showPrevious()
 {
     Device::getInstance().clearButtonLatches();
     Device::getInstance().setLatchTimeOut(100000);
-    if(book->currentPage>=2)
     {
         // The previous spread, if a press stopped its prerendering, is laid out now.
         if(!previousReady) renderPages(leftPageFrameBufferPrevious, rightPageFrameBufferPrevious, 0, -2);
@@ -398,11 +445,6 @@ void Reader::prevPage()
          static_cast<int>(fileParser->pageImagePresent[1]),
          static_cast<int>(fileParser->pageImagePresent[2]));
     }
-    else
-    {
-        middleButtonAction();
-    }
-
 }
 
 // Paginating a book: every chapter estimated, then the reading position found in its
@@ -532,19 +574,19 @@ void Reader::upButtonAction()
 {
     if(state==State::Reading)
     {
-        //Device::buzz();
+        settle();   // the menu is drawn over the spread shown
         state = State::BookMarkMenu;
         bookMarkMenuHandler = new BookMarkMenuHandler(book,renderer,fileParser.get(),leftPageFrameBuffer,rightPageFrameBuffer);
         bookMarkMenuHandler->bookMarkOnPage = checkBookMark();
         //bookMarkMenuHandler->currentTocIndex = epub->get_toc_index_for_spine_index(getCurrentChapter(book->currentPage));
         bookMarkMenuHandler->currentTocIndex = tocIndexAt(book->currentPage);
         bookMarkMenuHandler->selectedBookMarkIndex = findCurrentBookMarkIndex();
-        doWhileListening([&]() {bookMarkMenuHandler->drawMenu();});
+        owe(Owed::Menu);
     }
     else if(state==State::BookMarkMenu)
     {
         bookMarkMenuHandler->moveVertical(-1, ARROW_UP_BUTTON);
-        doWhileListening([&]() {bookMarkMenuHandler->drawMenu();});
+        owe(Owed::Menu);
     }
 }
 
@@ -552,7 +594,7 @@ void Reader::downButtonAction()
 {
     if(state==State::Reading)
     {
-        //Device::buzz();
+        settle();   // the mark is drawn on the spread shown
         addBookMark();
         showBookMarkChange();
         this->renderer->epd.DisplayPictureBoth(leftPageFrameBuffer,rightPageFrameBuffer);
@@ -566,7 +608,7 @@ void Reader::downButtonAction()
         if(bookMarkMenuHandler->menuElements[bookMarkMenuHandler->currentMenuElementIndex].ID==BookMarkMenuHandler::MenuElementID::GotoChapter || bookMarkMenuHandler->menuElements[bookMarkMenuHandler->currentMenuElementIndex].ID==BookMarkMenuHandler::MenuElementID::GotoMark)
         {
             bookMarkMenuHandler->moveVertical(1, ARROW_DOWN_BUTTON);
-            doWhileListening([&]() {bookMarkMenuHandler->drawMenu();});
+            owe(Owed::Menu);
         }
         else
         {
@@ -596,8 +638,14 @@ void Reader::turnPage(bool forward)
         return;
     }
     turnedFrom = book->currentPage;
-    if(forward) nextPage();
-    else prevPage();
+    // Past the last spread, or before the first, the book's menu opens.
+    if(forward ? book->currentPage >= book->totalPageCount - 2 : book->currentPage < 2) middleButtonAction();
+    else
+    {
+        book->currentPage += forward ? 2 : -2;
+        turnsOwed += forward ? 1 : -1;
+        owe(Owed::Turn);
+    }
     device.clearDoubleTap();
     device.monitorDoubleTap(forward ? PAGE_RIGHT_BUTTON : PAGE_LEFT_BUTTON);
 }
@@ -615,7 +663,7 @@ void Reader::leftPageAction()
         if(bookMarkMenuHandler->currentMenuElementIndex<0) bookMarkMenuHandler->currentMenuElementIndex=bookMarkMenuHandler->menuElements.size()-1;
         if(bookMarkMenuHandler->menuElements[bookMarkMenuHandler->currentMenuElementIndex].ID==BookMarkMenuHandler::MenuElementID::GotoChapter) bookMarkMenuHandler->currentVerticalElementIndex = bookMarkMenuHandler->currentTocIndex+1;
         else bookMarkMenuHandler->currentVerticalElementIndex = 0;
-        doWhileListening([&]() {bookMarkMenuHandler->drawMenu();});
+        owe(Owed::Menu);
     }
 }
 
@@ -632,7 +680,7 @@ void Reader::rightPageAction()
         if(bookMarkMenuHandler->currentMenuElementIndex>bookMarkMenuHandler->menuElements.size()-1) bookMarkMenuHandler->currentMenuElementIndex=0;
         if(bookMarkMenuHandler->menuElements[bookMarkMenuHandler->currentMenuElementIndex].ID==BookMarkMenuHandler::MenuElementID::GotoChapter) bookMarkMenuHandler->currentVerticalElementIndex = bookMarkMenuHandler->currentTocIndex+1;
         else bookMarkMenuHandler->currentVerticalElementIndex = 0;
-        doWhileListening([&]() {bookMarkMenuHandler->drawMenu();});
+        owe(Owed::Menu);
     }
 }
 
@@ -641,7 +689,7 @@ void Reader::middleButtonAction()
 {
     if(state==State::Reading)
     {
-       // Device::buzz();
+        settle();   // the position saved is the spread's, recorded as it is drawn
         Device::getInstance().state=Device::State::Menu;
         //Device::getInstance()->saveAppState();
         renderer->epd.forceRefresh();
@@ -697,7 +745,7 @@ void Reader::middleButtonAction()
         }
         else if(bookMarkMenuHandler->menuElements[bookMarkMenuHandler->currentMenuElementIndex].ID==BookMarkMenuHandler::MenuElementID::AddMark)
         {
-            //Device::buzz();
+            settle();
             addBookMark();
             bookMarkMenuHandler->bookMarkOnPage = !bookMarkMenuHandler->bookMarkOnPage;
             showBookMarkChange(); // the bar is drawn over the left page again below
