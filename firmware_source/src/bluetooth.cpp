@@ -69,6 +69,13 @@ struct Found {
 };
 static std::vector<Found> found;
 static volatile uint32_t changeCount = 0;
+static void (*wakeHook)() = nullptr;
+// Something the main loop shows or acts on changed: it is woken to look.
+static void changed()
+{
+    changeCount++;
+    if (wakeHook) wakeHook();
+}
 // When a key last went down, or Bluetooth started: the main loop stops Bluetooth once it has
 // been idle for the reader's chosen time.
 static volatile int64_t lastKeyAt = 0;
@@ -284,6 +291,29 @@ int64_t Bluetooth::lastKey()
 static bool linkSlow = false;
 static const int64_t LINK_SLOW_AFTER_US = 5000000;
 
+// The last few link events, for "status": what each was, when, and its detail.
+struct LinkEvent { int64_t at; char what; int detail; };
+static LinkEvent linkEvents[8];
+static int linkEventCount = 0;
+static void noteLink(char what, int detail)
+{
+    linkEvents[linkEventCount % 8] = {esp_timer_get_time(), what, detail};
+    linkEventCount++;
+}
+
+void Bluetooth::printHistory()
+{
+    if (!linkEventCount) return;
+    printf("bt:");
+    int64_t now = esp_timer_get_time();
+    for (int i = std::max(0, linkEventCount - 8); i < linkEventCount; i++) {
+        const LinkEvent &e = linkEvents[i % 8];
+        const char *name = e.what == 'd' ? "disconnected 0x" : e.what == 'c' ? "connected " : e.what == 's' ? "slow asked " : e.what == 'f' ? "fast asked " : "link interval ";
+        printf(" %s%x %llds ago%s", name, e.detail, (long long)((now - e.at) / 1000000), i + 1 < linkEventCount ? "," : "");
+    }
+    printf("\n");
+}
+
 static void setLinkPace(bool slow)
 {
     if (peer.conn == BLE_HS_CONN_HANDLE_NONE || linkSlow == slow) return;
@@ -294,7 +324,23 @@ static void setLinkPace(bool slow)
     params.supervision_timeout = 600;    // 6 s, in 10 ms
     int rc = ble_gap_update_params(peer.conn, &params);
     if (rc == 0) linkSlow = slow;
+    noteLink(slow ? 's' : 'f', rc);
     ESP_LOGI(TAG, "asking for a %s link: %d", slow ? "slow" : "fast", rc);
+}
+
+void Bluetooth::setWakeHook(void (*hook)())
+{
+    wakeHook = hook;
+}
+
+static int64_t reconnectCheckedAt = 0;
+
+int64_t Bluetooth::nextDue()
+{
+    if (!running()) return INT64_MAX;
+    if (peer.conn != BLE_HS_CONN_HANDLE_NONE)
+        return !linkSlow && peer.ready ? lastKeyAt + LINK_SLOW_AFTER_US + 1000 : INT64_MAX;
+    return reconnectCheckedAt + 3000000;
 }
 
 void Bluetooth::maintain()
@@ -304,10 +350,9 @@ void Bluetooth::maintain()
         setLinkPace(true);
     // Nothing connected and nothing waiting (an attempt that ended without an event, or
     // the host reset): wait for the bonded device again, at most every few seconds.
-    static int64_t checkedAt = 0;
     int64_t now = esp_timer_get_time();
-    if (!running() || now - checkedAt < 3000000) return;
-    checkedAt = now;
+    if (!running() || now - reconnectCheckedAt < 3000000) return;
+    reconnectCheckedAt = now;
     if (peer.conn == BLE_HS_CONN_HANDLE_NONE && !ble_gap_conn_active() && !ble_gap_disc_active()) {
         ESP_LOGI(TAG, "not waiting for a device: waiting again");
         reconnectLater();
@@ -466,7 +511,7 @@ static int nameRead(uint16_t conn, const ble_gatt_error *error, ble_gatt_attr *a
     peer.name = name;
     ble_gap_conn_desc desc;
     if (ble_gap_conn_find(conn, &desc) == 0 && desc.sec_state.bonded) saveName(desc.peer_id_addr, peer.name);
-    changeCount++;
+    changed();
     ESP_LOGI(TAG, "named %s", name);
     return 0;
 }
@@ -537,7 +582,7 @@ static void nextStep(Peer &p)
     for (const Report &r : p.reports)
         ESP_LOGI(TAG, "report %d, type %d, handle %d%s", r.id, r.type, r.valueHandle, r.configurationHandle ? ", notifies" : "");
     ESP_LOGI(TAG, "ready for keys");
-    changeCount++;
+    changed();
     ble_uuid16_t deviceName = BLE_UUID16_INIT(0x2A00);
     ble_gattc_read_by_uuid(p.conn, 1, 0xFFFF, &deviceName.u, nameRead, nullptr);
 }
@@ -661,23 +706,26 @@ static int connectionEvent(struct ble_gap_event *event, void *)
             std::string saved = savedName(desc.peer_id_addr);
             peer.name = !connectingName.empty() ? connectingName : !saved.empty() ? saved : "Bluetooth device";
         }
-        changeCount++;
+        changed();
+        noteLink('c', 0);
         ESP_LOGI(TAG, "connected to %s", peer.name.c_str());
         // A bonded device encrypts with the key it keeps; a new one pairs.
         ble_gap_security_initiate(peer.conn);
         return 0;
     case BLE_GAP_EVENT_DISCONNECT:
         ESP_LOGI(TAG, "disconnected: reason 0x%x", event->disconnect.reason);
+        noteLink('d', event->disconnect.reason);
         releaseAll(peer);
         peer = Peer();
         linkSlow = false;
-        changeCount++;
+        changed();
         reconnectLater();
         return 0;
     case BLE_GAP_EVENT_CONN_UPDATE: {
         ble_gap_conn_desc desc;
         if (ble_gap_conn_find(event->conn_update.conn_handle, &desc) == 0)
             ESP_LOGI(TAG, "link: status %d, interval %d, latency %d", event->conn_update.status, desc.conn_itvl, desc.conn_latency);
+        noteLink('u', ble_gap_conn_find(event->conn_update.conn_handle, &desc) == 0 ? desc.conn_itvl : -1);
         return 0;
     }
     case BLE_GAP_EVENT_ENC_CHANGE: {
@@ -706,6 +754,7 @@ static int connectionEvent(struct ble_gap_event *event, void *)
             ble_sm_inject_io(event->passkey.conn_handle, &io);
             passkeyShown = io.passkey;
             passkeyPending = true;
+            if (wakeHook) wakeHook();
             ESP_LOGI(TAG, "passkey %06u: type it on the keyboard, then Enter", (unsigned)io.passkey);
         }
         return 0;
@@ -772,7 +821,7 @@ bool Bluetooth::start()
     nimble_port_freertos_init(hostTask);
     started = true;
     lastKeyAt = esp_timer_get_time();
-    changeCount++;
+    changed();
     for (int i = 0; i < 50 && !synced; i++) vTaskDelay(pdMS_TO_TICKS(20));
     logMemory("running");
     return synced;
@@ -786,7 +835,7 @@ void Bluetooth::stop()
     started = false;
     synced = false;
     peer = Peer();
-    changeCount++;
+    changed();
     logMemory("stopped");
 }
 
@@ -807,7 +856,7 @@ static int scanEvent(struct ble_gap_event *event, void *)
 {
     if (event->type == BLE_GAP_EVENT_DISC_COMPLETE) {
         ESP_LOGI(TAG, "scan done");
-        changeCount++;
+        changed();
         reconnectLater();
         return 0;
     }
@@ -822,8 +871,8 @@ static int scanEvent(struct ble_gap_event *event, void *)
     std::string name = fields.name ? std::string((const char *)fields.name, fields.name_len) : "";
     size_t n = 0;
     while (n < found.size() && ble_addr_cmp(&found[n].address, &d.addr) != 0) n++;
-    if (n == found.size()) { found.push_back({d.addr, name, d.rssi}); changeCount++; }
-    else if (!name.empty() && found[n].name != name) { found[n].name = name; changeCount++; }
+    if (n == found.size()) { found.push_back({d.addr, name, d.rssi}); changed(); }
+    else if (!name.empty() && found[n].name != name) { found[n].name = name; changed(); }
     ESP_LOGI(TAG, "found %u: %s \"%s\" appearance 0x%04x, %d dBm", (unsigned)n, addressText(d.addr).c_str(), name.c_str(),
              fields.appearance_is_present ? fields.appearance : 0, d.rssi);
     return 0;
@@ -957,7 +1006,7 @@ void Bluetooth::forget(const std::string &address)
         saveName(peers[i], "", true);
         ESP_LOGI(TAG, "forgot %s", address.c_str());
     }
-    changeCount++;
+    changed();
 }
 
 bool Bluetooth::takePasskey(uint32_t &passkey)

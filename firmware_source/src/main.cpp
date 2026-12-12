@@ -908,6 +908,7 @@ void main_task(void *param) {
     // A turn's gray pass is skipped when the screen has changed again while it was drawn
     // (drawing is owed): input that changes nothing leaves it to finish.
     EpdIf::skipHook = []() { return Device::getInstance().drawOwed; };
+    Bluetooth::setWakeHook(Device::wake);
     pauseStartupDeadline();
     while(1) //this is the main interaction loop
     {
@@ -1022,6 +1023,9 @@ void main_task(void *param) {
         if(device.state != Device::State::Notes) dueBy(renderer->epd.draftsFinishDue());
         if(device.usb_state==Device::usbState::Query && !usbQuestionShown)
             dueBy(usbMountedAt ? usbMountedAt + USB_QUESTION_GRACE_US : usbPluggedAt + USB_NO_HOST_GRACE_US);
+        // Bluetooth wakes the loop for its changes; its own deadlines are its link's slowing
+        // after a pause in typing and, with nothing connected, looking again for the keyboard.
+        if(bluetoothUp) dueBy(Bluetooth::nextDue());
         if(bluetoothUp && device.deviceSettings.bluetoothIdle > 0)
             dueBy(Bluetooth::lastKey() + device.deviceSettings.bluetoothIdle * 60000000LL + 100000);
         int64_t untilDue = due == INT64_MAX ? INT64_MAX : std::max<int64_t>(due - esp_timer_get_time(), 1000);
@@ -1034,16 +1038,17 @@ void main_task(void *param) {
         else if(inputBusy) sleepRecord.keptByInput++;
 
         // Wait for input or the next thing due. Input (a button's change, a key, the console, USB
-        // power coming or going, the power button, a computer attaching over 9P) wakes the loop
-        // at once. Briefly while a button is held or repeating, a press or a change is being
-        // taken, a key held in a note repeats, or a book is being paginated; at most a second
-        // while Wi-Fi, Bluetooth, the web server, Calibre, or a 9P session runs, whose changes
-        // the loop looks for; otherwise until the next thing due, or a minute at most, a
+        // power coming or going, the power button, a computer attaching over 9P, a change in
+        // Bluetooth's connections) wakes the loop at once. Briefly while a button is held or
+        // repeating, a press or a change is being taken, a key held in a note repeats, or a book
+        // is being paginated; at most a second while Wi-Fi, the web server, Calibre, or a 9P
+        // session runs, whose changes the loop looks for; otherwise until the next thing due,
+        // Bluetooth's deadlines among them, or a minute at most, a
         // fallback while the loop's sources of events are proved. Light sleep, above, has
         // already waited on battery.
         bool quick = anyButtonDown || repeating || paginating || listing || Device::inputSettlingNow() ||
                      device.inputPending() || NoteEditor::instance().keyHeld();
-        bool active = wifiUp || bluetoothUp || WebServer::running() || Calibre::running() || Ninep::attached();
+        bool active = wifiUp || WebServer::running() || Calibre::running() || Ninep::attached();
         int64_t wait = quick ? 20000 : active ? 1000000 : 60000000;
         // The chip may light-sleep while the loop waits, woken by a button, USB power, the
         // power button, a Bluetooth event, or the wait's end.
@@ -2008,6 +2013,7 @@ static void printStatus(void *param)
            (unsigned)sleepRecord.keptByUsb, (unsigned)sleepRecord.keptByRepeat, (unsigned)sleepRecord.keptByWifi,
            (unsigned)sleepRecord.keptByPaginating, (unsigned)sleepRecord.keptByInput);
     Ninep::printStats();
+    Bluetooth::printHistory();
     // The power-management locks now held, and by whom, to see what keeps the chip awake.
     esp_pm_dump_locks(stdout);
     // Every esp_timer and when it is next due (with CONFIG_ESP_TIMER_PROFILING, how often each

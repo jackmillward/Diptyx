@@ -52,6 +52,16 @@ namespace Bluetooth {
     // Called from the main loop: wait for the bonded device again if nothing is connected
     // and nothing is waiting.
     void maintain();
+    // When maintain next has something to do (esp_timer time), or INT64_MAX: slowing the
+    // link after a pause in typing, or, with nothing connected, looking again for the bonded
+    // device. The main loop waits until then, or until a change wakes it (setWakeHook).
+    int64_t nextDue();
+    // Called, from Bluetooth's task, whenever something the main loop shows or acts on
+    // changes (a connection, a scan's results, a passkey to show), so it need not look.
+    void setWakeHook(void (*hook)());
+    // Print the last few disconnections (when, and the reason the controller gave) and link
+    // changes, for the console's "status": they happen on battery, away from the console.
+    void printHistory();
     // The character a key types on a US keyboard, given the modifiers, or 0.
     int character(const KeyEvent &event);
     // Start the radio and the host, or stop them, releasing their memory.
