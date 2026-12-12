@@ -76,7 +76,6 @@ static const int64_t WEB_IDLE_US = 15 * 60 * 1000000LL; // the web server stops 
 static const int64_t FONT_QUIET_US = 3 * 1000000LL; // fonts sent over Wi-Fi are indexed after this long without a request
 int64_t last_interaction_time = 0;
 #define POSITION_IDLE_US 3000000 // the reading position is saved after this long without a page turn
-int displayTimeOut = 10; //time in seconds before shutting down screens (in menus)
 
 // A 4800 bps line coding change enters file transfer mode, which ends when the host ejects
 // the card. A 600 bps line coding change enters standby with a timer wakeup, to exercise the
@@ -930,7 +929,7 @@ void main_task(void *param) {
         // awake or in light sleep, unless input comes first.
         int64_t due = INT64_MAX;
         auto dueBy = [&due](int64_t at) { if(at < due) due = at; };
-        if(renderer->epd.displaysPoweredOn) dueBy(renderer->epd.DisplayPowerTimer + displayTimeOut*1000000LL + 100000);
+        if(renderer->epd.displaysPoweredOn) dueBy(renderer->epd.DisplayPowerTimer + renderer->epd.holdUs() + 100000);
         // The menus list the libraries and networks found as their searches answer.
         if(device.state==Device::State::Menu)
         {
@@ -1305,11 +1304,12 @@ void main_task(void *param) {
             readyOwed = true;
         }
 
-        if (esp_timer_get_time() - renderer->epd.DisplayPowerTimer > displayTimeOut*1000000 && renderer->epd.displaysPoweredOn) //check if we wake up because the displays were still on
+        // The panels are powered down once an update's hold has passed without another.
+        if (esp_timer_get_time() - renderer->epd.DisplayPowerTimer > renderer->epd.holdUs() && renderer->epd.displaysPoweredOn &&
+            !renderer->epd.updating() && !anyButtonDown)
         {
             ESP_LOGI(TAG, "Powering down still active displays...");
             renderer->epd.SleepBoth(); //turn both displays off
-            //esp_sleep_enable_timer_wakeup((device.deviceSettings.standbyTimeout-displayTimeOut)*60000000 + 100000); //and reset the sleep timer
             continue; //and go back to sleep
         }
 

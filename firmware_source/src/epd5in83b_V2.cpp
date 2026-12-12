@@ -239,6 +239,7 @@ void Epd::Sleep(bool isLeft) {
     SendCommand(0x02); // POWER_OFF
     WaitUntilIdle();
     displaysPoweredOn = false;
+    panelUp[0] = panelUp[1] = false;
     shutDownSPI();
 }
 
@@ -257,6 +258,7 @@ void Epd::powerOffBoth()
     SendCommand(0x02); // POWER_OFF
     WaitUntilIdleBoth();
     displaysPoweredOn = false;
+    panelUp[0] = panelUp[1] = false;
     shutDownSPI();
 }
 
@@ -276,6 +278,7 @@ void Epd::DeepSleep(bool isLeft) {
     shutDownSPI();
     // Out of deep sleep only through a reset, which the next update's initialization does.
     displaysPoweredOn = false;
+    panelUp[0] = panelUp[1] = false;
     }
     waitJobs(); // asleep before the chip is
 }
@@ -330,6 +333,9 @@ std::vector<Epd::PanelSetting> Epd::panelSettings()
 }
 
 void Epd::InitPartial(bool isLeft) {
+    panelUp[isLeft] = true;
+    upNight[isLeft] = Device::getInstance().deviceSettings.nightMode;
+
     finishRefresh();
     activateDisplay(isLeft);
     Reset();
@@ -341,6 +347,9 @@ void Epd::InitPartial(bool isLeft) {
 }
 
 void Epd::InitPartialBoth() {
+    panelUp[0] = panelUp[1] = true;
+    upNight[0] = upNight[1] = Device::getInstance().deviceSettings.nightMode;
+
     finishRefresh();
     activateDisplay(true);
     
@@ -361,6 +370,9 @@ void Epd::InitPartialBoth() {
 }
 
 void Epd::InitNormal(bool isLeft) {
+    panelUp[isLeft] = true;
+    upNight[isLeft] = Device::getInstance().deviceSettings.nightMode;
+
     finishRefresh();
     activateDisplay(isLeft);
     Reset();
@@ -442,6 +454,9 @@ void Epd::initPhase2()
 }
 
 void Epd::InitNormalBoth() {
+    panelUp[0] = panelUp[1] = true;
+    upNight[0] = upNight[1] = Device::getInstance().deviceSettings.nightMode;
+
     finishRefresh();
     activateDisplay(true);
     
@@ -592,6 +607,18 @@ void Epd::DisplayPicturePartial(bool isLeft, const UBYTE *blackimage,
     DisplayPicture(isLeft, blackimage);
 }
 
+bool Epd::panelReady(bool isLeft) const
+{
+    return panelUp[isLeft] && displaysPoweredOn && upNight[isLeft] == Device::getInstance().deviceSettings.nightMode;
+}
+
+// The panels stay powered a few seconds after an update, so the next comes without the
+// reset and power-on; in the menus, the old ten seconds, as their updates come often.
+int64_t Epd::holdUs() const
+{
+    return uiActive() ? 10000000LL : 3000000LL;
+}
+
 const unsigned char *Epd::grayFrame(bool isLeft) const
 {
     return grayShown[isLeft];
@@ -602,13 +629,12 @@ void Epd::displayGray(const unsigned char *left, const unsigned char *right, boo
 {
     Job job(*this);
     runGray(left, right, full);
-    // As in black and white: the panels are powered off after each update but the
-    // interface's, which follow each other quickly, and after those too in sunlight mode;
-    // never while a button is held, as it repeats, its updates following each other more
-    // quickly still: held through the first, the panels stay up for the repeats (a tap is let
-    // go long before its update ends). Once nothing is held, the idle timeout powers them off.
+    // The panels stay powered after an update, so the next, coming soon, skips the reset and
+    // power-on: the main loop powers them off once holdUs has passed without one. In
+    // sunlight mode they are powered off at once, unless a button is held, as it repeats.
     Device &device = Device::getInstance();
-    if (!device.buttonHeld() && (!uiActive() || device.deviceSettings.sunlightMode)) powerOffBoth();
+    if (!device.buttonHeld() && device.deviceSettings.sunlightMode) powerOffBoth();
+    DisplayPowerTimer = esp_timer_get_time();
 }
 
 void Epd::runGray(const unsigned char *left, const unsigned char *right, bool full)
@@ -747,7 +773,11 @@ void Epd::runGray(const unsigned char *left, const unsigned char *right, bool fu
         }
         waitSides();
     } else {
-        if (sides.size() == 2) InitPartialBoth();
+        // A panel still up from an update moments ago is sent this one at once.
+        bool up = true;
+        for (bool isLeft : sides) up &= panelReady(isLeft);
+        if (up) DisplayPowerTimer = esp_timer_get_time();
+        else if (sides.size() == 2) InitPartialBoth();
         else InitPartial(sides[0]);
         // The turns' frame rate: 50 Hz, or 100 Hz for turns in half the time, half as strong.
         for (bool isLeft : sides) {

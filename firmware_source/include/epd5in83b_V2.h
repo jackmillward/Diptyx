@@ -104,6 +104,15 @@ public:
     std::vector<PanelSetting> panelSettings();
     void displayGray(const unsigned char *left, const unsigned char *right, bool full);
     void runGray(const unsigned char *left, const unsigned char *right, bool full);
+    // Whether each panel's controller is set up and powered (by isLeft), and the dark mode
+    // it was set up for (its VCOM and data interval).
+    bool panelUp[2] = {false, false};
+    bool upNight[2] = {false, false};
+    // Whether a panel is still powered and set up as the settings ask, so an update can be
+    // sent without resetting it and powering it on. Panels stay up until the main loop's
+    // hold after the last update ends (holdUs).
+    bool panelReady(bool isLeft) const;
+    int64_t holdUs() const;
     // The frame a panel shows in gray (frame.h), or null when none has been drawn.
     const unsigned char *grayFrame(bool isLeft) const;
     void DisplayPicturePartial(bool isLeft, const UBYTE *blackimage,int partialMinX,int partialMinY,int partialMaxX,int partialMaxY);
