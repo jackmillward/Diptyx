@@ -951,7 +951,7 @@ void main_task(void *param) {
         // the pages may be drawn again at once, and a press that comes meanwhile is taken
         // now (the next chapter's page laid out while the last page is still being shown);
         // the display task wakes the loop as it finishes.
-        if(!anyButtonDown && !renderer->epd.updating() && !device.drawOwed) {
+        if(!anyButtonDown && !renderer->epd.updating() && !device.drawOwed && NoteEditor::instance().finishDue() == INT64_MAX) {
             renderer->epd.finishRefresh();
             if(readyOwed) {
                 ESP_LOGI(TAG, "ready %u", (unsigned)device.lastPress);
@@ -1004,6 +1004,7 @@ void main_task(void *param) {
         // attaching, and Bluetooth's stop after its idle minutes.
         dueBy(last_interaction_time + device.deviceSettings.standbyTimeout*60000000LL + 100000);
         dueBy(NoteEditor::instance().saveDue());
+        dueBy(NoteEditor::instance().finishDue());
         if(device.usb_state==Device::usbState::Query && !usbQuestionShown)
             dueBy(usbMountedAt ? usbMountedAt + USB_QUESTION_GRACE_US : usbPluggedAt + USB_NO_HOST_GRACE_US);
         if(bluetoothUp && device.deviceSettings.bluetoothIdle > 0)

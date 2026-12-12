@@ -46,6 +46,8 @@ static const int MARGIN_X = 28, MARGIN_TOP = 28, MARGIN_BOTTOM = 44;  // the bot
 static const int TEXT_W = PAGE_W - 2 * MARGIN_X;
 static const int64_t SAVE_PAUSE_US = 5 * 1000000LL;
 static const int64_t REPEAT_DELAY_US = 500 * 1000LL, REPEAT_US = 60 * 1000LL;
+// How long typing pauses before its drafts are finished in gray.
+static const int64_t FINISH_PAUSE_US = 1000 * 1000LL;
 // Character sizes, in percent of their paragraph's.
 static const int SIZES[] = {50, 67, 75, 83, 100, 117, 133, 150, 175, 200, 250, 300};
 static const int SPACINGS[] = {100, 110, 115, 120, 130, 150, 175, 200, 250, 300};
@@ -1113,6 +1115,9 @@ bool NoteEditor::poll()
         dirty = changed = true;
     }
     if (changed) draw();
+    else if (drafting && !owed && now >= finishAt && !Device::getInstance().pressWaiting() &&
+             !renderer().epd.updating())
+        finishDrafts();
     if (unsaved && now - lastEdit > SAVE_PAUSE_US) save();
     return any;
 }
@@ -1342,6 +1347,18 @@ void NoteEditor::draw()
     else drawOwed();
 }
 
+// Typing paused: the drafted pages in gray, in one update, which powers the panels down.
+void NoteEditor::finishDrafts()
+{
+    drafting = false;
+    Epd &epd = renderer().epd;
+    bool left = epd.drafted(true), right = epd.drafted(false);
+    epd.deferFullRefresh = true;
+    if (left && right) epd.DisplayPictureBoth(shown[0], shown[1]);
+    else if (left || right) epd.DisplayPicture(left, shown[left ? 0 : 1]);
+    epd.deferFullRefresh = false;
+}
+
 void NoteEditor::drawOwed()
 {
     bool was = owed;
@@ -1404,17 +1421,19 @@ void NoteEditor::show()
     if (softShown && !menuOpen) soft->draw(pageBuffers[0], pageBuffers[1]);
     r.framebuffer = pageBuffers[0];
     if (spread != shownSpread) {
+        drafting = false;   // the turn sets every pixel of both pages
         r.epd.DisplayPictureBoth(pageBuffers[0], pageBuffers[1]);
         for (int side = 0; side < 2; side++) memcpy(shown[side], pageBuffers[side], PAGE_BYTES);
         shownSpread = spread;
         return;
     }
-    r.epd.deferFullRefresh = true;
+    // A change on the spread shown is a draft, finished in gray once typing pauses.
     for (int side = 0; side < 2; side++) {
         if (memcmp(shown[side], pageBuffers[side], PAGE_BYTES) == 0) continue;
-        r.epd.DisplayPicturePartial(side == 0, pageBuffers[side], 0, 0, PAGE_W, PAGE_H);
         memcpy(shown[side], pageBuffers[side], PAGE_BYTES);
+        r.epd.draftPicture(side == 0, shown[side]);
+        drafting = true;
     }
-    r.epd.deferFullRefresh = false;
+    if (drafting) finishAt = esp_timer_get_time() + FINISH_PAUSE_US;
     (void)fonts;
 }

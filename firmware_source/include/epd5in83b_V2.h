@@ -97,13 +97,27 @@ public:
         // driven classes of pixel apart in a pass. Light gray needs about 10 frames and dark
         // 20; 15 left no trace of the old text.
         int clearGray = 15;
+        // A draft's frames (draftPicture), at turnHz: toward black, and toward white. Fewer
+        // than a turn's, for speed; the gray update after finishes them.
+        int draftBlack = 12, draftClear = 14;
     } grayTiming;
+    // A draft of a page, for typing and held buttons: the page in black and white alone (a
+    // gray level counted as the nearer of the two), its changes driven for a few frames
+    // (draftBlack, draftClear), sent to a panel still powered from the update before without
+    // resetting it, and leaving it powered. The pixels a draft changes are marked, and the
+    // panel's next gray update drives them fully to their levels, as if from the opposite
+    // extreme, since a draft leaves them short of either.
+    void draftPicture(bool isLeft, const unsigned char *page);
+    // Whether a panel has drafts the next gray update is to finish (indexed by isLeft).
+    bool drafted(bool isLeft) const { return draftedAny[isLeft]; }
     // The tuning as settings, by name (Device::saveSettings's "panel", the console's
     // "panel"): each value, its default, and its range.
     struct PanelSetting { const char *name; int *value; int byDefault, low, high; };
     std::vector<PanelSetting> panelSettings();
     void displayGray(const unsigned char *left, const unsigned char *right, bool full);
     void runGray(const unsigned char *left, const unsigned char *right, bool full);
+    unsigned char *draftMask[2] = {nullptr, nullptr};   // one plane each, by isLeft
+    bool draftedAny[2] = {false, false};
     // Whether each panel's controller is set up and powered (by isLeft), and the dark mode
     // it was set up for (its VCOM and data interval).
     bool panelUp[2] = {false, false};

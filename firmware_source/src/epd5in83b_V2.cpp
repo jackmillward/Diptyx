@@ -325,6 +325,8 @@ std::vector<Epd::PanelSetting> Epd::panelSettings()
         {"turnBlack", &t.black, d.black, 1, 255},
         {"clearBlack", &t.clear, d.clear, 1, 255},
         {"clearGray", &t.clearGray, d.clearGray, 1, 255},
+        {"draftBlack", &t.draftBlack, d.draftBlack, 1, 255},
+        {"draftClear", &t.draftClear, d.draftClear, 1, 255},
         {"ditherLight", &grayReflectance[0], GRAY_REFLECTANCE_DEFAULT[0], 0, 1000},
         {"ditherDark", &grayReflectance[1], GRAY_REFLECTANCE_DEFAULT[1], 0, 1000},
         {"pictureExponent", &pictureExponent, PICTURE_EXPONENT_DEFAULT, 0, 40},
@@ -607,6 +609,77 @@ void Epd::DisplayPicturePartial(bool isLeft, const UBYTE *blackimage,
     DisplayPicture(isLeft, blackimage);
 }
 
+void Epd::draftPicture(bool isLeft, const unsigned char *page)
+{
+    // Without a page known to be shown, a draft has nothing to go from: a gray turn instead.
+    if (!grayShown[isLeft] || !grayKnown[isLeft]) {
+        DisplayPicture(isLeft, page);
+        return;
+    }
+    finishRefresh();
+    Job job(*this);
+    recordShown(isLeft, page);
+    static unsigned char *old = nullptr, *fresh = nullptr, *inverted = nullptr;
+    if (!old) old = (unsigned char *)heap_caps_malloc(PLANE_BYTES, MALLOC_CAP_SPIRAM);
+    if (!fresh) fresh = (unsigned char *)heap_caps_malloc(PLANE_BYTES, MALLOC_CAP_SPIRAM);
+    if (!draftMask[isLeft]) draftMask[isLeft] = (unsigned char *)heap_caps_calloc(1, PLANE_BYTES, MALLOC_CAP_SPIRAM);
+    if (!old || !fresh || !draftMask[isLeft]) return;
+    // In dark mode the levels are inverted here, as runGray inverts them.
+    if (Device::getInstance().deviceSettings.nightMode) {
+        if (!inverted) inverted = (unsigned char *)heap_caps_malloc(FRAME_BYTES, MALLOC_CAP_SPIRAM);
+        if (!inverted) return;
+        for (size_t i = 0; i < FRAME_BYTES; i++) inverted[i] = ~page[i];
+        page = inverted;
+    }
+    // Black for black and dark gray (the low plane), white for white and light gray. A pixel
+    // already on the same side of that line is left; the others are driven to black or white
+    // and recorded so, and marked for the next gray update.
+    unsigned char *shownPage = grayShown[isLeft], *mask = draftMask[isLeft];
+    bool driven = false, differs = false;
+    for (size_t i = 0; i < PLANE_BYTES; i++) {
+        unsigned char want = page[i], have = shownPage[i];
+        unsigned char changed = want ^ have;
+        unsigned char blacken = changed & want, whiten = changed & ~want;
+        old[i] = whiten;
+        fresh[i] = whiten | blacken;
+        shownPage[i] = (shownPage[i] & ~changed) | blacken;
+        shownPage[PLANE_BYTES + i] = (shownPage[PLANE_BYTES + i] & ~changed) | blacken;
+        mask[i] |= changed;
+        driven |= changed != 0;
+        // A gray level a draft leaves standing (a pixel on the same side whose level
+        // differs) is the gray update's to set as well.
+        differs |= ((want ^ shownPage[i]) | (page[PLANE_BYTES + i] ^ shownPage[PLANE_BYTES + i])) != 0;
+    }
+    draftedAny[isLeft] |= driven || differs;
+    if (!driven) return;
+    initSPI();
+    bool powered = panelReady(isLeft);
+    if (!powered) InitPartial(isLeft);
+    activateDisplay(isLeft);
+    DisplayPowerTimer = esp_timer_get_time();
+    const GrayTiming &t = grayTiming;
+    auto table = [&](unsigned char command, int frames, unsigned char level) {
+        SendCommand(command);
+        unsigned char row[6] = {(unsigned char)(frames ? level : 0x00), (unsigned char)std::max(frames, 1), 0x01, 0x00, 0x00, 0x01};
+        for (unsigned char b : row) SendData(b);
+        for (int i = 0; i < 42 - 6; i++) SendData(0x00);
+    };
+    SendCommand(0x30);
+    SendData(NORMAL_PLL + (t.turnHz - 50) / 10);
+    table(0x20, 0, 0);               // VCOM at ground
+    table(0x21, 0, 0);               // undriven
+    table(0x22, 0, 0);               // unused
+    table(0x23, t.draftBlack, 0x40); // toward black
+    table(0x24, t.draftClear, 0x80); // toward white
+    SendCommand(0x10);
+    sendScreenBuffer(old, isLeft, false);
+    SendCommand(0x13);
+    sendScreenBuffer(fresh, isLeft, false);
+    if (!powered) WaitUntilIdle();   // the boosters up
+    SendCommand(0x12);
+    WaitUntilIdle();
+}
+
 bool Epd::panelReady(bool isLeft) const
 {
     return panelUp[isLeft] && displaysPoweredOn && upNight[isLeft] == Device::getInstance().deviceSettings.nightMode;
@@ -773,6 +846,23 @@ void Epd::runGray(const unsigned char *left, const unsigned char *right, bool fu
         }
         waitSides();
     } else {
+        // A panel's drafted pixels are short of their levels: they are driven as if from the
+        // opposite extreme, toward black from white, or toward white (then a gray) from black.
+        static unsigned char *synth[2] = {nullptr, nullptr};
+        for (bool isLeft : sides) {
+            if (!draftedAny[isLeft] || !draftMask[isLeft]) continue;
+            if (!synth[isLeft]) synth[isLeft] = (unsigned char *)heap_caps_malloc(FRAME_BYTES, MALLOC_CAP_SPIRAM);
+            if (!synth[isLeft]) continue;
+            const unsigned char *page = pages[isLeft], *was = grayShown[isLeft], *mask = draftMask[isLeft];
+            for (size_t i = 0; i < PLANE_BYTES; i++) {
+                unsigned char black = page[i] & page[PLANE_BYTES + i];
+                unsigned char fromBlack = mask[i] & ~black, fromWhite = mask[i] & black;
+                synth[isLeft][i] = (was[i] & ~mask[i]) | fromBlack;
+                synth[isLeft][PLANE_BYTES + i] = (was[PLANE_BYTES + i] & ~mask[i]) | fromBlack;
+                (void)fromWhite;   // both planes clear: white
+            }
+            memcpy(grayShown[isLeft], synth[isLeft], FRAME_BYTES);
+        }
         // A panel still up from an update moments ago is sent this one at once.
         bool up = true;
         for (bool isLeft : sides) up &= panelReady(isLeft);
@@ -839,6 +929,11 @@ void Epd::runGray(const unsigned char *left, const unsigned char *right, bool fu
     }
     if (left) memcpy(grayShown[1], left, FRAME_BYTES);
     if (right) memcpy(grayShown[0], right, FRAME_BYTES);
+    // A gray update, full or a turn, leaves every pixel at its level.
+    for (bool isLeft : sides) {
+        draftedAny[isLeft] = false;
+        if (draftMask[isLeft]) memset(draftMask[isLeft], 0, PLANE_BYTES);
+    }
     if (left) grayKnown[1] = true;
     if (right) grayKnown[0] = true;
     ESP_LOGI(TAG, "gray %s update", full ? "full" : "turn");

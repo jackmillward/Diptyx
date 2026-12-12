@@ -84,6 +84,9 @@ public:
     bool keyHeld() const { return opened && held.usage; }
     // When the note is next due to be saved (esp_timer time), or INT64_MAX.
     int64_t saveDue() const;
+    // When the drafts typed are next due to be finished in gray (esp_timer time), or
+    // INT64_MAX.
+    int64_t finishDue() const { return opened && drafting ? finishAt : INT64_MAX; }
     // A button of the device's own: Up and Down move between lines, Left and Right between
     // characters, and Center opens the menu.
     void button(gpio_num_t pin);
@@ -156,6 +159,11 @@ private:
     void draw();
     void show();
     bool owed = false;
+    // Changes on the spread shown are drawn as drafts, in black and white (Epd::draftPicture),
+    // and finished in gray once typing pauses (finishAt), the panels then powered down.
+    bool drafting = false;
+    int64_t finishAt = 0;
+    void finishDrafts();
     void drawMenu(unsigned char *page);  // the menu bar and the open menu, filling the page
     void deleteNote();
 
