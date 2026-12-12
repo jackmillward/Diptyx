@@ -624,22 +624,11 @@ void MenuHandler::middleButtonAction()
     }
 }
 
-// The font picker's groups. Serif and Sans serif hold the families one reads books in: text
-// faces with all four of their faces. The rest, a level further, are Other's.
+// The font picker's groups (FontHandler::familyGroup), the rest a level further, Other's.
 namespace {
-enum FontGroup { SERIF_TEXT, SANS_TEXT, MONOSPACE_GROUP, SCRIPT, DISPLAY, SERIF_INCOMPLETE, SANS_INCOMPLETE, BITMAP, GROUPS };
-const char *const FONT_GROUP_NAMES[GROUPS] = {"Serif", "Sans serif", "Monospace", "Script", "Display",
-                                               "Serif, incomplete", "Sans serif, incomplete", "Bitmap"};
-int fontGroup(const FontHandler::fontFamily &fam)
-{
-    if (!fam.strikes.empty() || fam.stylePaths[0].empty()) return BITMAP;
-    if (fam.kind == OutlineFont::CURSIVE) return SCRIPT;
-    if (fam.kind == OutlineFont::FANTASY || fam.kind == OutlineFont::SYMBOL) return DISPLAY;
-    if (fam.fontClass == OutlineFont::MONOSPACE) return MONOSPACE_GROUP;
-    bool serif = fam.fontClass == OutlineFont::SERIF;
-    if (fam.complete()) return serif ? SERIF_TEXT : SANS_TEXT;
-    return serif ? SERIF_INCOMPLETE : SANS_INCOMPLETE;
-}
+using enum FontHandler::FontGroup;
+const char *const *const FONT_GROUP_NAMES = FontHandler::GROUP_NAMES;
+int fontGroup(const FontHandler::fontFamily &fam) { return FontHandler::familyGroup(fam); }
 }
 
 void MenuHandler::openFontPicker(const std::shared_ptr<ValueElement> &value)

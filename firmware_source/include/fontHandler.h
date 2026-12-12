@@ -60,6 +60,11 @@ public:
         // This returns the offered size nearest pixels, in pixels.
         int nearestPixels(int pixels) const;
     };
+    // The font pickers' groups of families, in the order they are listed. Serif and Sans serif
+    // hold the families one reads books in: text faces with all four of their faces.
+    enum FontGroup { SERIF_TEXT, SANS_TEXT, MONOSPACE_GROUP, SCRIPT, DISPLAY, SERIF_INCOMPLETE, SANS_INCOMPLETE, BITMAP, GROUPS };
+    static const char *const GROUP_NAMES[GROUPS];
+    static int familyGroup(const fontFamily &family);
 
     // Unifont supplies characters the current font lacks, and serves the user interface. It
     // has full coverage from /sdcard/fonts when present, else the subsets built into the

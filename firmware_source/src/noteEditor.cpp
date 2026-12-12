@@ -67,6 +67,14 @@ enum { MENU_FILE, MENU_EDIT, MENU_FORMAT, MENU_STYLE, MENU_FONT, MENU_SIZE, MENU
 static const char *const BAR[] = {"File", "Edit", "Format"};
 static const char BAR_KEYS[] = {'f', 'e', 'o'};
 static const char *const SUBMENU_NAMES[] = {"", "", "", "Paragraph style", "Font", "Size", "Align", "Line spacing", "Indent"};
+// A group of the font picker's (FontHandler::FontGroup), when the families do not all fit in
+// the Font menu: MENU_FONT_GROUP plus the group.
+static const int MENU_FONT_GROUP = 100;
+static const char *submenuName(int menu)
+{
+    if (menu >= MENU_FONT_GROUP) return FontHandler::GROUP_NAMES[menu - MENU_FONT_GROUP];
+    return menu < 3 ? BAR[menu] : SUBMENU_NAMES[menu];
+}
 
 static Renderer &renderer() { return *Device::getInstance().renderer; }
 
@@ -566,10 +574,58 @@ struct NoteEditor::MenuItem {
     bool chosen = false;
     int submenu = -1;
     std::function<void()> act;
+    bool heading = false;   // a group's name over its items, which the selection passes over
+    int family = -1;        // a font's family, whose name is shown in its own face
 };
 
 // The items of a menu, made as it is shown, so its choices say what is in force: the
 // selection's first character, or what is typed next, and the cursor's paragraph.
+// The Font menu's items (group -1), or one group's, when the groups are menus of their own.
+void NoteEditor::fontItems(std::vector<MenuItem> &items, uint32_t shown, int group)
+{
+    FontHandler &fonts = renderer().fontHandler;
+    // The paragraph's own font, then the card's families; each sets the characters' font.
+    int index = CharFormat::font(shown);
+    std::string current = index && index <= (int)note.fonts.size() ? note.fonts[index - 1] : "";
+    auto setFont = [this](const std::string &family) {
+        return [this, family]() {
+            format([&](uint32_t f, const NoteStyle &) { return CharFormat::withFont(f, note.fontIndex(family)); });
+            edited();
+        };
+    };
+    if (group < 0) items.push_back({"The book font", 0, "", current.empty(), -1, setFont("")});
+    // The families by the font picker's groups: all of them under the groups' names when
+    // they fit the menu's page, else the groups, each a menu of its families.
+    std::vector<int> members[FontHandler::GROUPS];
+    for (int i = 0; i < (int)fonts.families.size(); i++) members[FontHandler::familyGroup(fonts.families[i])].push_back(i);
+    int rows = 1;
+    for (const auto &m : members) if (!m.empty()) rows += 1 + m.size();
+    bool together = rows <= menuRows();
+    for (int g = 0; g < FontHandler::GROUPS; g++) {
+        if (members[g].empty() || (group >= 0 && g != group)) continue;
+        std::sort(members[g].begin(), members[g].end(), [&](int a, int b) {
+            return strcasecmp(fonts.families[a].label.c_str(), fonts.families[b].label.c_str()) < 0;
+        });
+        bool holds = false;
+        for (int f : members[g])
+            holds |= !current.empty() && strcasecmp(current.c_str(), fonts.families[f].fontName.c_str()) == 0;
+        if (group < 0 && !together) {
+            items.push_back({FontHandler::GROUP_NAMES[g], 0, "", holds, MENU_FONT_GROUP + g, nullptr});
+            continue;
+        }
+        if (group < 0) {
+            MenuItem heading{FontHandler::GROUP_NAMES[g], 0, "", false, -1, nullptr};
+            heading.heading = true;
+            items.push_back(heading);
+        }
+        for (int f : members[g]) {
+            items.push_back({fonts.families[f].label, 0, "", !current.empty() && strcasecmp(current.c_str(), fonts.families[f].fontName.c_str()) == 0,
+                             -1, setFont(fonts.families[f].fontName)});
+            items.back().family = f;
+        }
+    }
+}
+
 std::vector<NoteEditor::MenuItem> NoteEditor::menuItems(int menu)
 {
     std::vector<MenuItem> items;
@@ -582,6 +638,10 @@ std::vector<NoteEditor::MenuItem> NoteEditor::menuItems(int menu)
         return [this, c, value]() { EditorInput in; in.command = c; in.value = value; input(in); };
     };
     FontHandler &fonts = renderer().fontHandler;
+    if (menu >= MENU_FONT_GROUP) {
+        fontItems(items, shown, menu - MENU_FONT_GROUP);
+        return items;
+    }
     switch (menu) {
     case MENU_FILE:
         items.push_back({"New note", 'n', "", false, -1, [this]() { save(); open(""); }});
@@ -616,22 +676,9 @@ std::vector<NoteEditor::MenuItem> NoteEditor::menuItems(int menu)
                              command(EditorInput::PARAGRAPH_STYLE, k)});
         break;
     }
-    case MENU_FONT: {
-        // The paragraph's own font, then the card's families; each sets the characters' font.
-        int index = CharFormat::font(shown);
-        std::string current = index && index <= (int)note.fonts.size() ? note.fonts[index - 1] : "";
-        auto setFont = [this](const std::string &family) {
-            return [this, family]() {
-                format([&](uint32_t f, const NoteStyle &) { return CharFormat::withFont(f, note.fontIndex(family)); });
-                edited();
-            };
-        };
-        items.push_back({"The book font", 0, "", current.empty(), -1, setFont("")});
-        for (const FontHandler::fontFamily &family : fonts.families)
-            items.push_back({family.label, 0, "", !current.empty() && strcasecmp(current.c_str(), family.fontName.c_str()) == 0,
-                             -1, setFont(family.fontName)});
+    case MENU_FONT:
+        fontItems(items, shown, -1);
         break;
-    }
     case MENU_SIZE: {
         // In percent of the paragraph's size, as CSS em are; 100% is the paragraph's own.
         int percent = CharFormat::size(shown) ? CharFormat::size(shown) : 100;
@@ -741,18 +788,22 @@ void NoteEditor::menuInput(const EditorInput &in)
         if (onBar || in.command != EditorInput::TYPE) return;
         for (int step = 1; step <= count; step++) {
             int k = (at + step) % count;
-            if (!items[k].label.empty() && tolower((unsigned char)items[k].label[0]) == letter) { at = k; break; }
+            if (!items[k].heading && !items[k].label.empty() && tolower((unsigned char)items[k].label[0]) == letter) { at = k; break; }
         }
         return;
     }
     case EditorInput::UP:
         if (onBar) return;
         if (at == 0 && menuPath.size() == 1) onBar = true;
-        else at = (at + count - 1) % count;
+        else {
+            do at = (at + count - 1) % count; while (items[at].heading);   // a group's name is passed over
+        }
         break;
     case EditorInput::DOWN:
         if (onBar) { onBar = false; at = 0; }
-        else at = (at + 1) % count;
+        else {
+            do at = (at + 1) % count; while (items[at].heading);
+        }
         break;
     case EditorInput::LEFT:
         if (menuPath.size() > 1) { menuPath.pop_back(); menuSelected.pop_back(); }
@@ -764,7 +815,7 @@ void NoteEditor::menuInput(const EditorInput &in)
         break;
     case EditorInput::ENTER:
         if (onBar) menuOpen = false;
-        else activate(items[at]);
+        else if (!items[at].heading) activate(items[at]);
         break;
     case EditorInput::MENU:
         if (menuPath.size() > 1) { menuPath.pop_back(); menuSelected.pop_back(); }
@@ -1209,7 +1260,7 @@ std::string NoteEditor::screenJson()
     if (menuOpen) {
         cJSON *menu = cJSON_AddObjectToObject(root, "menu");
         cJSON *path = cJSON_AddArrayToObject(menu, "path");
-        for (int m : menuPath) cJSON_AddItemToArray(path, cJSON_CreateString(m < 3 ? BAR[m] : SUBMENU_NAMES[m]));
+        for (int m : menuPath) cJSON_AddItemToArray(path, cJSON_CreateString(submenuName(m)));
         cJSON_AddNumberToObject(menu, "selected", menuSelected.back());
         cJSON_AddBoolToObject(menu, "bar", onBar);
         cJSON *labels = cJSON_AddArrayToObject(menu, "items");
@@ -1253,6 +1304,18 @@ static void drawKeyed(int x, int top, int ascender, const std::string &text, cha
 // The menus fill the right page: the menu bar, the open submenu's name, and
 // its items, each with its letter underlined, a bullet when it is the choice in force, and
 // at the right its shortcut, what is set, or ❭ for a submenu. A long list scrolls.
+// The items a submenu shows at once on the menu's page, below the bar and the submenu's path,
+// as drawMenu lays them out.
+int NoteEditor::menuRows() const
+{
+    Renderer &r = renderer();
+    int ascender, descender, lineHeight;
+    r.fontHandler.uiLineMetrics(r.uiPixels(), ascender, descender, lineHeight);
+    int row = lineHeight + 8;
+    int top = MARGIN_TOP - 8 + row + 6 + 10 + row;
+    return std::max(1, (PAGE_H - MARGIN_BOTTOM - top) / row);
+}
+
 void NoteEditor::drawMenu(unsigned char *page)
 {
     Renderer &r = renderer();
@@ -1277,7 +1340,7 @@ void NoteEditor::drawMenu(unsigned char *page)
     top += 10;
     if (menuPath.size() > 1) {
         std::string heading = BAR[menuPath[0]];
-        for (size_t k = 1; k < menuPath.size(); k++) heading += " › " + std::string(SUBMENU_NAMES[menuPath[k]]);
+        for (size_t k = 1; k < menuPath.size(); k++) heading += " › " + std::string(submenuName(menuPath[k]));
         r.drawUiText(MARGIN_X, up(top + ascender), heading, pixels, true);
         top += row;
     }
@@ -1289,6 +1352,12 @@ void NoteEditor::drawMenu(unsigned char *page)
     for (int i = first; i < (int)items.size() && i < first + fits; i++) {
         const MenuItem &item = items[i];
         int y = top + (i - first) * row;
+        if (item.heading) {
+            // A group's name, in bold, ruled beneath, over its items.
+            r.drawUiText(MARGIN_X, up(y + 4 + ascender), item.label, pixels, true);
+            fill(MARGIN_X, y + row - 3, TEXT_W, 1, true);
+            continue;
+        }
         bool selected = i == at && !onBar;
         if (selected) fill(MARGIN_X - 8, y, TEXT_W + 16, row, true);
         if (item.chosen) r.drawUiText(MARGIN_X, up(y + 4 + ascender), "•", pixels, false, !selected);
@@ -1303,9 +1372,19 @@ void NoteEditor::drawMenu(unsigned char *page)
             r.drawUiText(right - width, up(y + 4 + ascender), item.shortcut, pixels, false, !selected);
             right -= width + 12;
         }
+        // A font's name in its own face, from the picture the font picker keeps of it, where
+        // there is one and it fits; otherwise in the menu's.
+        if (item.family >= 0) {
+            const FontHandler::NamePicture *picture = fonts.namePicture(item.family, item.label, fonts.uiCapHeight(pixels));
+            if (picture && picture->left + picture->width <= right - MARGIN_X - bullet) {
+                r.drawNamePicture(*picture, MARGIN_X + bullet, up(y + 4 + ascender), !selected);
+                continue;
+            }
+        }
         std::string label = r.fitUiText(item.label, false, pixels, right - MARGIN_X - bullet);
         drawKeyed(MARGIN_X + bullet, y + 4, ascender, label, item.key, pixels, !selected);
     }
+    fonts.saveNamePictures();   // names drawn for the first time are kept for the next showing
     if (first > 0) r.drawUiCharacter(PAGE_W - MARGIN_X / 2 - 6, up(top + ascender), 0x2303, pixels, false);
     if (first + fits < (int)items.size()) r.drawUiCharacter(PAGE_W - MARGIN_X / 2 - 6, up(PAGE_H - MARGIN_BOTTOM), 0x2304, pixels, false);
 }

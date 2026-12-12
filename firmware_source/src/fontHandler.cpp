@@ -727,6 +727,20 @@ void FontHandler::addEmbeddedFace(const std::string &book, const std::string &fa
     ESP_LOGI(TAG, "The book's font %s: %s%s%s", path.c_str(), family.c_str(), bold ? " bold" : "", italic ? " italic" : "");
 }
 
+const char *const FontHandler::GROUP_NAMES[GROUPS] = {"Serif", "Sans serif", "Monospace", "Script", "Display",
+                                                       "Serif, incomplete", "Sans serif, incomplete", "Bitmap"};
+
+int FontHandler::familyGroup(const fontFamily &fam)
+{
+    if (!fam.strikes.empty() || fam.stylePaths[0].empty()) return BITMAP;
+    if (fam.kind == OutlineFont::CURSIVE) return SCRIPT;
+    if (fam.kind == OutlineFont::FANTASY || fam.kind == OutlineFont::SYMBOL) return DISPLAY;
+    if (fam.fontClass == OutlineFont::MONOSPACE) return MONOSPACE_GROUP;
+    bool serif = fam.fontClass == OutlineFont::SERIF;
+    if (fam.complete()) return serif ? SERIF_TEXT : SANS_TEXT;
+    return serif ? SERIF_INCOMPLETE : SANS_INCOMPLETE;
+}
+
 int FontHandler::findFamily(const std::string &name)
 {
     for (int i = 0; i < (int)embeddedFamilies.size(); i++)

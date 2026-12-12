@@ -165,6 +165,8 @@ private:
     int64_t finishAt = 0;
     void finishDrafts();
     void drawMenu(unsigned char *page);  // the menu bar and the open menu, filling the page
+    int menuRows() const;
+    void fontItems(std::vector<MenuItem> &items, uint32_t shown, int group);
     void deleteNote();
 
     bool opened = false;
