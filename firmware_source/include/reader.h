@@ -33,6 +33,7 @@ public:
     // Count the next chapter whose page count is still an estimate, nearest after the reading
     // position first, giving way to a press; returns whether any remain.
     bool paginateInBackground();
+    bool paginateStep();
     // Draw the spread offset pages from the reading position.
     bool renderPages(unsigned char* leftPageFrameBuffer,unsigned char* rightPageFrameBuffer,int pageCacheIndex,int offset = 0);
     std::string currentBookPath;

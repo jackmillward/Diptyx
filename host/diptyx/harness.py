@@ -435,6 +435,31 @@ class Device:
         """Wait for the firmware to finish what it is doing (the next "ready")."""
         self.wait_for(READY, since=0 if not self.lines else None, timeout=timeout)
 
+    def busy(self, since=0):
+        """The background work the firmware has reported starting ("busy: WHAT") and not yet
+        finished ("done: WHAT") in the lines after since."""
+        work = []
+        with self.cond:
+            lines = self.lines[since:]
+        for line in lines:
+            m = re.search(r"\b(busy|done): (.*)$", line)
+            if not m:
+                continue
+            if m.group(1) == "busy":
+                work.append(m.group(2))
+            elif m.group(2) in work:
+                work.remove(m.group(2))
+        return work
+
+    def wait_idle(self, since=0, timeout=300):
+        """Wait until the background work reported since has all finished: opening a book,
+        its pagination, listing the library, indexing fonts."""
+        deadline = time.monotonic() + timeout
+        while self.busy(since):
+            if time.monotonic() > deadline:
+                raise TimeoutError("still busy: " + ", ".join(self.busy(since)))
+            time.sleep(0.2)
+
     def _send(self, line):
         try:
             self.serial.write((line + "\n").encode())

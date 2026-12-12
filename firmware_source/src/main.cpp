@@ -541,6 +541,7 @@ static void listLibraryStep()
     if(!libraryPending) return;
     if(!recordsRead)
     {
+        ESP_LOGI(TAG, "busy: listing the library");
         recordsRead = true;
         bookHandler->loadBooks();
         ESP_LOGI(TAG, "Library records read under the open book in %lld ms", (long long)((esp_timer_get_time() - started) / 1000));
@@ -563,6 +564,7 @@ static void listLibraryStep()
         menuHandler->SetBookElementActive(reader->book);
     }
     ESP_LOGI(TAG, "Library listed under the open book in %lld ms", (long long)((esp_timer_get_time() - started) / 1000));
+    ESP_LOGI(TAG, "done: listing the library");
 }
 // The library listed now, for something that needs it.
 static void listLibraryNow()
@@ -1216,8 +1218,10 @@ void main_task(void *param) {
         // such as calibre look at it), while the menu shows and none of its font pickers is open, so nothing
         // laid out or drawn changes its fonts underneath.
         static bool fontsOwed = false;
-        if(WebServer::takeFontsChanged()) fontsOwed = true;
-        if(Ninep::takeFontsChanged()) fontsOwed = true;
+        bool fontsArrived = WebServer::takeFontsChanged();
+        fontsArrived |= Ninep::takeFontsChanged();
+        if(fontsArrived && !fontsOwed) ESP_LOGI(TAG, "busy: indexing the fonts");
+        if(fontsArrived) fontsOwed = true;
         if(fontsOwed && device.state==Device::State::Menu && !menuHandler->showingFontPickers() &&
            (!WebServer::running() || esp_timer_get_time() - WebServer::lastRequest() > FONT_QUIET_US) &&
            esp_timer_get_time() - Ninep::lastWrite() > FONT_QUIET_US)
@@ -1227,6 +1231,7 @@ void main_task(void *param) {
             bool menuFontChanged = device.rescanFonts();
             menuHandler->refillFontPickers();
             if(menuFontChanged) menuHandler->drawMenu();
+            ESP_LOGI(TAG, "done: indexing the fonts");
         }
         // calibre's connection runs beside everything else too: the books it sends or deletes
         // are taken into the library alike, the menu shows how it goes, and its requests,

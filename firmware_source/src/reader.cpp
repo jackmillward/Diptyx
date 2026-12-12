@@ -458,7 +458,24 @@ void Reader::indexPages(void)
     fileParser->locatePosition(chapter);
 }
 
+// For a host following the device: "busy:" as a book's background pagination starts and
+// "done:" once it has nothing more to do.
 bool Reader::paginateInBackground()
+{
+    static const Book *reported = nullptr;
+    bool more = paginateStep();
+    if(more && reported != book) {
+        reported = book;
+        ESP_LOGI(TAG, "busy: paginating %s", book->title.c_str());
+    }
+    if(!more && reported == book && book) {
+        reported = nullptr;
+        ESP_LOGI(TAG, "done: paginating %s", book->title.c_str());
+    }
+    return more;
+}
+
+bool Reader::paginateStep()
 {
     if(!book || !fileParser) return false;
     if(!book->pagesEstimated())
@@ -492,7 +509,8 @@ bool Reader::paginateInBackground()
         Device::getInstance().bookHandler->saveBook(book);
         if(!book->pagesEstimated()) ESP_LOGI(TAG, "paginated: %d pages", book->totalPageCount);
     }
-    return book->pagesEstimated();
+    // With every chapter counted, the pages' starts are still to record (the branch above).
+    return true;
 }
 
 void Reader::addBookMark()
