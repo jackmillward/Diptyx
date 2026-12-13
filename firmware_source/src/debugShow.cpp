@@ -42,6 +42,7 @@ bool showNotice(const std::string &name)
     else if (name == "opening") notices->drawBookOpeningNotification(title);
     else if (name == "opening-band") notices->drawBookOpeningNotification(title, false);
     else if (name == "error") notices->drawErrorNotification(title);
+    else if (name == "memory") notices->drawMemoryNotice(true);
     else if (name == "sd-error") notices->drawSDcardErrorNotification();
     else if (name == "storage") notices->drawStorageAccessNotication();
     else if (name == "power-off") notices->drawPowerOffNotification();

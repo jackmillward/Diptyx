@@ -45,6 +45,9 @@ class NotificationHandler
         void drawStorageAccessNotication();
         void drawFileTransferNotification(bool cabled = true);
         void drawPowerOffNotification();
+        // Memory ran out and what was being done was given up, the open book closed if there
+        // was one; Close, above the Page Left button, goes on.
+        void drawMemoryNotice(bool bookClosed);
         // Without engravings (left null), the band is drawn over what the left page shows,
         // and only the left page is updated.
         int drawSplashNotice(const Engraving *left, const Engraving *right,

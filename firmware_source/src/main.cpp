@@ -595,6 +595,7 @@ static void listLibraryNow()
 // pages, part laid out, are not to be trusted), and say so; the next press goes on from the
 // menu. Failures one after another with nothing between them end in an abort, for a core
 // dump and a restart into the menu, rather than a loop.
+static bool memoryNoticeShown = false;   // until Close (Page Left) is pressed
 static void recoverFromShortage(const char *what)
 {
     static int inARow = 0;
@@ -610,12 +611,15 @@ static void recoverFromShortage(const char *what)
     try {
         Device &device = Device::getInstance();
         Memory::release();
-        if (device.state == Device::State::Reading && reader->book) {
-            reader->close();   // saved, and its pages and caches freed
-            device.state = Device::State::Menu;
-        }
+        // The book is closed at once, read or being opened, as freeing it is what makes room;
+        // the notice says so and waits for Close.
+        bool bookClosed = reader->book != nullptr;
+        if (bookClosed) reader->close();   // saved, and its pages and caches freed
+        device.state = Device::State::Menu;
         device.clearButtonLatches();
-        notificationHandler->drawNotification("Not enough memory for that");
+        device.clearQueuedButtons();
+        notificationHandler->drawMemoryNotice(bookClosed);
+        memoryNoticeShown = true;
         ESP_LOGI(TAG, "memory: recovered, in the %s", device.state == Device::State::Menu ? "menu" : "same mode");
         ESP_LOGI(TAG, "ready");
     } catch (...) {
@@ -1184,6 +1188,9 @@ void main_task(void *param) {
                     device.bookHandler->saveBook(reader->book);
                     device.state = Device::State::Menu;
                 }
+                // The book replaces the notice that memory ran out, if it is shown, and so
+                // its wait for Close, which would otherwise take every press in the book.
+                memoryNoticeShown = false;
                 try {
                     menuHandler->openBook(found);
                 } catch (...) {
@@ -1639,6 +1646,23 @@ void main_task(void *param) {
             for(gpio_num_t pin : noteButtons)
                 if(device.buttonFires(pin)) NoteEditor::instance().button(pin);
             if(NoteEditor::instance().poll()) last_interaction_time = esp_timer_get_time();
+        }
+        // The notice that memory ran out takes no press but Close, above Page Left, which
+        // shows the menu.
+        if(memoryNoticeShown)
+        {
+            // Every button is asked, as the dispatch below asks each, so a press it leaves
+            // unanswered is still taken, and owed "ready".
+            bool close = device.buttonFires(PAGE_LEFT_BUTTON);
+            for(gpio_num_t pin : {PAGE_RIGHT_BUTTON, ARROW_UP_BUTTON, ARROW_DOWN_BUTTON, ARROW_LEFT_BUTTON, ARROW_RIGHT_BUTTON, MIDDLE_BUTTON})
+                device.buttonFires(pin);
+            if(close)
+            {
+                memoryNoticeShown = false;
+                ESP_LOGI(TAG, "memory: notice closed");
+                menuHandler->drawMenu();
+            }
+            continue;
         }
         if(device.buttonFires(PAGE_LEFT_BUTTON))
         {

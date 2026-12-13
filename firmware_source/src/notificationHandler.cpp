@@ -345,6 +345,26 @@ void NotificationHandler::drawFileTransferNotification(bool cabled)
 }
 
 
+// Memory ran out (Memory::recover in main.cpp). The notice waits for a press, so, as other
+// notices that wait do, it is in the band at the bottom of the left page, with its key above
+// the button that answers it: Close, above Page Left, which closes things.
+void NotificationHandler::drawMemoryNotice(bool bookClosed)
+{
+    int pixels = renderer->uiPixels(), ascender, descender, lineHeight;
+    renderer->fontHandler.uiLineMetrics(pixels, ascender, descender, lineHeight);
+    int pad = std::max(4, pixels / 2);
+    int width = renderer->uiTextWidth("Close", true, pixels) + 4 * pad, height = lineHeight + 2 * pad;
+    int top = drawSplashNotice(ENGRAVING_ERROR_LEFT, ENGRAVING_ERROR_RIGHT,
+                               {{"Not enough memory", true},
+                                {bookClosed ? "There was not enough memory, so the book was closed. Close returns to the library."
+                                            : "There was not enough memory to finish that. Close returns to the menu.", false}},
+                               height);
+    int x = NOTICE_SIDE, y = top - height;
+    renderer->drawPaddedBox(x, y, width, height, 1, true);
+    renderer->drawUiText(x + 2 * pad, y + pad - descender, "Close", pixels, true);
+    showSplashNotice(true);
+}
+
 void NotificationHandler::splashWhenSlow()
 {
     if (!splashDueAt || splashShown || esp_timer_get_time() < splashDueAt) return;
