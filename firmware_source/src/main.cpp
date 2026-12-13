@@ -40,6 +40,7 @@
 #include "http.h"
 #include "webServer.h"
 #include "ninep.h"
+#include "mtp.h"
 
 // A computer that mounts the card over USB (9P) answers the USB question as charging does, as
 // it has no need of file transfer mode. The question waits this long after USB power arrives
@@ -711,8 +712,8 @@ void main_task(void *param) {
             int64_t now = esp_timer_get_time();
             return usbMountedAt ? now < usbMountedAt + USB_QUESTION_GRACE_US : now < USB_NO_HOST_GRACE_US;
         };
-        while(!Ninep::attached() && waiting() && gpio_get_level(GPIO_NUM_16)) vTaskDelay(10);
-        if(Ninep::attached())
+        while(!(Ninep::attached() || Mtp::attached()) && waiting() && gpio_get_level(GPIO_NUM_16)) vTaskDelay(10);
+        if((Ninep::attached() || Mtp::attached()))
         {
             ESP_LOGI(TAG, "USB question: answered by the computer attaching to the card");
             device.usb_state=Device::usbState::Charging;
@@ -737,7 +738,7 @@ void main_task(void *param) {
             if(!gpio_get_level(GPIO_NUM_16)) device.usb_state=Device::usbState::Unconnected; // unplugged
             else if(device.takeQueuedPress(PAGE_LEFT_BUTTON)) device.usb_state=Device::usbState::Charging;
             else if(device.takeQueuedPress(PAGE_RIGHT_BUTTON)) device.usb_state=Device::usbState::FileTransfer;
-            else if(Ninep::attached())
+            else if((Ninep::attached() || Mtp::attached()))
             {
                 // The computer mounted the card over USB: it is using the card while the
                 // device runs, so it has no need of file transfer mode.
@@ -1048,7 +1049,7 @@ void main_task(void *param) {
         // already waited on battery.
         bool quick = anyButtonDown || repeating || paginating || listing || Device::inputSettlingNow() ||
                      device.inputPending() || NoteEditor::instance().keyHeld();
-        bool active = wifiUp || WebServer::running() || Calibre::running() || Ninep::attached();
+        bool active = wifiUp || WebServer::running() || Calibre::running() || (Ninep::attached() || Mtp::attached());
         int64_t wait = quick ? 20000 : active ? 1000000 : 60000000;
         // The chip may light-sleep while the loop waits, woken by a button, USB power, the
         // power button, a Bluetooth event, or the wait's end.
@@ -1209,6 +1210,7 @@ void main_task(void *param) {
         Ninep::protect(device.activeBookPath);
         for(auto &change : Ninep::takeChanges()) libraryChanges.push_back({change.path, change.removed});
         if(Ninep::attached()) last_interaction_time = std::max(last_interaction_time, Ninep::lastRequest());
+        if(Mtp::attached()) last_interaction_time = std::max(last_interaction_time, Mtp::lastRequest());
         // What the web server is doing shows under its menu item.
         std::string webActivity;
         if(WebServer::takeActivity(webActivity))
@@ -1615,7 +1617,7 @@ void main_task(void *param) {
                 if(device.buttonFires(pin)) NoteEditor::instance().button(pin);
             if(NoteEditor::instance().poll()) last_interaction_time = esp_timer_get_time();
         }
-        if(device.usb_state==Device::usbState::Query && Ninep::attached())
+        if(device.usb_state==Device::usbState::Query && (Ninep::attached() || Mtp::attached()))
         {
             // The computer mounted the card over USB, which answers the question as
             // charging does: the device goes on running while the computer uses the card.
@@ -2464,11 +2466,12 @@ static void cdcLineCodingChanged(int itf, cdcacm_event_t *event)
 
 
 
-// Normal mode's USB device: the console and the 9P file server, each a CDC ACM port. File
-// transfer mode (usbMassStorage.cpp) is a device of its own, so the mass storage interface
-// ESP-IDF's default descriptor would add here is left out: with it, two CDC ports would need
-// six IN endpoints, and the ESP32-S3 has five, EP0's included.
-enum { ITF_CONSOLE, ITF_CONSOLE_DATA, ITF_FILES, ITF_FILES_DATA, ITF_COUNT };
+// Normal mode's USB device: the console's port (a CDC ACM function) and the MTP interface
+// (mtp.cpp), which carries 9P for Linux too, through the host package's relay. One
+// configuration, as Windows and macOS see a device's functions only when it has one; the
+// ESP32-S3's four IN endpoints beside EP0 hold the two functions' two each. File transfer
+// mode (usbMassStorage.cpp) is a device of its own.
+enum { ITF_CONSOLE, ITF_CONSOLE_DATA, ITF_COUNT = Mtp::INTERFACE + 1 };
 static const tusb_desc_device_t usbDevice = {
     .bLength = sizeof(tusb_desc_device_t),
     .bDescriptorType = TUSB_DESC_DEVICE,
@@ -2479,16 +2482,25 @@ static const tusb_desc_device_t usbDevice = {
     .bMaxPacketSize0 = CFG_TUD_ENDPOINT0_SIZE,
     .idVendor = 0x303A,
     .idProduct = 0x4003,
-    .bcdDevice = 0x0100,
+    .bcdDevice = 0x0103,   // raised when the functions or OS descriptors change (mtp.cpp)
     .iManufacturer = 1,
     .iProduct = 2,
     .iSerialNumber = 3,
     .bNumConfigurations = 1,
 };
+// MTP is the Still Image class (6, 1, 1) with bulk OUT and IN endpoints and an interrupt
+// IN for events; its interface is named "MTP", which libmtp looks for.
 static const uint8_t usbConfiguration[] = {
-    TUD_CONFIG_DESCRIPTOR(1, ITF_COUNT, 0, TUD_CONFIG_DESC_LEN + 2 * TUD_CDC_DESC_LEN, TUSB_DESC_CONFIG_ATT_REMOTE_WAKEUP, 100),
+    TUD_CONFIG_DESCRIPTOR(1, ITF_COUNT, 0, TUD_CONFIG_DESC_LEN + TUD_CDC_DESC_LEN + 9 + 5 + 3 * 7,
+                          TUSB_DESC_CONFIG_ATT_REMOTE_WAKEUP, 100),
     TUD_CDC_DESCRIPTOR(ITF_CONSOLE, 4, 0x81, 8, 0x02, 0x82, 64),
-    TUD_CDC_DESCRIPTOR(ITF_FILES, 5, 0x83, 8, 0x04, 0x84, 64),
+    9, TUSB_DESC_INTERFACE, Mtp::INTERFACE, 0, 3, 0x06, 0x01, 0x01, 5,
+    // A CDC header descriptor, which Linux's cdc_acm needs to bind the interface (by the
+    // host package's new_id) as a port with its three endpoints, for 9P; MTP hosts skip it.
+    5, TUSB_DESC_CS_INTERFACE, CDC_FUNC_DESC_HEADER, U16_TO_U8S_LE(0x0110),
+    7, TUSB_DESC_ENDPOINT, 0x03, TUSB_XFER_BULK, U16_TO_U8S_LE(64), 0,
+    7, TUSB_DESC_ENDPOINT, 0x83, TUSB_XFER_BULK, U16_TO_U8S_LE(64), 0,
+    7, TUSB_DESC_ENDPOINT, 0x84, TUSB_XFER_INTERRUPT, U16_TO_U8S_LE(64), 10,
 };
 static const char *usbStrings[] = {
     (const char[]){0x09, 0x04}, // English
@@ -2496,7 +2508,7 @@ static const char *usbStrings[] = {
     "Diptyx E-reader",
     "123456",
     "Diptyx serial debug",
-    "Diptyx files",
+    "MTP",
 };
 
 // USB: the console's port, and with everything, the console's commands and log and the 9P
@@ -2528,6 +2540,7 @@ static void startUsb(bool everything)
     if (!everything) return;
     ESP_ERROR_CHECK(tinyusb_console_init(TINYUSB_CDC_ACM_0));
     Ninep::start();
+    Mtp::start();
     memoryCheckpoint("9P");
     ESP_LOGI(TAG, "USB initialization DONE");
 }
