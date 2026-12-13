@@ -21,6 +21,11 @@ Reader::Reader()
     rightPageFrameBuffer = (unsigned char*)calloc(FRAME_BYTES,sizeof(unsigned char));
     rightPageFrameBufferNext = (unsigned char*)calloc(FRAME_BYTES,sizeof(unsigned char));
     rightPageFrameBufferPrevious = (unsigned char*)calloc(FRAME_BYTES,sizeof(unsigned char));
+    HtmlParser::releaseCaches = [] {
+        Reader *reader = Device::getInstance().reader;
+        if (reader && reader->fileParser) reader->fileParser->releaseCaches();
+        Image::forgetDithered();
+    };
 }
 
 Reader::~Reader()

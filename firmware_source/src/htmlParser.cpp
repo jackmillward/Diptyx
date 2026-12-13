@@ -138,6 +138,8 @@ HtmlParser::~HtmlParser()
 // this, which leaves room for any one of them, so no allocation fails during a chapter.
 static const size_t PARSE_RESERVE = 256 * 1024;
 
+void (*HtmlParser::releaseCaches)() = nullptr;
+
 bool HtmlParser::outOfMemory()
 {
   if (abandonOnInput && Device::getInstance().inputPending()) {
@@ -145,6 +147,14 @@ bool HtmlParser::outOfMemory()
     return true;
   }
   if (heap_caps_get_free_size(MALLOC_CAP_SPIRAM) >= PARSE_RESERVE) return false;
+  // The caches keep 2 MB free as they fill, but memory taken after them, such as a CJK
+  // font's 4 MB of FreeType tables, can leave too little; found setting Noto Sans CJK JP in
+  // Book settings with a book open, its sample page cut short.
+  if (releaseCaches) {
+    ESP_LOGW(TAG, "Memory is low, so cached chapters and pictures are freed");
+    releaseCaches();
+    if (heap_caps_get_free_size(MALLOC_CAP_SPIRAM) >= PARSE_RESERVE) return false;
+  }
   ESP_LOGE(TAG, "Memory is low, so the rest of the chapter is left out");
   doneParsing = true;
   return true;

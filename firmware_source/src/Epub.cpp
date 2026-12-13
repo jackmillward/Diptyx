@@ -1363,7 +1363,13 @@ static const size_t ITEM_CACHE_BYTES = 1536 * 1024, ITEM_CACHE_SPARE = 2048 * 10
 
 EpubParser::~EpubParser()
 {
+  releaseCaches();
+}
+
+void EpubParser::releaseCaches()
+{
   for (auto &item : m_itemCache) heap_caps_free(item.data);
+  std::vector<CachedItem>().swap(m_itemCache);
 }
 
 // The caller frees what it is given and may write into it (the parser does, parsing in place),

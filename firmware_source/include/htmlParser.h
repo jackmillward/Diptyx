@@ -160,6 +160,9 @@ public:
     bool doneParsing = false;
     // Stop the walk when free memory runs low, as when the last page needed is laid out.
     bool outOfMemory();
+    // Called once when free memory runs low, before the chapter is cut short, to free what
+    // is kept only to save time: the open book's cached chapters and dithered pictures.
+    static void (*releaseCaches)();
     int pageReturn = 0;
     int currentElementIndex = 0;
     int textNodeIndex = -1;       // the text node being laid out, counting every one in the chapter
