@@ -20,6 +20,7 @@
  * DEALINGS IN THE SOFTWARE.
  */
 
+#include "allocation.h"
 #include "opds.h"
 #include <ctype.h>
 #include <stdio.h>
@@ -250,9 +251,10 @@ static Opds::Feed parseJson(const char *json, size_t length, const std::string &
 {
     Opds::Feed feed;
     cJSON *root = cJSON_ParseWithLength(json, length), *link, *group;
+    auto unwind_root = Memory::onUnwind([&] { if (root) cJSON_Delete(root); });
     if (!cJSON_IsObject(root)) {
         feed.error = "The catalog could not be read";
-        cJSON_Delete(root);
+        Memory::released(root, cJSON_Delete);
         return feed;
     }
     feed.title = jsonText(cJSON_GetObjectItem(cJSON_GetObjectItem(root, "metadata"), "title"));
@@ -280,7 +282,7 @@ static Opds::Feed parseJson(const char *json, size_t length, const std::string &
         jsonPublications(feed, cJSON_GetObjectItem(group, "publications"), url);
     }
     jsonPublications(feed, cJSON_GetObjectItem(root, "publications"), url);
-    cJSON_Delete(root);
+    Memory::released(root, cJSON_Delete);
     return feed;
 }
 

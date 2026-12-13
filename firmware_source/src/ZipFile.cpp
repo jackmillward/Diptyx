@@ -1,3 +1,4 @@
+#include "allocation.h"
 #include "profile.h"
 
 #include <esp_log.h>
@@ -235,9 +236,10 @@ bool ZipFile::extract_to(const char *filename, const std::function<bool(size_t, 
   ProfileSpan span(PROFILE_ZIP);
   mz_uint32 index;
   if (!locate(m_zip_archive, filename, index)) return false;
-  auto callback = [](void *opaque, mz_uint64 offset, const void *data, size_t n) -> size_t {
+  // Called from miniz, so nothing may be thrown back into it: a failure stops the extraction.
+  auto callback = [](void *opaque, mz_uint64 offset, const void *data, size_t n) noexcept -> size_t {
     auto &write = *static_cast<const std::function<bool(size_t, const uint8_t *, size_t)> *>(opaque);
-    return write(offset, static_cast<const uint8_t *>(data), n) ? n : 0;
+    return Memory::guarded("zip", (size_t)0, [&] { return write(offset, static_cast<const uint8_t *>(data), n) ? n : (size_t)0; });
   };
   return mz_zip_reader_extract_to_callback(&m_zip_archive, index, callback, (void *)&write, 0);
 }

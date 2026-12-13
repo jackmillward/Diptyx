@@ -1,3 +1,4 @@
+#include "allocation.h"
 #include "profile.h"
 #include "frame.h"
 #include "esp_app_desc.h"
@@ -1318,12 +1319,14 @@ static std::vector<MenuHandler::Library> readCatalogs()
 {
     std::vector<MenuHandler::Library> catalogs;
     FILE *f = fopen(CATALOGS, "r");
+    auto unwind_f = Memory::onUnwind([&] { if (f) fclose(f); });
     if (!f) return catalogs;
     std::string text;
     char buffer[512];
     for (size_t n; (n = fread(buffer, 1, sizeof buffer, f)) > 0;) text.append(buffer, n);
-    fclose(f);
+    Memory::released(f, fclose);
     cJSON *root = cJSON_Parse(text.c_str()), *entry;
+    auto unwind_root = Memory::onUnwind([&] { if (root) cJSON_Delete(root); });
     cJSON_ArrayForEach(entry, root) {
         auto field = [&](const char *key) {
             const char *value = cJSON_GetStringValue(cJSON_GetObjectItem(entry, key));
@@ -1334,7 +1337,7 @@ static std::vector<MenuHandler::Library> readCatalogs()
         catalog.saved = cJSON_IsTrue(cJSON_GetObjectItem(entry, "saved"));
         if (!catalog.url.empty()) catalogs.push_back(catalog);
     }
-    cJSON_Delete(root);
+    Memory::released(root, cJSON_Delete);
     return catalogs;
 }
 
@@ -1360,8 +1363,9 @@ static void writeCatalogs(const std::vector<MenuHandler::Library> &catalogs)
     mkdir("/sdcard/book_data", 0777);
     std::string temp = std::string(CATALOGS) + ".tmp";
     FILE *f = fopen(temp.c_str(), "w");
+    auto unwind_f = Memory::onUnwind([&] { if (f) fclose(f); });
     bool ok = f && fputs(text, f) >= 0;
-    ok = f && fclose(f) == 0 && ok;
+    ok = f && Memory::released(f, fclose) == 0 && ok;
     cJSON_free(text);
     unlink(CATALOGS);
     if (!ok || rename(temp.c_str(), CATALOGS) != 0) {
@@ -1920,12 +1924,13 @@ void MenuHandler::downloadBook(const Opds::Link &link, const std::string &title,
     std::string message;
     if (Wifi::join() != Wifi::Result::Connected) message = "Connect to a Wi-Fi network first.";
     else if (FILE *file = fopen(partial.c_str(), "wb")) {
+        auto unwind_file = Memory::onUnwind([&] { if (file) fclose(file); });
         Http::Credentials login{library.user, library.password, library.scheme};
         bool loggingIn = !library.user.empty() || !library.password.empty();
         Http::Response response = Http::get(link.href, [&](const char *data, size_t length) {
             return fwrite(data, 1, length, file) == length;
         }, 60000, [this](int64_t received, int64_t length) { showProgress(received, length); }, loggingIn ? &login : nullptr);
-        bool written = fclose(file) == 0;
+        bool written = Memory::released(file, fclose) == 0;
         if (response.ok() && written) {
             remove(path.c_str());
             rename(partial.c_str(), path.c_str());

@@ -1,3 +1,4 @@
+#include "allocation.h"
 #include "esp_pm.h"
 #include "profile.h"
 #include "frame.h"
@@ -104,7 +105,7 @@ void Epd::endJob()
         jobReady = xSemaphoreCreateBinary();
         jobDone = xSemaphoreCreateBinary();
         if (!jobReady || !jobDone ||
-            xTaskCreate([](void *) {
+            xTaskCreate([](void *) noexcept {
                 // Awake while drawing: the panels' timing is the chip's.
                 static esp_pm_lock_handle_t drawing;
                 esp_pm_lock_create(ESP_PM_NO_LIGHT_SLEEP, 0, "display", &drawing);

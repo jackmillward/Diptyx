@@ -1,3 +1,4 @@
+#include "allocation.h"
 #include "profile.h"
 /*
  * SPDX-License-Identifier: MIT
@@ -162,7 +163,14 @@ static FILE *streamFile(const std::string &path)
 
 // FreeType's stream read: a count of 0 is a seek, which returns 0 on success; otherwise it
 // returns the number of bytes read.
-static unsigned long streamRead(FT_Stream stream, unsigned long offset, unsigned char *buffer, unsigned long count)
+static unsigned long streamReadBody(FT_Stream stream, unsigned long offset, unsigned char *buffer, unsigned long count);
+// Called from C, so nothing may be thrown back into it.
+static unsigned long streamRead(FT_Stream stream, unsigned long offset, unsigned char *buffer, unsigned long count) noexcept
+{
+    return Memory::guarded("streamRead", (unsigned long)(0), [&] { return streamReadBody(stream, offset, buffer, count); });
+}
+
+static unsigned long streamReadBody(FT_Stream stream, unsigned long offset, unsigned char *buffer, unsigned long count)
 {
     ProfileSpan span(PROFILE_FONT_READ);
     FILE *file = streamFile(static_cast<StreamSource *>(stream->descriptor.pointer)->path);
@@ -170,7 +178,14 @@ static unsigned long streamRead(FT_Stream stream, unsigned long offset, unsigned
     return count ? fread(buffer, 1, count, file) : 0;
 }
 
-static void streamClose(FT_Stream stream)
+static void streamCloseBody(FT_Stream stream);
+// Called from C, so nothing may be thrown back into it.
+static void streamClose(FT_Stream stream) noexcept
+{
+    Memory::guarded("streamClose", [&] { streamCloseBody(stream); });
+}
+
+static void streamCloseBody(FT_Stream stream)
 {
 }
 

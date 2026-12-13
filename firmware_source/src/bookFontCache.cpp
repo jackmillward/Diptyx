@@ -21,6 +21,7 @@
  */
 
 #include "cardFs.h"
+#include "allocation.h"
 #include "bookFontCache.h"
 #include "outlineFont.h"
 #include <dirent.h>
@@ -65,6 +66,7 @@ static bool endsWith(const std::string &s, const char *suffix)
 static void save()
 {
     FILE *file = fopen(INDEX_TEMP, "w");
+    auto unwind_file = Memory::onUnwind([&] { if (file) fclose(file); });
     if (!file) {
         ESP_LOGE(TAG, "Could not write %s", INDEX_TEMP);
         return;
@@ -73,7 +75,7 @@ static void save()
     for (const auto &[key, entry] : entries)
         ok &= fprintf(file, "%s %d %lu %lu\n", key.c_str(), entry.fontClass, (unsigned long)entry.size,
                       (unsigned long)entry.used) > 0;
-    ok &= fclose(file) == 0;
+    ok &= Memory::released(file, fclose) == 0;
     unlink(INDEX_PATH);
     if (!ok || rename(INDEX_TEMP, INDEX_PATH) != 0) ESP_LOGE(TAG, "Could not write %s", INDEX_PATH);
 }
@@ -87,6 +89,7 @@ static void load()
     mkdir("/sdcard/book_data", 0777);
     mkdir(CACHE_DIR, 0777);
     FILE *file = fopen(INDEX_PATH, "r");
+    auto unwind_file = Memory::onUnwind([&] { if (file) fclose(file); });
     if (file) {
         char key[64];
         int fontClass;
@@ -95,16 +98,17 @@ static void load()
             entries[key] = {fontClass, size, (uint32_t)used};
             useCount = std::max(useCount, (uint32_t)used);
         }
-        fclose(file);
+        Memory::released(file, fclose);
     }
     std::vector<std::string> stray;
     if (DIR *dir = opendir(CACHE_DIR)) {
+        auto unwind_dir = Memory::onUnwind([&] { if (dir) closedir(dir); });
         while (struct dirent *e = readdir(dir)) {
             std::string name = e->d_name;
             if (endsWith(name, ".tmp")) stray.push_back(name);
             else if (endsWith(name, ".fnt") && !entries.count(name.substr(0, name.size() - 4))) stray.push_back(name);
         }
-        closedir(dir);
+        Memory::released(dir, closedir);
     }
     for (const auto &name : stray) unlink((std::string(CACHE_DIR) + "/" + name).c_str());
     bool changed = !stray.empty();

@@ -1,3 +1,4 @@
+#include "allocation.h"
 #include <map>
 #include <sys/stat.h>
 #include <stdio.h>
@@ -206,7 +207,14 @@ static void printScreen();
 static esp_timer_handle_t startupDeadline;
 static const char *startupStep = "app_main";
 static volatile uint32_t startupCount;   // progress made, for "status", so a host can tell slow from stuck
-static void startupStuck(void *)
+static void startupStuckBody(void * a0);
+// Called from C, so nothing may be thrown back into it.
+static void startupStuck(void * a0) noexcept
+{
+    Memory::guarded("startupStuck", [&] { startupStuckBody(a0); });
+}
+
+static void startupStuckBody(void * a0)
 {
     ESP_LOGE("EPD_MAIN", "Startup made no progress for %d s after %s", STARTUP_STALL_US / 1000000, startupStep);
     abort();
@@ -229,7 +237,14 @@ static void pauseStartupDeadline()
 static const int64_t POWER_OFF_HOLD_US = 3000000;
 static int64_t holdPressedAt;
 static esp_timer_handle_t holdTimer;
-static void holdTick(void *)
+static void holdTickBody(void * a0);
+// Called from C, so nothing may be thrown back into it.
+static void holdTick(void * a0) noexcept
+{
+    Memory::guarded("holdTick", [&] { holdTickBody(a0); });
+}
+
+static void holdTickBody(void * a0)
 {
     if (!gpio_get_level(GPIO_NUM_42)) return;   // let go: the LED stays as it was
     int64_t held = esp_timer_get_time() - holdPressedAt;
@@ -400,7 +415,14 @@ static RTC_NOINIT_ATTR uint32_t crashBoots;
 #define TRANSFER_DEADLINE_US 15000000
 static RTC_NOINIT_ATTR uint32_t transferStep;
 static esp_timer_handle_t transferDeadline;
-static void transferStuck(void *)
+static void transferStuckBody(void * a0);
+// Called from C, so nothing may be thrown back into it.
+static void transferStuck(void * a0) noexcept
+{
+    Memory::guarded("transferStuck", [&] { transferStuckBody(a0); });
+}
+
+static void transferStuckBody(void * a0)
 {
     ESP_LOGE("EPD_MAIN", "File transfer mode stuck at step %u", (unsigned)(transferStep & 0xff));
     abort();
@@ -568,7 +590,42 @@ static void listLibraryNow()
     while(libraryPending) listLibraryStep();
 }
 
+// A pass of the main loop threw, most likely for want of memory, and its work was abandoned
+// as it unwound. Free what is kept only to save time, leave the book if one was open (its
+// pages, part laid out, are not to be trusted), and say so; the next press goes on from the
+// menu. Failures one after another with nothing between them end in an abort, for a core
+// dump and a restart into the menu, rather than a loop.
+static void recoverFromShortage(const char *what)
+{
+    static int inARow = 0;
+    static int64_t last = 0;
+    Memory::report("main loop", what);
+    int64_t now = esp_timer_get_time();
+    inARow = now - last < 10000000 ? inARow + 1 : 1;
+    last = now;
+    if (inARow > 3) {
+        ESP_LOGE(TAG, "memory: failures one after another; restarting");
+        abort();
+    }
+    try {
+        Device &device = Device::getInstance();
+        Memory::release();
+        if (device.state == Device::State::Reading && reader->book) {
+            reader->close();   // saved, and its pages and caches freed
+            device.state = Device::State::Menu;
+        }
+        device.clearButtonLatches();
+        notificationHandler->drawNotification("Not enough memory for that");
+        ESP_LOGI(TAG, "memory: recovered, in the %s", device.state == Device::State::Menu ? "menu" : "same mode");
+        ESP_LOGI(TAG, "ready");
+    } catch (...) {
+        ESP_LOGE(TAG, "memory: recovering failed too; restarting");
+        abort();
+    }
+}
+
 void main_task(void *param) {
+    Memory::setMainTask();
     memoryCheckpoint("main task");
     esp_sleep_wakeup_cause_t wakeupReason = esp_sleep_get_wakeup_cause();
     bool debugStandbyWake = wakeupReason==ESP_SLEEP_WAKEUP_TIMER && debugStandbyMagic==DEBUG_STANDBY_MAGIC;
@@ -847,7 +904,7 @@ void main_task(void *param) {
     EpdIf::skipHook = []() { return Device::getInstance().drawOwed; };
     Bluetooth::setWakeHook(Device::wake);
     pauseStartupDeadline();
-    while(1) //this is the main interaction loop
+    while(1) try //this is the main interaction loop; a pass that throws is abandoned (recoverFromShortage)
     {
         // Record when the last actions finished, for key repeat. Once an action has finished
         // and its display update is done, "ready" tells a host pressing buttons to go on.
@@ -1127,7 +1184,13 @@ void main_task(void *param) {
                     device.bookHandler->saveBook(reader->book);
                     device.state = Device::State::Menu;
                 }
-                menuHandler->openBook(found);
+                try {
+                    menuHandler->openBook(found);
+                } catch (...) {
+                    // The host waits for an outcome; the main loop's guard recovers.
+                    ESP_LOGI(TAG, "open %s: failed", path.c_str());
+                    throw;
+                }
             }
             ESP_LOGI(TAG, "open %s: %s", path.c_str(), outcome);
             readyOwed = true;
@@ -1735,6 +1798,8 @@ void main_task(void *param) {
 
 
     }
+    catch (const std::bad_alloc &) { recoverFromShortage("out of memory"); }
+    catch (const std::exception &e) { recoverFromShortage(e.what()); }
 
     vTaskDelete(NULL);  
 }
@@ -1791,7 +1856,15 @@ static void serveRebootNotice()
     while (true) {}
 }
 
-static void rebootToBootloader(void *param)
+static void rebootToBootloaderBody(void *param);
+// A task, so nothing may be thrown back into FreeRTOS, nor may it return.
+static void rebootToBootloader(void *param) noexcept
+{
+    Memory::guarded("rebootToBootloader", [&] { rebootToBootloaderBody(param); });
+    vTaskDelete(nullptr);   // a task may not return, even when its work threw
+}
+
+static void rebootToBootloaderBody(void *param)
 {
     vTaskDelay(pdMS_TO_TICKS(100)); // let TinyUSB finish the host's control transfer
     if(rebootNotice >= 0)
@@ -1803,7 +1876,15 @@ static void rebootToBootloader(void *param)
     enterRomBootloader(true);
 }
 
-static void printSdDiagnostics(void *param)
+static void printSdDiagnosticsBody(void *param);
+// A task, so nothing may be thrown back into FreeRTOS, nor may it return.
+static void printSdDiagnostics(void *param) noexcept
+{
+    Memory::guarded("printSdDiagnostics", [&] { printSdDiagnosticsBody(param); });
+    vTaskDelete(nullptr);   // a task may not return, even when its work threw
+}
+
+static void printSdDiagnosticsBody(void *param)
 {
     sdDiagPrint();
     vTaskDelete(NULL);
@@ -1845,7 +1926,15 @@ static void printScreen()
     printf("screen: %s\n", json.c_str());
 }
 
-static void printEarlyScreen(void *param)
+static void printEarlyScreenBody(void *param);
+// A task, so nothing may be thrown back into FreeRTOS, nor may it return.
+static void printEarlyScreen(void *param) noexcept
+{
+    Memory::guarded("printEarlyScreen", [&] { printEarlyScreenBody(param); });
+    vTaskDelete(nullptr);   // a task may not return, even when its work threw
+}
+
+static void printEarlyScreenBody(void *param)
 {
     printf("screen: {\"mode\":\"starting\"}\n");
     vTaskDelete(NULL);
@@ -1859,7 +1948,15 @@ static uint64_t appMainAt;
 // USB state, the web server and
 // calibre's connection, and the firmware's version. It is answered outside the main loop, so
 // a host learns why the main loop does not answer other commands.
-static void printStatus(void *param)
+static void printStatusBody(void *param);
+// A task, so nothing may be thrown back into FreeRTOS, nor may it return.
+static void printStatus(void *param) noexcept
+{
+    Memory::guarded("printStatus", [&] { printStatusBody(param); });
+    vTaskDelete(nullptr);   // a task may not return, even when its work threw
+}
+
+static void printStatusBody(void *param)
 {
     Device &device = Device::getInstance();
     static const char *const states[] = {"reading", "menu", "transfer", "manual", "notes"};
@@ -1986,7 +2083,15 @@ static bool heapMapBlock(walker_heap_into_t heap, walker_block_info_t block, voi
     return true;
 }
 
-static void heapCommand(void *param)
+static void heapCommandBody(void *param);
+// A task, so nothing may be thrown back into FreeRTOS, nor may it return.
+static void heapCommand(void *param) noexcept
+{
+    Memory::guarded("heapCommand", [&] { heapCommandBody(param); });
+    vTaskDelete(nullptr);   // a task may not return, even when its work threw
+}
+
+static void heapCommandBody(void *param)
 {
     const char *what = (const char *)param;
     if(strcmp(what, "map") == 0)
@@ -2066,7 +2171,14 @@ static void heapCommand(void *param)
     vTaskDelete(NULL);
 }
 
-static void cdcReceived(int itf, cdcacm_event_t *event)
+static void cdcReceivedBody(int itf, cdcacm_event_t *event);
+// Called from C, so nothing may be thrown back into it.
+static void cdcReceived(int itf, cdcacm_event_t *event) noexcept
+{
+    Memory::guarded("cdcReceived", [&] { cdcReceivedBody(itf, event); });
+}
+
+static void cdcReceivedBody(int itf, cdcacm_event_t *event)
 {
     static char line[288]; // room for "fetch " and a long address
     static size_t length = 0;
@@ -2163,11 +2275,24 @@ static void cdcReceived(int itf, cdcacm_event_t *event)
             {
                 // Bluetooth's commands start and stop the radio, which takes a moment, so each
                 // runs in a task of its own rather than in the USB callback.
-                xTaskCreate([](void *command) {
-                    Bluetooth::console((const char *)command);
+                xTaskCreate([](void *command) noexcept {
+                    Memory::guarded("btConsole", [&] { Bluetooth::console((const char *)command); });
                     free(command);
                     vTaskDelete(NULL);
                 }, "btConsole", 6144, strdup(line + 3), 5, NULL);
+                continue;
+            }
+            // "oom N" fails the Nth allocation from now, on any task, as if memory had run
+            // out; "oom main N" counts the main task's alone; "oom 0" turns it off. For
+            // testing that each piece of work recovers (Memory::failAfter).
+            if(strncmp(line, "oom ", 4) == 0)
+            {
+                bool main = strncmp(line + 4, "main ", 5) == 0;
+                unsigned long count = strtoul(line + (main ? 9 : 4), nullptr, 10);
+                if(main) Memory::failOnMainTask(count);
+                else Memory::failAfter(count);
+                printf("oom: allocation %lu from now fails%s; %u failed so far\n", count,
+                       main ? " on the main task" : "", (unsigned)Memory::failures());
                 continue;
             }
             // "crash": a panic, for testing the crash guard and reading core dumps; its dump
@@ -2327,7 +2452,7 @@ static void cdcReceived(int itf, cdcacm_event_t *event)
             if(strcmp(line, "restart") == 0)
             {
                 // A software restart, leaving the bus first so the host sees the device go.
-                xTaskCreate([](void *) {
+                xTaskCreate([](void *) noexcept {
                     vTaskDelay(pdMS_TO_TICKS(100));
                     tud_disconnect();
                     vTaskDelay(pdMS_TO_TICKS(200));

@@ -20,6 +20,7 @@
  * DEALINGS IN THE SOFTWARE.
  */
 
+#include "allocation.h"
 #include "http.h"
 #include <string.h>
 #include "esp_crt_bundle.h"
@@ -40,7 +41,14 @@ struct Headers {
     std::string type, location, authenticate;
 };
 
-static esp_err_t onEvent(esp_http_client_event_t *event)
+static esp_err_t onEventBody(esp_http_client_event_t *event);
+// Called from C, so nothing may be thrown back into it.
+static esp_err_t onEvent(esp_http_client_event_t *event) noexcept
+{
+    return Memory::guarded("httpEvent", (esp_err_t)(ESP_FAIL), [&] { return onEventBody(event); });
+}
+
+static esp_err_t onEventBody(esp_http_client_event_t *event)
 {
     if (event->event_id != HTTP_EVENT_ON_HEADER || !event->user_data) return ESP_OK;
     Headers *headers = (Headers *)event->user_data;

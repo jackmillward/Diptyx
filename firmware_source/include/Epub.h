@@ -94,7 +94,7 @@ public:
   struct CachedItem { std::string path; uint8_t *data; size_t size; uint32_t used; };
   std::vector<CachedItem> m_itemCache;
   uint32_t m_itemUse = 0;
-  void releaseCaches() override;
+  bool releaseCaches() override;
   const std::vector<size_t> &chapterSizes();
   // Set a chapter's page count, moving the reading position and the bookmarks after it.
   void setChapterPages(int chapter, int pages);

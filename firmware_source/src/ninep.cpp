@@ -29,6 +29,7 @@
 // instead of losing data. Error numbers in replies are Linux's, as v9fs expects, mapped from
 // picolibc's where they differ.
 
+#include "allocation.h"
 #include "cardFs.h"
 #include "device.h"
 #include "ninep.h"
@@ -76,7 +77,7 @@ enum : uint8_t {
 
 // Linux's error numbers
 enum : uint32_t {
-    L_EPERM = 1, L_ENOENT = 2, L_EIO = 5, L_EBADF = 9, L_EACCES = 13, L_EBUSY = 16,
+    L_EPERM = 1, L_ENOENT = 2, L_EIO = 5, L_EBADF = 9, L_ENOMEM = 12, L_EACCES = 13, L_EBUSY = 16,
     L_EEXIST = 17, L_EXDEV = 18, L_ENOTDIR = 20, L_EISDIR = 21, L_EINVAL = 22, L_ENFILE = 23,
     L_EMFILE = 24, L_EFBIG = 27,
     L_ENOSPC = 28, L_EROFS = 30, L_ENAMETOOLONG = 36, L_ENOTEMPTY = 39, L_EPROTO = 71,
@@ -176,9 +177,10 @@ static void noteChange(const std::string &path, bool removed, bool isDir)
 {
     if (isDir) {
         if (DIR *d = opendir(path.c_str())) {
+            auto unwind_d = Memory::onUnwind([&] { if (d) closedir(d); });
             while (struct dirent *e = readdir(d))
                 if (e->d_name[0] != '.') noteChange(path + "/" + e->d_name, removed, e->d_type == DT_DIR);
-            closedir(d);
+            Memory::released(d, closedir);
         }
         return;
     }
@@ -365,7 +367,15 @@ static CardJob job;
 static uint8_t *jobBuf;
 static SemaphoreHandle_t jobStart, jobDone;
 
-static void cardWorker(void *)
+static void cardWorkerBody(void * a0);
+// A task, so nothing may be thrown back into FreeRTOS, nor may it return.
+static void cardWorker(void * a0) noexcept
+{
+    Memory::guarded("9p-card", [&] { cardWorkerBody(a0); });
+    vTaskDelete(nullptr);   // a task may not return, even when its work threw
+}
+
+static void cardWorkerBody(void * a0)
 {
     for (;;) {
         xSemaphoreTake(jobStart, portMAX_DELAY);
@@ -1050,7 +1060,12 @@ uint32_t Ninep::serveSession(const uint8_t *first, uint32_t n, uint32_t gen, uin
         uint8_t type = inBuf[4];
         uint16_t tag = inBuf[5] | inBuf[6] << 8;
         Out out{outBuf, 0, MAX_MSIZE};
-        handle(in, out, type, tag);
+        try {
+            handle(in, out, type, tag);
+        } catch (const std::bad_alloc &) {
+            Memory::report("9p request", "out of memory");
+            error(out, tag, L_ENOMEM);
+        }
         if (holdsFiles != !fids.empty()) {
             holdsFiles = !fids.empty();
             Device::wake();   // the status line's USB mark changes

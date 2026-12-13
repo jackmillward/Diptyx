@@ -20,6 +20,7 @@
  * DEALINGS IN THE SOFTWARE.
  */
 
+#include "allocation.h"
 #include "bluetooth.h"
 
 #include <stdlib.h>
@@ -501,7 +502,14 @@ static void setupFailed(Peer &p, const char *what, int status)
 static void nextStep(Peer &p);
 
 // The device's own name, from its GAP service, kept as its paired name.
-static int nameRead(uint16_t conn, const ble_gatt_error *error, ble_gatt_attr *attr, void *)
+static int nameReadBody(uint16_t conn, const ble_gatt_error *error, ble_gatt_attr *attr, void * a3);
+// Called from C, so nothing may be thrown back into it.
+static int nameRead(uint16_t conn, const ble_gatt_error *error, ble_gatt_attr *attr, void * a3) noexcept
+{
+    return Memory::guarded("nameRead", (int)(BLE_HS_ENOMEM), [&] { return nameReadBody(conn, error, attr, a3); });
+}
+
+static int nameReadBody(uint16_t conn, const ble_gatt_error *error, ble_gatt_attr *attr, void * a3)
 {
     if (error->status != 0 || !attr) return 0;
     char name[64] = {};
@@ -516,7 +524,14 @@ static int nameRead(uint16_t conn, const ble_gatt_error *error, ble_gatt_attr *a
     return 0;
 }
 
-static int configured(uint16_t conn, const ble_gatt_error *error, ble_gatt_attr *, void *)
+static int configuredBody(uint16_t conn, const ble_gatt_error *error, ble_gatt_attr * a2, void * a3);
+// Called from C, so nothing may be thrown back into it.
+static int configured(uint16_t conn, const ble_gatt_error *error, ble_gatt_attr * a2, void * a3) noexcept
+{
+    return Memory::guarded("configured", (int)(BLE_HS_ENOMEM), [&] { return configuredBody(conn, error, a2, a3); });
+}
+
+static int configuredBody(uint16_t conn, const ble_gatt_error *error, ble_gatt_attr * a2, void * a3)
 {
     if (error->status != 0) {
         setupFailed(peer, "subscribing", error->status);
@@ -527,7 +542,14 @@ static int configured(uint16_t conn, const ble_gatt_error *error, ble_gatt_attr 
     return 0;
 }
 
-static int referenceRead(uint16_t conn, const ble_gatt_error *error, ble_gatt_attr *attr, void *)
+static int referenceReadBody(uint16_t conn, const ble_gatt_error *error, ble_gatt_attr *attr, void * a3);
+// Called from C, so nothing may be thrown back into it.
+static int referenceRead(uint16_t conn, const ble_gatt_error *error, ble_gatt_attr *attr, void * a3) noexcept
+{
+    return Memory::guarded("referenceRead", (int)(BLE_HS_ENOMEM), [&] { return referenceReadBody(conn, error, attr, a3); });
+}
+
+static int referenceReadBody(uint16_t conn, const ble_gatt_error *error, ble_gatt_attr *attr, void * a3)
 {
     if (error->status != 0) {
         setupFailed(peer, "reading a report reference", error->status);
@@ -542,7 +564,14 @@ static int referenceRead(uint16_t conn, const ble_gatt_error *error, ble_gatt_at
     return 0;
 }
 
-static int mapRead(uint16_t conn, const ble_gatt_error *error, ble_gatt_attr *attr, void *)
+static int mapReadBody(uint16_t conn, const ble_gatt_error *error, ble_gatt_attr *attr, void * a3);
+// Called from C, so nothing may be thrown back into it.
+static int mapRead(uint16_t conn, const ble_gatt_error *error, ble_gatt_attr *attr, void * a3) noexcept
+{
+    return Memory::guarded("mapRead", (int)(BLE_HS_ENOMEM), [&] { return mapReadBody(conn, error, attr, a3); });
+}
+
+static int mapReadBody(uint16_t conn, const ble_gatt_error *error, ble_gatt_attr *attr, void * a3)
 {
     if (error->status == 0 && attr) {
         size_t at = peer.map.size(), length = OS_MBUF_PKTLEN(attr->om);
@@ -591,7 +620,14 @@ static void findDescriptors(Peer &p);
 
 // A report's descriptors, found one characteristic at a time: NimBLE reports each
 // descriptor against the start of the range it was asked about.
-static int descriptorFound(uint16_t conn, const ble_gatt_error *error, uint16_t valueHandle, const ble_gatt_dsc *dsc, void *)
+static int descriptorFoundBody(uint16_t conn, const ble_gatt_error *error, uint16_t valueHandle, const ble_gatt_dsc *dsc, void * a4);
+// Called from C, so nothing may be thrown back into it.
+static int descriptorFound(uint16_t conn, const ble_gatt_error *error, uint16_t valueHandle, const ble_gatt_dsc *dsc, void * a4) noexcept
+{
+    return Memory::guarded("descriptorFound", (int)(BLE_HS_ENOMEM), [&] { return descriptorFoundBody(conn, error, valueHandle, dsc, a4); });
+}
+
+static int descriptorFoundBody(uint16_t conn, const ble_gatt_error *error, uint16_t valueHandle, const ble_gatt_dsc *dsc, void * a4)
 {
     if (error->status == 0) {
         uint16_t uuid = ble_uuid_u16(&dsc->uuid.u);
@@ -627,7 +663,14 @@ static void findDescriptors(Peer &p)
     if (rc) setupFailed(p, "reading the report map", rc);
 }
 
-static int characteristicFound(uint16_t conn, const ble_gatt_error *error, const ble_gatt_chr *chr, void *)
+static int characteristicFoundBody(uint16_t conn, const ble_gatt_error *error, const ble_gatt_chr *chr, void * a3);
+// Called from C, so nothing may be thrown back into it.
+static int characteristicFound(uint16_t conn, const ble_gatt_error *error, const ble_gatt_chr *chr, void * a3) noexcept
+{
+    return Memory::guarded("characteristicFound", (int)(BLE_HS_ENOMEM), [&] { return characteristicFoundBody(conn, error, chr, a3); });
+}
+
+static int characteristicFoundBody(uint16_t conn, const ble_gatt_error *error, const ble_gatt_chr *chr, void * a3)
 {
     if (error->status == 0) {
         uint16_t uuid = ble_uuid_u16(&chr->uuid.u);
@@ -654,7 +697,14 @@ static int characteristicFound(uint16_t conn, const ble_gatt_error *error, const
     return 0;
 }
 
-static int serviceFound(uint16_t conn, const ble_gatt_error *error, const ble_gatt_svc *service, void *)
+static int serviceFoundBody(uint16_t conn, const ble_gatt_error *error, const ble_gatt_svc *service, void * a3);
+// Called from C, so nothing may be thrown back into it.
+static int serviceFound(uint16_t conn, const ble_gatt_error *error, const ble_gatt_svc *service, void * a3) noexcept
+{
+    return Memory::guarded("serviceFound", (int)(BLE_HS_ENOMEM), [&] { return serviceFoundBody(conn, error, service, a3); });
+}
+
+static int serviceFoundBody(uint16_t conn, const ble_gatt_error *error, const ble_gatt_svc *service, void * a3)
 {
     if (error->status == 0) {
         if (!peer.start) {
@@ -684,7 +734,14 @@ static void encrypted(Peer &p)
     if (rc) setupFailed(p, "finding the HID service", rc);
 }
 
-static int connectionEvent(struct ble_gap_event *event, void *)
+static int connectionEventBody(struct ble_gap_event *event, void * a1);
+// Called from C, so nothing may be thrown back into it.
+static int connectionEvent(struct ble_gap_event *event, void * a1) noexcept
+{
+    return Memory::guarded("connectionEvent", (int)(0), [&] { return connectionEventBody(event, a1); });
+}
+
+static int connectionEventBody(struct ble_gap_event *event, void * a1)
 {
     switch (event->type) {
     case BLE_GAP_EVENT_CONNECT:
@@ -772,7 +829,14 @@ static int connectionEvent(struct ble_gap_event *event, void *)
     }
 }
 
-static void onSync()
+static void onSyncBody(void);
+// Called from C, so nothing may be thrown back into it.
+static void onSync(void) noexcept
+{
+    Memory::guarded("onSync", [&] { onSyncBody(); });
+}
+
+static void onSyncBody(void)
 {
     if (ble_hs_util_ensure_addr(0) != 0 || ble_hs_id_infer_auto(0, &ownAddressType) != 0) {
         ESP_LOGE(TAG, "no address to use");
@@ -783,13 +847,28 @@ static void onSync()
     reconnectLater();
 }
 
-static void onReset(int reason)
+static void onResetBody(int reason);
+// Called from C, so nothing may be thrown back into it.
+static void onReset(int reason) noexcept
+{
+    Memory::guarded("onReset", [&] { onResetBody(reason); });
+}
+
+static void onResetBody(int reason)
 {
     ESP_LOGW(TAG, "host reset, reason %d", reason);
     synced = false;
 }
 
-static void hostTask(void *)
+static void hostTaskBody(void * a0);
+// A task, so nothing may be thrown back into FreeRTOS, nor may it return.
+static void hostTask(void * a0) noexcept
+{
+    Memory::guarded("hostTask", [&] { hostTaskBody(a0); });
+    vTaskDelete(nullptr);   // a task may not return, even when its work threw
+}
+
+static void hostTaskBody(void * a0)
 {
     nimble_port_run();  // returns once nimble_port_stop is called
     nimble_port_freertos_deinit();
@@ -852,7 +931,14 @@ bool Bluetooth::keyboardConnected()
     return false;
 }
 
-static int scanEvent(struct ble_gap_event *event, void *)
+static int scanEventBody(struct ble_gap_event *event, void * a1);
+// Called from C, so nothing may be thrown back into it.
+static int scanEvent(struct ble_gap_event *event, void * a1) noexcept
+{
+    return Memory::guarded("scanEvent", (int)(0), [&] { return scanEventBody(event, a1); });
+}
+
+static int scanEventBody(struct ble_gap_event *event, void * a1)
 {
     if (event->type == BLE_GAP_EVENT_DISC_COMPLETE) {
         ESP_LOGI(TAG, "scan done");

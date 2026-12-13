@@ -1,3 +1,4 @@
+#include "allocation.h"
 #include "profile.h"
 #include "frame.h"
 #include "reader.h"
@@ -21,11 +22,12 @@ Reader::Reader()
     rightPageFrameBuffer = (unsigned char*)calloc(FRAME_BYTES,sizeof(unsigned char));
     rightPageFrameBufferNext = (unsigned char*)calloc(FRAME_BYTES,sizeof(unsigned char));
     rightPageFrameBufferPrevious = (unsigned char*)calloc(FRAME_BYTES,sizeof(unsigned char));
-    HtmlParser::releaseCaches = [] {
+    // The open book's cached chapters and pictures give way when memory runs short.
+    Memory::onShortage([] {
         Reader *reader = Device::getInstance().reader;
-        if (reader && reader->fileParser) reader->fileParser->releaseCaches();
-        Image::forgetDithered();
-    };
+        bool freed = reader && reader->fileParser && reader->fileParser->releaseCaches();
+        return Image::forgetDithered() || freed;
+    });
 }
 
 Reader::~Reader()
@@ -480,7 +482,23 @@ void Reader::indexPages(void)
 bool Reader::paginateInBackground()
 {
     static const Book *reported = nullptr;
-    bool more = paginateStep();
+    // Counting that runs out of memory stops for the book, which goes on being read with
+    // the estimates it has, rather than the book being closed as the main loop would. The
+    // pages' starts recorded may belong to a chapter left half counted, so they are dropped,
+    // and spreads are laid out from their chapters' starts instead.
+    static const Book *givenUp = nullptr;
+    if(book && book == givenUp) return false;
+    bool more;
+    try {
+        more = paginateStep();
+    } catch (const std::bad_alloc &) {
+        Memory::report("background pagination", "out of memory; the rest of the book stays estimated");
+        givenUp = book;
+        if(book) for(auto &starts : book->pageStarts) decltype(book->pageStarts)::value_type().swap(starts);
+        if(reported == book && book) ESP_LOGI(TAG, "done: paginating %s", book->title.c_str());
+        reported = nullptr;
+        return false;
+    }
     if(more && reported != book) {
         reported = book;
         ESP_LOGI(TAG, "busy: paginating %s", book->title.c_str());

@@ -1,3 +1,4 @@
+#include "allocation.h"
 #include "profile.h"
 #include "frame.h"
 #include <cmath>
@@ -1092,7 +1093,14 @@ struct EngravingDraw {
     int x, top;
 };
 
-static void drawEngravingRow(PNGDRAW *row)
+static void drawEngravingRowBody(PNGDRAW *row);
+// Called from C, so nothing may be thrown back into it.
+static void drawEngravingRow(PNGDRAW *row) noexcept
+{
+    Memory::guarded("drawEngravingRow", [&] { drawEngravingRowBody(row); });
+}
+
+static void drawEngravingRowBody(PNGDRAW *row)
 {
     auto *at = static_cast<EngravingDraw *>(row->pUser);
     int depth = row->iBpp, perByte = 8 / depth, white = (1 << depth) - 1;
@@ -1358,6 +1366,16 @@ void Renderer::drawScreen(bool screenID)
 }
 
 void Renderer::drawImage(Image& image,int startX, int startY)
+{
+    // Dithering allocates too; a picture that runs out of memory is left out of the page.
+    try {
+        drawImageUnguarded(image, startX, startY);
+    } catch (const std::bad_alloc &) {
+        Memory::report(image.path().c_str(), "out of memory drawing; the picture is left out");
+    }
+}
+
+void Renderer::drawImageUnguarded(Image& image,int startX, int startY)
 {
     if (image.imageData.empty() || image.imageWidth == 0 || image.imageHeight == 0) {
     ESP_LOGE(TAG, "No image data available for drawing");

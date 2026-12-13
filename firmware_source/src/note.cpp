@@ -20,6 +20,7 @@
  * DEALINGS IN THE SOFTWARE.
  */
 
+#include "allocation.h"
 #include "note.h"
 #include "device.h"
 
@@ -104,6 +105,7 @@ std::vector<std::string> Note::list()
 {
     std::vector<std::pair<time_t, std::string>> found;
     if (DIR *dir = opendir(FOLDER)) {
+        auto unwind_dir = Memory::onUnwind([&] { if (dir) closedir(dir); });
         while (struct dirent *entry = readdir(dir)) {
             std::string name = entry->d_name;
             if (name.size() < 5 || strcasecmp(name.c_str() + name.size() - 5, ".epub") != 0) continue;
@@ -111,7 +113,7 @@ std::vector<std::string> Note::list()
             struct stat st;
             if (stat(path.c_str(), &st) == 0) found.push_back({st.st_mtime, path});
         }
-        closedir(dir);
+        Memory::released(dir, closedir);
     }
     std::sort(found.begin(), found.end(), [](const auto &a, const auto &b) { return a.first > b.first; });
     std::vector<std::string> paths;

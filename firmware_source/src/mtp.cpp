@@ -45,6 +45,7 @@
 #include "esp_log.h"
 #include "esp_timer.h"
 #include "esp_vfs_fat.h"
+#include "allocation.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
 #include "freertos/task.h"
@@ -1403,7 +1404,15 @@ static void handle(const Command &c)
 // 1, at byte 4), or a 9P message, which hands the interface to the 9P server until an MTP
 // command comes or the connection resets.
 static uint8_t *firstBuf;  // CHUNK bytes in PSRAM
-static void serve(void *)
+static void serveBody();
+// Called by FreeRTOS, so nothing may be thrown back into it; the 9P server runs inside it.
+// Work that ran out of memory is dropped and serving goes on, as the host resends.
+static void serve(void *) noexcept
+{
+    for (;;) Memory::guarded("usb-files", [] { serveBody(); });
+}
+
+static void serveBody()
 {
     uint32_t pending = 0;  // bytes the 9P server gave back, an MTP command's
     for (;;) {

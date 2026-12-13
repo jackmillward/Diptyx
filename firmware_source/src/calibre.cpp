@@ -20,6 +20,7 @@
  * DEALINGS IN THE SOFTWARE.
  */
 
+#include "allocation.h"
 #include "cardFs.h"
 #include "calibre.h"
 #include <errno.h>
@@ -477,12 +478,13 @@ static bool receiveBook(Session &session, Records &records, cJSON *arguments)
     if (!session.send(Op::OK, accepted)) return false;
     std::string temp = path + ".part";
     FILE *f = fopen(temp.c_str(), "wb");
+    auto unwind_f = Memory::onUnwind([&] { if (f) fclose(f); });
     bool written = f != nullptr;
     bool received = session.receiveRaw(length, [&](const char *data, size_t size) {
         if (written) written = fwrite(data, 1, size, f) == size;
         return true;
     });
-    if (f) written = fclose(f) == 0 && written;
+    if (f) written = Memory::released(f, fclose) == 0 && written;
     if (!received || !written) {
         unlink(temp.c_str());
         if (received) ESP_LOGE(TAG, "Could not write %s", path.c_str());
@@ -767,16 +769,34 @@ static void converse(Session &session, const std::string &host)
     if (!stopping && asked) setStatus("Calibre disconnected");
 }
 
-static void sessionTask(void *)
+static void sessionTaskBody(void * a0);
+// A task, so nothing may be thrown back into FreeRTOS, nor may it return.
+static void sessionTask(void * a0) noexcept
+{
+    Memory::guarded("calibre", [&] { sessionTaskBody(a0); });
+    vTaskDelete(nullptr);   // a task may not return, even when its work threw
+}
+
+static void sessionTaskBody(void * a0)
 {
     sockaddr_in calibre;
     std::string host;
+    // Should the session throw, it ends as it would have: the socket closed, the menu told.
+    int sock = -1;
+    auto ended = Memory::onUnwind([&] {
+        sessionSocket = -1;
+        if (sock >= 0) close(sock);
+        linked = false;
+        active = false;
+        std::lock_guard<std::mutex> guard(lock);
+        statusNew = true;
+    });
     setStatus("Looking for Calibre");
     if (!discover(calibre, host)) {
         if (!stopping) setStatus("Calibre was not found: start its wireless device connection");
     }
     else {
-        int sock = socket(AF_INET, SOCK_STREAM, IPPROTO_IP);
+        sock = socket(AF_INET, SOCK_STREAM, IPPROTO_IP);
         timeval wait = {1, 0};
         setsockopt(sock, SOL_SOCKET, SO_RCVTIMEO, &wait, sizeof wait);
         int on = 1;
@@ -794,6 +814,7 @@ static void sessionTask(void *)
         else if (!stopping) setStatus("Calibre on " + host + " did not answer");
         sessionSocket = -1;
         if (sock >= 0) close(sock);
+        sock = -1;
     }
     linked = false;
     active = false;

@@ -1,3 +1,4 @@
+#include "allocation.h"
 #include <array>
 #include <cmath>
 #include <climits>
@@ -223,6 +224,7 @@ void FontHandler::readNamePictures()
 {
     namePicturesRead = true;
     FILE *f = fopen(namePicturesPath().c_str(), "rb");
+    auto unwind_f = Memory::onUnwind([&] { if (f) fclose(f); });
     if (!f) return;
     char line[512];
     if (fgets(line, sizeof line, f) && strcmp(line, NAME_PICTURES_MAGIC) == 0) {
@@ -248,7 +250,7 @@ void FontHandler::readNamePictures()
             namePictures.push_back(std::move(picture));
         }
     }
-    fclose(f);
+    Memory::released(f, fclose);
     ESP_LOGI(TAG, "Read %d font name pictures", (int)namePictures.size());
 }
 
@@ -258,6 +260,7 @@ void FontHandler::saveNamePictures()
     namePicturesChanged = false;
     std::string path = namePicturesPath(), temp = path + ".tmp";
     FILE *f = fopen(temp.c_str(), "wb");
+    auto unwind_f = Memory::onUnwind([&] { if (f) fclose(f); });
     if (!f) return;
     bool ok = fputs(NAME_PICTURES_MAGIC, f) >= 0;
     int kept = 0;
@@ -276,7 +279,7 @@ void FontHandler::saveNamePictures()
         ok = ok && fwrite(picture.levels.data(), 1, picture.levels.size(), f) == picture.levels.size();
         kept++;
     }
-    ok = fclose(f) == 0 && ok;
+    ok = Memory::released(f, fclose) == 0 && ok;
     if (ok) {
         unlink(path.c_str());
         ok = rename(temp.c_str(), path.c_str()) == 0;
@@ -963,6 +966,7 @@ void FontHandler::applyClassFiles(const char *dir, const std::vector<std::string
     for (auto &fam : families) byName[fam.fontName.empty() ? fam.name : fam.fontName] = &fam;
     for (const auto &fileName : fileNames) {
         FILE *file = fopen((std::string(dir) + "/" + fileName).c_str(), "r");
+        auto unwind_file = Memory::onUnwind([&] { if (file) fclose(file); });
         if (!file) continue;
         char line[256];
         while (fgets(line, sizeof line, file)) {
@@ -978,7 +982,7 @@ void FontHandler::applyClassFiles(const char *dir, const std::vector<std::string
                     found->second->kind = c.kind;
                 }
         }
-        fclose(file);
+        Memory::released(file, fclose);
     }
 }
 
@@ -1022,11 +1026,12 @@ static std::map<std::string, FontIndexEntry> readFontIndex()
 {
     std::map<std::string, FontIndexEntry> index;
     FILE *f = fopen(fontIndexPath().c_str(), "r");
+    auto unwind_f = Memory::onUnwind([&] { if (f) fclose(f); });
     if (!f) return index;
     std::string header = std::string(FONT_INDEX_MAGIC " ") + std::to_string(FONT_INDEX_VERSION) + "\n";
     char line[512];
     if (!fgets(line, sizeof line, f) || header != line) {
-        fclose(f);
+        Memory::released(f, fclose);
         return index;
     }
     while (fgets(line, sizeof line, f)) {
@@ -1057,7 +1062,7 @@ static std::map<std::string, FontIndexEntry> readFontIndex()
         }
         index[fields[0]] = entry;
     }
-    fclose(f);
+    Memory::released(f, fclose);
     return index;
 }
 
@@ -1065,6 +1070,7 @@ static void writeFontIndex(const std::map<std::string, FontIndexEntry> &index)
 {
     std::string path = fontIndexPath(), temp = path + ".tmp";
     FILE *f = fopen(temp.c_str(), "w");
+    auto unwind_f = Memory::onUnwind([&] { if (f) fclose(f); });
     if (!f) return;
     bool ok = fprintf(f, FONT_INDEX_MAGIC " %d\n", FONT_INDEX_VERSION) > 0;
     for (const auto &[name, entry] : index) {
@@ -1074,7 +1080,7 @@ static void writeFontIndex(const std::map<std::string, FontIndexEntry> &index)
                            entry.usable, entry.family.c_str(), entry.style.c_str(), entry.bold, entry.italic, entry.setsText,
                            entry.fontClass, strikes.c_str(), entry.kind, entry.weight) > 0;
     }
-    ok = fclose(f) == 0 && ok;
+    ok = Memory::released(f, fclose) == 0 && ok;
     if (ok) {
         unlink(path.c_str());
         ok = rename(temp.c_str(), path.c_str()) == 0;

@@ -1,3 +1,4 @@
+#include "allocation.h"
 #include "profile.h"
 #include "imageHandler.h"
 #include "device.h"
@@ -248,6 +249,7 @@ uint8_t *resample(const uint8_t *source, int sourceW, int sourceH, int targetW, 
     uint16_t *rows = (uint16_t *)heap_caps_malloc((size_t)targetW * sourceH * sizeof(uint16_t), MALLOC_CAP_8BIT);
     uint16_t *line = (uint16_t *)fastAlloc((size_t)sourceW * sizeof(uint16_t));
     uint8_t *out = (uint8_t *)heap_caps_malloc((size_t)targetW * targetH, MALLOC_CAP_8BIT);
+    auto freeBuffers = Memory::onUnwind([&] { free(rows); heap_caps_free(line); free(out); });
     bool ok = rows && line && out;
     if (ok) {
         Taps taps;
@@ -371,7 +373,14 @@ static uint8_t pngPixel(const PNGDRAW* d, const PNGContext* ctx, int x)
 
 // Each row is filtered to the output's width as it is decoded, so a large image is never
 // held at its full width; decodePNGAndScale then filters the columns.
-void pngLineCallback(PNGDRAW* pDraw)
+void pngLineCallbackBody(PNGDRAW* pDraw);
+// Called from C, so nothing may be thrown back into it.
+void pngLineCallback(PNGDRAW* pDraw) noexcept
+{
+    Memory::guarded("pngLineCallback", [&] { pngLineCallbackBody(pDraw); });
+}
+
+void pngLineCallbackBody(PNGDRAW* pDraw)
 {
     PNGContext* ctx = s_pngCtx;
     if (!ctx || !ctx->out) return;
@@ -434,7 +443,14 @@ struct JpegDecodeContext {
     int height;
 };
 
-static int jpegDrawCallback(JPEGDRAW* pDraw)
+static int jpegDrawCallbackBody(JPEGDRAW* pDraw);
+// Called from C, so nothing may be thrown back into it.
+static int jpegDrawCallback(JPEGDRAW* pDraw) noexcept
+{
+    return Memory::guarded("jpegDrawCallback", (int)(0), [&] { return jpegDrawCallbackBody(pDraw); });
+}
+
+static int jpegDrawCallbackBody(JPEGDRAW* pDraw)
 {
     if (!pDraw || !pDraw->pPixels || !pDraw->pUser || pDraw->iBpp != 8) {
         return 0; // Abort decoding
@@ -615,11 +631,12 @@ void Image::prepare()
     ImageGeometry geometry(format);
     if (basePath.empty()) {
         FILE *file = fopen(imagePath.c_str(), "rb");
+        auto unwind_file = Memory::onUnwind([&] { if (file) fclose(file); });
         if (!file) return;
         uint8_t chunk[512];
         size_t n;
         while ((n = fread(chunk, 1, sizeof chunk, file)) > 0 && geometry.feed(chunk, n)) {}
-        fclose(file);
+        Memory::released(file, fclose);
     } else {
         if (zip == nullptr) {
             zipOwned = true;
@@ -641,6 +658,16 @@ void Image::prepare()
 void Image::decodeAndScale(int targetW, int targetH)
 {
     ProfileSpan span(PROFILE_IMAGE);
+    try {
+        decodeAndScaleUnguarded(targetW, targetH);
+    } catch (const std::bad_alloc &) {
+        Memory::report(imagePath.c_str(), "out of memory; the picture is left out");
+        std::vector<uint8_t>().swap(imageData);
+    }
+}
+
+void Image::decodeAndScaleUnguarded(int targetW, int targetH)
+{
     format = detectFormat(imagePath);
     switch (format) {
         case ImageFormat::JPEG:
@@ -661,10 +688,12 @@ void Image::decodeJPEGAndScale(int targetW, int targetH)
 {
     uint8_t* data = nullptr;
     size_t size = 0;
+    auto freeData = Memory::onUnwind([&] { free(data); });
 ESP_LOGI(TAG, "timestamp 01 %d %d",1,esp_timer_get_time());
     // ---------- Load JPEG ----------
     if (basePath.empty()) {
         FILE* file = fopen(imagePath.c_str(), "rb");
+        auto unwind_file = Memory::onUnwind([&] { if (file) fclose(file); });
         if (!file) {
             ESP_LOGE(TAG, "Could not open JPEG: %s", imagePath.c_str());
             return;
@@ -676,25 +705,25 @@ ESP_LOGI(TAG, "timestamp 01 %d %d",1,esp_timer_get_time());
 
         if (size == 0 || size > static_cast<size_t>(INT_MAX)) {
             ESP_LOGE(TAG, "Invalid JPEG file size: %zu", size);
-            fclose(file);
+            Memory::released(file, fclose);
             return;
         }
 
         data = static_cast<uint8_t*>(malloc(size));
         if (!data) {
             ESP_LOGE(TAG, "JPEG malloc failed (%zu bytes)", size);
-            fclose(file);
+            Memory::released(file, fclose);
             return;
         }
 
         if (fread(data, 1, size, file) != size) {
             ESP_LOGE(TAG, "Failed to read JPEG");
-            free(data);
-            fclose(file);
+            free(data); data = nullptr;
+            Memory::released(file, fclose);
             return;
         }
 
-        fclose(file);
+        Memory::released(file, fclose);
     } else {
             if(zip==nullptr) 
             {
@@ -704,7 +733,7 @@ ESP_LOGI(TAG, "timestamp 01 %d %d",1,esp_timer_get_time());
                 data = zip->read_file_to_memory(imagePath.c_str(), &size);
                 if (!data || size == 0 || size > static_cast<size_t>(INT_MAX)) {
                     ESP_LOGE(TAG, "JPEG read from zip failed or invalid size");
-                    free(data);
+                    free(data); data = nullptr;
                     return;
                 }
     }
@@ -716,7 +745,7 @@ ESP_LOGI(TAG, "timestamp 02 %d %d",1,esp_timer_get_time());
             static_cast<int>(size),
             jpegDrawCallback)) {
         ESP_LOGE(TAG, "JPEGDEC open failed: %d", jpeg.getLastError());
-        free(data);
+        free(data); data = nullptr;
         return;
     }
     const bool progressive = jpeg.getJPEGType() == JPEG_MODE_PROGRESSIVE;
@@ -727,13 +756,13 @@ ESP_LOGI(TAG, "timestamp 02 %d %d",1,esp_timer_get_time());
         // may not fit: then the first scan, scaled up, is drawn rather than nothing.
         jpeg.close();
         if (decodeWithStb(data, size, targetW, targetH)) {
-            free(data);
+            free(data); data = nullptr;
             return;
         }
         ESP_LOGW(TAG, "Drawing the progressive JPEG's first scan instead");
         if (!jpeg.openRAM(data, static_cast<int>(size), jpegDrawCallback)) {
             ESP_LOGE(TAG, "JPEGDEC open failed: %d", jpeg.getLastError());
-            free(data);
+            free(data); data = nullptr;
             return;
         }
     }
@@ -775,7 +804,7 @@ ESP_LOGI(TAG, "timestamp 03 %d %d",1,esp_timer_get_time());
         static_cast<size_t>(outW) * outH > 4'000'000) {
         ESP_LOGE(TAG, "Invalid JPEG decode size %dx%d", outW, outH);
         jpeg.close();
-        free(data);
+        free(data); data = nullptr;
         return;
     }
 ESP_LOGI(TAG, "timestamp 05 %d %d",1,esp_timer_get_time());
@@ -783,7 +812,7 @@ ESP_LOGI(TAG, "timestamp 05 %d %d",1,esp_timer_get_time());
     if (!fits((size_t)outW * outH)) {
         ESP_LOGE(TAG, "JPEG of %dx%d left out: %dx%d does not fit in memory", srcW, srcH, outW, outH);
         jpeg.close();
-        free(data);
+        free(data); data = nullptr;
         return;
     }
     std::vector<uint8_t> decodeBuffer(outW * outH);
@@ -804,7 +833,7 @@ ESP_LOGI(TAG, "timestamp 06 %d %d",1,esp_timer_get_time());
     const int error = jpeg.getLastError();
 ESP_LOGI(TAG, "timestamp 07 %d %d",1,esp_timer_get_time());
     jpeg.close();
-    free(data);
+    free(data); data = nullptr;
 
     if (!result) {
         ESP_LOGE(TAG, "JPEG decode failed: %d", error);
@@ -941,12 +970,14 @@ bool Image::decodeWithStb(const uint8_t *data, size_t size, int targetW, int tar
         ESP_LOGE(TAG, "JPEG decode failed: %s", stbi_failure_reason());
         return false;
     }
+    uint8_t *scaled = nullptr;
+    auto freeImages = Memory::onUnwind([&] { stbi_image_free(pixels); pixels = nullptr; free(scaled); scaled = nullptr; });
     // stb_image holds the whole image, so resize it from there in one step.
-    uint8_t *scaled = (width == targetW && height == targetH) ? nullptr
-                      : resample(pixels, width, height, targetW, targetH);
+    scaled = (width == targetW && height == targetH) ? nullptr
+             : resample(pixels, width, height, targetW, targetH);
     if (scaled) {
         imageData.assign(scaled, scaled + (size_t)targetW * targetH);
-        free(scaled);
+        free(scaled); scaled = nullptr;
         imageWidth = targetW;
         imageHeight = targetH;
     } else {
@@ -955,7 +986,7 @@ bool Image::decodeWithStb(const uint8_t *data, size_t size, int targetW, int tar
         imageHeight = height;
         if (width != targetW || height != targetH) ESP_LOGE(TAG, "stb_image: resize to %dx%d failed", targetW, targetH);
     }
-    stbi_image_free(pixels);
+    stbi_image_free(pixels); pixels = nullptr;
     ESP_LOGI(TAG, "JPEG decoded by stb_image %dx%d", width, height);
     return true;
 }
@@ -964,10 +995,15 @@ void Image::decodePNGAndScale(int targetW, int targetH)
 {
     char* data = nullptr;
     size_t size = 0;
+    uint16_t *out = nullptr;
+    stbi_uc *pixels = nullptr;
+    uint8_t *scaled = nullptr;
+    auto freeAll = Memory::onUnwind([&] { free(data); free(out); stbi_image_free(pixels); free(scaled); s_pngCtx = nullptr; });
 
     // --- Load PNG ---
     if (basePath.empty()) {
         FILE* f = fopen(imagePath.c_str(), "rb");
+        auto unwind_f = Memory::onUnwind([&] { if (f) fclose(f); });
         if (!f) {
             ESP_LOGE(TAG, "Could not open PNG");
             return;
@@ -980,12 +1016,12 @@ void Image::decodePNGAndScale(int targetW, int targetH)
         data = (char*)malloc(size);
         if (!data) {
             ESP_LOGE(TAG, "PNG malloc failed");
-            fclose(f);
+            Memory::released(f, fclose);
             return;
         }
 
         fread(data, 1, size, f);
-        fclose(f);
+        Memory::released(f, fclose);
     } else {
             if(zip==nullptr) 
             {
@@ -1005,15 +1041,15 @@ void Image::decodePNGAndScale(int targetW, int targetH)
     // as the rows PNGdec decodes are, then resized as a whole.
     if (size > 28 && (uint8_t)data[28] == 1) {
         int width, height, channels;
-        stbi_uc *pixels = stbi_load_from_memory((const stbi_uc *)data, (int)size, &width, &height, &channels, 2);
-        free(data);
+        pixels = stbi_load_from_memory((const stbi_uc *)data, (int)size, &width, &height, &channels, 2);
+        free(data); data = nullptr;
         if (!pixels) {
             ESP_LOGE(TAG, "Interlaced PNG decode failed: %s", stbi_failure_reason());
             return;
         }
         if (!fits((size_t)width * height)) {
             ESP_LOGE(TAG, "Interlaced PNG of %dx%d left out: it does not fit in memory", width, height);
-            stbi_image_free(pixels);
+            stbi_image_free(pixels); pixels = nullptr;
             return;
         }
         std::vector<uint8_t> gray((size_t)width * height);
@@ -1021,12 +1057,12 @@ void Image::decodePNGAndScale(int targetW, int targetH)
             unsigned v = pixels[2 * i], a = pixels[2 * i + 1];
             gray[i] = (v * a + 255 * (255 - a) + 127) / 255;
         }
-        stbi_image_free(pixels);
-        uint8_t *scaled = (width == targetW && height == targetH) ? nullptr
-                          : resample(gray.data(), width, height, targetW, targetH);
+        stbi_image_free(pixels); pixels = nullptr;
+        scaled = (width == targetW && height == targetH) ? nullptr
+                 : resample(gray.data(), width, height, targetW, targetH);
         if (scaled) {
             imageData.assign(scaled, scaled + (size_t)targetW * targetH);
-            free(scaled);
+            free(scaled); scaled = nullptr;
             imageWidth = targetW;
             imageHeight = targetH;
         } else {
@@ -1040,10 +1076,10 @@ void Image::decodePNGAndScale(int targetW, int targetH)
 
     // --- Output buffer: the rows at the target width, in linear light ---
     size_t outSize = (size_t)targetW * imageHeight; // temporary: original height
-    uint16_t* out = (uint16_t*)heap_caps_malloc(outSize * sizeof(uint16_t), MALLOC_CAP_8BIT);
+    out = (uint16_t*)heap_caps_malloc(outSize * sizeof(uint16_t), MALLOC_CAP_8BIT);
     if (!out) {
         ESP_LOGE(TAG, "PNG output alloc failed");
-        free(data);
+        free(data); data = nullptr;
         return;
     }
 
@@ -1052,8 +1088,8 @@ void Image::decodePNGAndScale(int targetW, int targetH)
     std::unique_ptr<PNG> decoder(new (std::nothrow) PNG);
     if (!decoder) {
         ESP_LOGE(TAG, "PNG decoder alloc failed");
-        free(data);
-        free(out);
+        free(data); data = nullptr;
+        free(out); out = nullptr;
         return;
     }
     PNG &png = *decoder;
@@ -1090,8 +1126,8 @@ void Image::decodePNGAndScale(int targetW, int targetH)
     if (rc != PNG_SUCCESS) {
         ESP_LOGE(TAG, "PNG open failed: %d", rc);
         s_pngCtx = nullptr;
-        free(data);
-        free(out);
+        free(data); data = nullptr;
+        free(out); out = nullptr;
         return;
     }
     ctx.hasAlpha = png.hasAlpha();
@@ -1101,17 +1137,17 @@ void Image::decodePNGAndScale(int targetW, int targetH)
     png.close();
 
     s_pngCtx = nullptr;
-    free(data);
+    free(data); data = nullptr;
 
     // --- The columns filtered to the target height, into imageData ---
     imageData.resize((size_t)targetW * targetH);
     if (!filterColumns(out, targetW, ctx.outH, imageData.data(), targetH)) {
         ESP_LOGE(TAG, "PNG column filter alloc failed");
         imageData.clear();
-        free(out);
+        free(out); out = nullptr;
         return;
     }
-    free(out);
+    free(out); out = nullptr;
     imageWidth  = targetW;
     imageHeight = targetH;
 
@@ -1160,6 +1196,16 @@ void Image::scaleImage(int targetW, int targetH) {
 // Decode the image to fit a width by height page, keeping its proportions, and center it
 // on the page in the average gray of its edges.
 void Image::decodeToPage(int width, int height)
+{
+    try {
+        decodeToPageUnguarded(width, height);
+    } catch (const std::bad_alloc &) {
+        Memory::report(imagePath.c_str(), "out of memory; the picture is left out");
+        std::vector<uint8_t>().swap(imageData);
+    }
+}
+
+void Image::decodeToPageUnguarded(int width, int height)
 {
     prepare();
     if (imageWidth <= 0 || imageHeight <= 0) return;
@@ -1334,6 +1380,7 @@ std::string ditheredKey(const std::string &book, const std::string &picture, int
 
 bool Image::takeDithered(int width, int height, bool page)
 {
+    Memory::Busy changing;   // the cache is not freed underneath a lookup
     std::string key = ditheredKey(basePath, imagePath, width, height, page);
     for (auto &picture : ditheredPictures)
         if (picture.key == key) {
@@ -1350,6 +1397,7 @@ bool Image::takeDithered(int width, int height, bool page)
 
 void Image::keepDithered(int width, int height, bool page)
 {
+    Memory::Busy changing;   // nor underneath an addition
     size_t bytes = imageData.size();
     if (!bytes || bytes > DITHERED_BYTES) return;
     size_t held = 0;
@@ -1370,9 +1418,11 @@ void Image::keepDithered(int width, int height, bool page)
     ditheredPictures.push_back({ditheredKey(basePath, imagePath, width, height, page), imageData, imageWidth, imageHeight, ++ditheredUse});
 }
 
-void Image::forgetDithered()
+bool Image::forgetDithered()
 {
+    bool held = !ditheredPictures.empty();
     std::vector<DitheredPicture>().swap(ditheredPictures);
+    return held;
 }
 
 Image::~Image()

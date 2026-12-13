@@ -1,3 +1,4 @@
+#include "allocation.h"
 #include <cmath>
 #include "nvs_flash.h"
 #include "nvs.h"
@@ -200,6 +201,7 @@ void Device::loadSettings() {
     if (nvs_get_blob(nvs, "settings", buffer.data(), &len) == ESP_OK) {
         ESP_LOGI("Device", "Loaded settings JSON: %s", buffer.data());
         cJSON *root = cJSON_Parse(buffer.data());
+        auto unwind_root = Memory::onUnwind([&] { if (root) cJSON_Delete(root); });
         if (root) {
             cJSON *j;
 
@@ -320,7 +322,7 @@ void Device::loadSettings() {
                     *setting.value = j->valueint;
             }
 
-            cJSON_Delete(root);
+            Memory::released(root, cJSON_Delete);
         } else {
             ESP_LOGW("Device", "Failed to parse settings JSON, using defaults");
         }
@@ -475,7 +477,15 @@ static void armButtons()
     }
 }
 
-static void inputTaskMain(void *)
+static void inputTaskMainBody(void * a0);
+// A task, so nothing may be thrown back into FreeRTOS, nor may it return.
+static void inputTaskMain(void * a0) noexcept
+{
+    Memory::guarded("input", [&] { inputTaskMainBody(a0); });
+    vTaskDelete(nullptr);   // a task may not return, even when its work threw
+}
+
+static void inputTaskMainBody(void * a0)
 {
     Device &device = Device::getInstance();
     // Awake while a change settles: light sleep would stop the debouncing delays.
@@ -996,6 +1006,7 @@ void Device::loadAppState() {
     std::vector<char> buffer(len + 1, 0);
     if (nvs_get_blob(nvs, "app_state", buffer.data(), &len) == ESP_OK) {
         cJSON *root = cJSON_Parse(buffer.data());
+        auto unwind_root = Memory::onUnwind([&] { if (root) cJSON_Delete(root); });
         if (root) {
             cJSON *jpath = cJSON_GetObjectItem(root, "activeBookPath");
             cJSON *jstate = cJSON_GetObjectItem(root, "state");
@@ -1016,7 +1027,7 @@ void Device::loadAppState() {
                 Device::getInstance().recentBookPath = jrecent->valuestring;  
             }
 
-            cJSON_Delete(root);
+            Memory::released(root, cJSON_Delete);
         }
     }
 

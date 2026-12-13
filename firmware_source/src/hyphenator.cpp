@@ -20,6 +20,7 @@
  * DEALINGS IN THE SOFTWARE.
  */
 
+#include "allocation.h"
 #include "hyphenator.h"
 #include <stdio.h>
 #include <string.h>
@@ -70,11 +71,12 @@ static void readCardIndex()
     if (cardIndexRead) return;
     cardIndexRead = true;
     FILE *f = fopen((std::string(FOLDER) + "/index.txt").c_str(), "r");
+    auto unwind_f = Memory::onUnwind([&] { if (f) fclose(f); });
     if (!f) return;
     char line[128], tag[64], file[64];
     while (fgets(line, sizeof line, f))
         if (sscanf(line, "%63s %63s", tag, file) == 2) cardIndex[tag] = file;
-    fclose(f);
+    Memory::released(f, fclose);
 }
 
 // A .hyph file being read, from the card a few KB at a time or from flash, so the patterns go

@@ -1,3 +1,4 @@
+#include "allocation.h"
 #include <sys/types.h>
 #include <sys/stat.h>
 #include <unistd.h>
@@ -14,6 +15,7 @@
 char* readTxtFile(const char* path, size_t& fileSize)
 {
     FILE* file = fopen(path, "rb");
+    auto unwind_file = Memory::onUnwind([&] { if (file) fclose(file); });
     if (file == nullptr)
         return nullptr;
 
@@ -21,14 +23,14 @@ char* readTxtFile(const char* path, size_t& fileSize)
     long size = ftell(file);
 
     if (size < 0 || fseek(file, 0, SEEK_SET) != 0) {
-        fclose(file);
+        Memory::released(file, fclose);
         return nullptr;
     }
 
     char* content = new char[size + 1];
 
     size_t bytesRead = fread(content, 1, size, file);
-    fclose(file);
+    Memory::released(file, fclose);
 
     if (bytesRead != static_cast<size_t>(size)) {
         delete[] content;
