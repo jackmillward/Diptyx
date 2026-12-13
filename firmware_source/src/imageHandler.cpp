@@ -244,13 +244,22 @@ bool filterColumns(const uint16_t *rows, int width, int sourceH, uint8_t *target
     return true;
 }
 
-// Resize a whole gray image; null when the result cannot be allocated.
+// Resize a whole gray image; null when the result cannot be allocated, even once the caches
+// have given way (malloc frees none itself, as new does).
 uint8_t *resample(const uint8_t *source, int sourceW, int sourceH, int targetW, int targetH)
 {
-    uint16_t *rows = (uint16_t *)heap_caps_malloc((size_t)targetW * sourceH * sizeof(uint16_t), MALLOC_CAP_8BIT);
-    uint16_t *line = (uint16_t *)fastAlloc((size_t)sourceW * sizeof(uint16_t));
-    uint8_t *out = (uint8_t *)heap_caps_malloc((size_t)targetW * targetH, MALLOC_CAP_8BIT);
+    uint16_t *rows = nullptr, *line = nullptr;
+    uint8_t *out = nullptr;
     auto freeBuffers = Memory::onUnwind([&] { free(rows); heap_caps_free(line); free(out); });
+    for (int attempt = 0; attempt < 2; attempt++) {
+        rows = (uint16_t *)heap_caps_malloc((size_t)targetW * sourceH * sizeof(uint16_t), MALLOC_CAP_8BIT);
+        line = (uint16_t *)fastAlloc((size_t)sourceW * sizeof(uint16_t));
+        out = (uint8_t *)heap_caps_malloc((size_t)targetW * targetH, MALLOC_CAP_8BIT);
+        if (rows && line && out) break;
+        free(rows); heap_caps_free(line); free(out);
+        rows = line = nullptr; out = nullptr;
+        if (attempt || !Memory::release()) break;
+    }
     bool ok = rows && line && out;
     if (ok) {
         Taps taps;
@@ -942,11 +951,15 @@ bool Image::decodeWithStb(const uint8_t *data, size_t size, int targetW, int tar
         free(scaled); scaled = nullptr;
         imageWidth = targetW;
         imageHeight = targetH;
-    } else {
+    } else if (width == targetW && height == targetH) {
         imageData.assign(pixels, pixels + (size_t)width * height);
         imageWidth = width;
         imageHeight = height;
-        if (width != targetW || height != targetH) ESP_LOGE(TAG, "stb_image: resize to %dx%d failed", targetW, targetH);
+    } else {
+        // Left out rather than drawn at the wrong size.
+        ESP_LOGE(TAG, "stb_image: resize to %dx%d failed, leaving the picture out", targetW, targetH);
+        std::vector<uint8_t>().swap(imageData);
+        imageWidth = imageHeight = 0;
     }
     stbi_image_free(pixels); pixels = nullptr;
     ESP_LOGI(TAG, "JPEG decoded by stb_image %dx%d", width, height);
@@ -1009,10 +1022,14 @@ void Image::decodePNGAndScale(int targetW, int targetH)
             free(scaled); scaled = nullptr;
             imageWidth = targetW;
             imageHeight = targetH;
-        } else {
+        } else if (width == targetW && height == targetH) {
             imageData.swap(gray);
             imageWidth = width;
             imageHeight = height;
+        } else {
+            ESP_LOGE(TAG, "PNG: resize to %dx%d failed, leaving the picture out", targetW, targetH);
+            std::vector<uint8_t>().swap(imageData);
+            imageWidth = imageHeight = 0;
         }
         ESP_LOGI(TAG, "Interlaced PNG decoded by stb_image %dx%d", width, height);
         return;
@@ -1123,9 +1140,13 @@ void Image::scaleImage(int targetW, int targetH) {
         return;
     }
 
+    // Failing, leave the picture out: drawn at the size it was decoded at, a cover decoded at
+    // half size filled the page with its top left quarter.
     uint8_t* dst = resample(imageData.data(), imageWidth, imageHeight, targetW, targetH);
     if (!dst) {
-        ESP_LOGE(TAG, "scaleImage: malloc failed (%dx%d)", targetW, targetH);
+        ESP_LOGE(TAG, "scaleImage: malloc failed (%dx%d), leaving the picture out", targetW, targetH);
+        std::vector<uint8_t>().swap(imageData);
+        imageWidth = imageHeight = 0;
         return;
     }
 
