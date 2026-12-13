@@ -619,7 +619,11 @@ static void handle(In &in, Out &o, uint8_t type, uint16_t tag)
         f.isDir = true;
         f.owner = uid;
         f.group = gid;
-        fids[id] = f;
+        // The table changes only once the fid is whole, by moves that allocate nothing but
+        // the map's node, which emplace allocates before inserting: a failure leaves no fid
+        // half made under a number the client will use again.
+        fids.erase(id);
+        fids.emplace(id, std::move(f));
         struct stat st;
         describe(ROOT, st);
         readAname(aname);
@@ -659,8 +663,11 @@ static void handle(In &in, Out &o, uint8_t type, uint16_t tag)
             nf.isDir = isDir;
             nf.owner = f->owner;
             nf.group = f->group;
-            if (newid == id) release(*f);
-            fids[newid] = nf;
+            if (newid == id) {
+                release(*f);
+                *f = std::move(nf);
+            }
+            else fids.emplace(newid, std::move(nf));   // as Tattach does
         }
         begin(o, type + 1, tag);
         o.u16(qids.size());
@@ -888,11 +895,16 @@ static void handle(In &in, Out &o, uint8_t type, uint16_t tag)
         uint32_t id = in.u32();
         Fid *f = fidOf(id);
         if (!f) return fail(L_EBADF);
-        std::string path = f->path;
-        bool isDir = f->isDir;
-        uint32_t late = f->lateError;
-        release(*f);
+        // The client forgets the fid whatever the answer, and uses its number again, so it is
+        // taken out of the table before anything that could fail (moving it allocates
+        // nothing): a clunk that ran out of memory left it behind, and every later walk to
+        // that number was refused as in use.
+        Fid gone = std::move(*f);
         fids.erase(id);
+        const std::string &path = gone.path;
+        bool isDir = gone.isDir;
+        uint32_t late = gone.lateError;
+        release(gone);
         if (late) return fail(late);
         if (type == Tremove) {
             if (path == ROOT) return fail(L_EACCES);
