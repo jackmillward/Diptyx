@@ -1,4 +1,5 @@
 #include "allocation.h"
+#include "byteSource.h"
 #include "profile.h"
 #include "imageHandler.h"
 #include "device.h"
@@ -686,83 +687,47 @@ void Image::decodeAndScaleUnguarded(int targetW, int targetH)
 
 void Image::decodeJPEGAndScale(int targetW, int targetH)
 {
-    uint8_t* data = nullptr;
-    size_t size = 0;
-    auto freeData = Memory::onUnwind([&] { free(data); });
-ESP_LOGI(TAG, "timestamp 01 %d %d",1,esp_timer_get_time());
-    // ---------- Load JPEG ----------
-    if (basePath.empty()) {
-        FILE* file = fopen(imagePath.c_str(), "rb");
-        auto unwind_file = Memory::onUnwind([&] { if (file) fclose(file); });
-        if (!file) {
-            ESP_LOGE(TAG, "Could not open JPEG: %s", imagePath.c_str());
-            return;
-        }
-
-        fseek(file, 0, SEEK_END);
-        size = ftell(file);
-        fseek(file, 0, SEEK_SET);
-
-        if (size == 0 || size > static_cast<size_t>(INT_MAX)) {
-            ESP_LOGE(TAG, "Invalid JPEG file size: %zu", size);
-            Memory::released(file, fclose);
-            return;
-        }
-
-        data = static_cast<uint8_t*>(malloc(size));
-        if (!data) {
-            ESP_LOGE(TAG, "JPEG malloc failed (%zu bytes)", size);
-            Memory::released(file, fclose);
-            return;
-        }
-
-        if (fread(data, 1, size, file) != size) {
-            ESP_LOGE(TAG, "Failed to read JPEG");
-            free(data); data = nullptr;
-            Memory::released(file, fclose);
-            return;
-        }
-
-        Memory::released(file, fclose);
-    } else {
-            if(zip==nullptr) 
-            {
-                zipOwned = true;
-                zip = new ZipFile(basePath.c_str());
-            }
-                data = zip->read_file_to_memory(imagePath.c_str(), &size);
-                if (!data || size == 0 || size > static_cast<size_t>(INT_MAX)) {
-                    ESP_LOGE(TAG, "JPEG read from zip failed or invalid size");
-                    free(data); data = nullptr;
-                    return;
-                }
+    // ---------- Open the JPEG, read in pieces as it decodes ----------
+    std::unique_ptr<ByteSource> source;
+    if (!basePath.empty() && zip == nullptr) {
+        zipOwned = true;
+        zip = new ZipFile(basePath.c_str());
     }
-ESP_LOGI(TAG, "timestamp 02 %d %d",1,esp_timer_get_time());
-    // ---------- Open JPEG ----------
+    source = ByteSource::open(basePath.empty() ? nullptr : zip, imagePath);
+    if (!source || source->size() == 0 || source->size() > static_cast<size_t>(INT_MAX)) {
+        ESP_LOGE(TAG, "Could not open JPEG: %s", imagePath.c_str());
+        return;
+    }
+    const size_t size = source->size();
     JPEGDEC jpeg;
-
-    if (!jpeg.openRAM(data,
-            static_cast<int>(size),
-            jpegDrawCallback)) {
+    auto openJpeg = [&] {
+        return source->seek(0) &&
+               jpeg.open(reinterpret_cast<const char *>(source.get()), ByteSource::decoderOpen, ByteSource::decoderClose,
+                         ByteSource::decoderRead<JPEGFILE>, ByteSource::decoderSeek<JPEGFILE>, jpegDrawCallback);
+    };
+    if (!openJpeg()) {
         ESP_LOGE(TAG, "JPEGDEC open failed: %d", jpeg.getLastError());
-        free(data); data = nullptr;
         return;
     }
     const bool progressive = jpeg.getJPEGType() == JPEG_MODE_PROGRESSIVE;
     if (progressive) {
         // JPEGDEC draws only the first scan of a progressive JPEG, at an eighth of its
-        // size, so decode the whole image with stb_image instead. That holds every
-        // component's coefficients at once, about 12 bytes a pixel, so a large picture
-        // may not fit: then the first scan, scaled up, is drawn rather than nothing.
+        // size, so decode the whole image with stb_image instead, from the whole file. That
+        // holds every component's coefficients at once, about 12 bytes a pixel, so a large
+        // picture may not fit: then the first scan, scaled up, is drawn rather than nothing.
         jpeg.close();
-        if (decodeWithStb(data, size, targetW, targetH)) {
+        bool drawn = false;
+        if (fits(size)) {
+            uint8_t *data = (uint8_t *)malloc(size);
+            auto freeData = Memory::onUnwind([&] { free(data); });
+            if (data && source->seek(0) && source->read(data, size) == size)
+                drawn = decodeWithStb(data, size, targetW, targetH);
             free(data); data = nullptr;
-            return;
         }
+        if (drawn) return;
         ESP_LOGW(TAG, "Drawing the progressive JPEG's first scan instead");
-        if (!jpeg.openRAM(data, static_cast<int>(size), jpegDrawCallback)) {
+        if (!openJpeg()) {
             ESP_LOGE(TAG, "JPEGDEC open failed: %d", jpeg.getLastError());
-            free(data); data = nullptr;
             return;
         }
     }
@@ -804,16 +769,14 @@ ESP_LOGI(TAG, "timestamp 03 %d %d",1,esp_timer_get_time());
         static_cast<size_t>(outW) * outH > 4'000'000) {
         ESP_LOGE(TAG, "Invalid JPEG decode size %dx%d", outW, outH);
         jpeg.close();
-        free(data); data = nullptr;
-        return;
+            return;
     }
 ESP_LOGI(TAG, "timestamp 05 %d %d",1,esp_timer_get_time());
     // ---------- Allocate output ----------
     if (!fits((size_t)outW * outH)) {
         ESP_LOGE(TAG, "JPEG of %dx%d left out: %dx%d does not fit in memory", srcW, srcH, outW, outH);
         jpeg.close();
-        free(data); data = nullptr;
-        return;
+            return;
     }
     std::vector<uint8_t> decodeBuffer(outW * outH);
 
@@ -833,7 +796,6 @@ ESP_LOGI(TAG, "timestamp 06 %d %d",1,esp_timer_get_time());
     const int error = jpeg.getLastError();
 ESP_LOGI(TAG, "timestamp 07 %d %d",1,esp_timer_get_time());
     jpeg.close();
-    free(data); data = nullptr;
 
     if (!result) {
         ESP_LOGE(TAG, "JPEG decode failed: %d", error);
@@ -993,54 +955,36 @@ bool Image::decodeWithStb(const uint8_t *data, size_t size, int targetW, int tar
 
 void Image::decodePNGAndScale(int targetW, int targetH)
 {
-    char* data = nullptr;
-    size_t size = 0;
     uint16_t *out = nullptr;
     stbi_uc *pixels = nullptr;
     uint8_t *scaled = nullptr;
+    char *data = nullptr;   // the whole file, for stb_image's interlaced path alone
     auto freeAll = Memory::onUnwind([&] { free(data); free(out); stbi_image_free(pixels); free(scaled); s_pngCtx = nullptr; });
 
-    // --- Load PNG ---
-    if (basePath.empty()) {
-        FILE* f = fopen(imagePath.c_str(), "rb");
-        auto unwind_f = Memory::onUnwind([&] { if (f) fclose(f); });
-        if (!f) {
-            ESP_LOGE(TAG, "Could not open PNG");
-            return;
-        }
-
-        fseek(f, 0, SEEK_END);
-        size = ftell(f);
-        fseek(f, 0, SEEK_SET);
-
-        data = (char*)malloc(size);
-        if (!data) {
-            ESP_LOGE(TAG, "PNG malloc failed");
-            Memory::released(f, fclose);
-            return;
-        }
-
-        fread(data, 1, size, f);
-        Memory::released(f, fclose);
-    } else {
-            if(zip==nullptr) 
-            {
-                zipOwned = true;
-                zip = new ZipFile(basePath.c_str());
-            }
-                data = (char*)zip->read_file_to_memory(imagePath.c_str(), &size);
-                if (!data) {
-                    ESP_LOGE(TAG, "PNG read from zip failed");
-                    return;
-                }
-
+    // --- Open the PNG, read in pieces as it decodes ---
+    if (!basePath.empty() && zip == nullptr) {
+        zipOwned = true;
+        zip = new ZipFile(basePath.c_str());
     }
+    std::unique_ptr<ByteSource> source = ByteSource::open(basePath.empty() ? nullptr : zip, imagePath);
+    if (!source || source->size() == 0 || source->size() > static_cast<size_t>(INT_MAX)) {
+        ESP_LOGE(TAG, "Could not open PNG: %s", imagePath.c_str());
+        return;
+    }
+    size_t size = source->size();
+    uint8_t header[29] = {};
+    bool interlaced = source->read(header, sizeof header) == sizeof header && header[28] == 1;
 
     // PNGdec does not decode Adam7 interlaced PNGs (the interlace method, the last byte of
     // IHDR, at offset 28, is 1), so stb_image does: gray and alpha, composited over white
     // as the rows PNGdec decodes are, then resized as a whole.
-    if (size > 28 && (uint8_t)data[28] == 1) {
+    if (interlaced) {
         int width, height, channels;
+        if (!fits(size) || !(data = (char *)malloc(size)) || !source->seek(0) || source->read((uint8_t *)data, size) != size) {
+            ESP_LOGE(TAG, "Interlaced PNG of %u bytes left out: it does not fit in memory", (unsigned)size);
+            free(data); data = nullptr;
+            return;
+        }
         pixels = stbi_load_from_memory((const stbi_uc *)data, (int)size, &width, &height, &channels, 2);
         free(data); data = nullptr;
         if (!pixels) {
@@ -1122,7 +1066,10 @@ void Image::decodePNGAndScale(int targetW, int targetH)
 
     s_pngCtx = &ctx;
 
-    int rc = png.openRAM((uint8_t*)data, (int)size, pngLineCallback);
+    int rc = source->seek(0)
+             ? png.open(reinterpret_cast<const char *>(source.get()), ByteSource::decoderOpen, ByteSource::decoderClose,
+                        ByteSource::decoderRead<PNGFILE>, ByteSource::decoderSeek<PNGFILE>, pngLineCallback)
+             : PNG_INVALID_FILE;
     if (rc != PNG_SUCCESS) {
         ESP_LOGE(TAG, "PNG open failed: %d", rc);
         s_pngCtx = nullptr;

@@ -1,3 +1,4 @@
+#include "byteSource.h"
 #include "allocation.h"
 #include "profile.h"
 
@@ -242,4 +243,62 @@ bool ZipFile::extract_to(const char *filename, const std::function<bool(size_t, 
     return Memory::guarded("zip", (size_t)0, [&] { return write(offset, static_cast<const uint8_t *>(data), n) ? n : (size_t)0; });
   };
   return mz_zip_reader_extract_to_callback(&m_zip_archive, index, callback, (void *)&write, 0);
+}
+
+// A file of the zip, inflated as it is read by miniz's extraction iterator: about 40 KB of
+// inflate state and window, and miniz's read buffer, whatever the file's size. Seeking back
+// starts the inflation again from the file's beginning.
+class ZipSource : public ByteSource {
+public:
+  ZipSource(mz_zip_archive *archive, mz_uint32 index, size_t size) : archive(archive), index(index)
+  {
+    length = size;
+  }
+  ~ZipSource() override { if (iter) mz_zip_reader_extract_iter_free(iter); }
+  bool start()
+  {
+    if (iter) mz_zip_reader_extract_iter_free(iter);
+    iter = mz_zip_reader_extract_iter_new(archive, index, 0);
+    position = 0;
+    return iter != nullptr;
+  }
+  size_t read(uint8_t *buffer, size_t n) override
+  {
+    // miniz may hand back less than asked before the end; the decoders take a short read
+    // as the end, so read until n or the end.
+    size_t got = 0;
+    while (iter && got < n && position < length) {
+      size_t piece = mz_zip_reader_extract_iter_read(iter, buffer + got, n - got);
+      if (!piece) break;
+      got += piece;
+      position += piece;
+    }
+    return got;
+  }
+  bool seek(size_t to) override
+  {
+    if (to > length) return false;
+    if (to < position && !start()) return false;
+    uint8_t skip[512];
+    while (position < to) {
+      size_t n = to - position < sizeof skip ? to - position : sizeof skip;
+      if (read(skip, n) != n) return false;
+    }
+    return true;
+  }
+private:
+  mz_zip_archive *archive;
+  mz_uint32 index;
+  mz_zip_reader_extract_iter_state *iter = nullptr;
+};
+
+std::unique_ptr<ByteSource> ZipFile::open_stream(const char *filename)
+{
+  mz_uint32 index;
+  mz_zip_archive_file_stat stat;
+  if (!locate(m_zip_archive, filename, index) || !mz_zip_reader_file_stat(&m_zip_archive, index, &stat))
+    return nullptr;
+  std::unique_ptr<ZipSource> source(new ZipSource(&m_zip_archive, index, (size_t)stat.m_uncomp_size));
+  if (!source->start()) return nullptr;
+  return source;
 }
