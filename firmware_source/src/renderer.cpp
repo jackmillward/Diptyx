@@ -515,6 +515,15 @@ void Renderer::renderChecker(void)
 }
 
 
+// How far right a synthesized italic moves the row k rows above the baseline: a slope of
+// one in four (14 degrees, near FreeType's 12), about the baseline as type is slanted, so a
+// word's foot stays where its advances put it. Slanting about the middle of a tall line box
+// moved the whole word left of its place, over the space before it.
+static int syntheticSlant(int k)
+{
+    return k >= 0 ? k / 4 : -((3 - k) / 4);
+}
+
 int Renderer::drawCharacter(int x, int y, int UTF8Index, bool bold,bool italics, int size,bool color, bool uniFont)
 {
     if(uniFont) // interface text: from Vera Sans or the icon font, at the size's real pixel size
@@ -575,11 +584,10 @@ int Renderer::drawCharacter(int x, int y, int UTF8Index, bool bold,bool italics,
         OutlineFont &face = fontHandler.bookFace(bold, italics, size, realBold, realItalic, scale);
         const OutlineFont::Glyph &glyph = face.glyph(UTF8Index);
         int descent = -face.descender;
-        int height = face.ascender + descent;
         for(int r=0;r<glyph.rows;r++)
         {
             int j = descent + glyph.top - 1 - r;
-            int italicsOffset = (italics && !realItalic) ? (j-height/2)/2 : 0;
+            int italicsOffset = (italics && !realItalic) ? syntheticSlant(j - descent) : 0;
             for(int c=0;c<glyph.width;c++)
             {
                 if(glyph.pixel(r,c)) drawRectangle(x+(glyph.left+c+italicsOffset)*scale,y+j*scale,scale,scale,color);
@@ -590,7 +598,7 @@ int Renderer::drawCharacter(int x, int y, int UTF8Index, bool bold,bool italics,
             for(int r=0;r<glyph.rows;r++)
             {
                 int j = descent + glyph.top - 1 - r;
-                int italicsOffset = (italics && !realItalic) ? (j-height/2)/2 : 0;
+                int italicsOffset = (italics && !realItalic) ? syntheticSlant(j - descent) : 0;
                 for(int c=0;c<glyph.width;c++)
                     if(glyph.pixel(r,c)) drawRectangle(x+(glyph.left+c+italicsOffset+1)*scale,y+j*scale,scale,scale,color);
             }
@@ -629,12 +637,11 @@ int Renderer::drawTextCharacter(int x, int baseline, int index, const FontHandle
     // Text in gray, but a bitmap strike scaled up, drawn in whole pixels of its own.
     bool gray = scale == 1;
     const OutlineFont::Glyph &glyph = face.glyph(index, gray);
-    int height = face.ascender - face.descender;
     bool overstrike = style.bold && !realBold;
     for (int r = 0; r < glyph.rows; r++)
     {
         int k = glyph.top - 1 - r; // row above the baseline
-        int slant = (style.italic && !realItalic) ? (k - face.descender - height / 2) / 2 : 0;
+        int slant = (style.italic && !realItalic) ? syntheticSlant(k) : 0;
         if (glyph.depth == 2)
         {
             // As inkLevel for each pixel, with the row's bit worked out once: a row of the
