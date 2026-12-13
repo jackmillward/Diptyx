@@ -929,7 +929,12 @@ void MenuHandler::openBook(Book *book)
     Device::getInstance().notificationHandler->drawBookOpeningNotification(book->title, paginate);
     PROFILE_LOG("menu", "timing: opening notice drawn in %lld ms", (long long)((esp_timer_get_time() - noticeFrom) / 1000));
     profileReport("opening notice");
-    if(paginate) Device::getInstance().bookHandler->reindexBook(book);
+    if(paginate) {
+        // The reader still holds the last book, its chapters and pictures cached (up to
+        // 3 MB), which a long book's package document then lacked room to parse in.
+        Device::getInstance().reader->close();
+        Device::getInstance().bookHandler->reindexBook(book);
+    }
     Reader *reader = Device::getInstance().reader;
     int64_t loadFrom = esp_timer_get_time();
     bool loaded = !book->badParse && reader->init(book,renderer);

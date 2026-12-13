@@ -196,6 +196,10 @@ public:
     bool indexReady();
     // Read the rest of a book read from the index (see Book::partial) from its own record.
     void complete(Book *book);
+    // The reverse, once another book opens: its record saved, the book keeps only what the
+    // index holds, so the library does not hold every opened book's page starts, page
+    // counts, and picture sizes (3 MB over 190 books on the device).
+    void release(Book *book);
     // The book being read, its record read from its own file before the library is listed,
     // so a start can show its page first; the listing then takes it as the library's entry
     // for its path, rather than the index's, and leaves its position and file alone.

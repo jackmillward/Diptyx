@@ -53,6 +53,8 @@ public:
     // keepDithered adds it once it is dithered.
     bool takeDithered(int width, int height, bool page);
     void keepDithered(int width, int height, bool page);
+    // Empties that cache, when another book opens.
+    static void forgetDithered();
     const std::string &path() const { return imagePath; }
     const std::string &base() const { return basePath; }
 private:

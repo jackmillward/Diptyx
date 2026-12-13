@@ -702,6 +702,21 @@ void BookHandler::complete(Book *book)
     delete record;
 }
 
+void BookHandler::release(Book *book)
+{
+    if (!book || book->partial) return;
+    saveBook(book);
+    // Swapped with empty vectors rather than cleared, so their storage is freed.
+    decltype(book->chapterPageCounts)().swap(book->chapterPageCounts);
+    decltype(book->chapterEstimated)().swap(book->chapterEstimated);
+    decltype(book->bookMarks)().swap(book->bookMarks);
+    decltype(book->pageStarts)().swap(book->pageStarts);
+    decltype(book->tocPages)().swap(book->tocPages);
+    decltype(book->cachedImages)().swap(book->cachedImages);
+    book->locatedPage = -1;
+    book->partial = true;
+}
+
 Book *BookHandler::openBeforeListing(const std::string &path)
 {
     std::string name = path.substr(path.find_last_of('/') + 1);

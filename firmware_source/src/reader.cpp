@@ -53,6 +53,7 @@ int countBlackPixels(unsigned char* framebuffer)
 bool Reader::init(Book *book,Renderer* renderer)
 {
     this->renderer = renderer;
+    Book *previous = this->book;
     this->book = book;
     this->currentBookPath = book->path;
     this->currentChapter = 0;
@@ -60,6 +61,10 @@ bool Reader::init(Book *book,Renderer* renderer)
 
     //fileParser = createFileParser(std::string("/sdcard/") + this->currentBookPath);
     fileParser = createFileParser(this->currentBookPath);
+    if (previous && previous != book) {
+        Device::getInstance().bookHandler->release(previous);
+        Image::forgetDithered();
+    }
     ESP_LOGI(TAG, "book path: %s", this->currentBookPath.c_str());
     if (fileParser->load(book))
     {
@@ -68,6 +73,14 @@ bool Reader::init(Book *book,Renderer* renderer)
         return true;
     }
     return false;
+}
+
+void Reader::close()
+{
+    fileParser.reset();
+    if (book) Device::getInstance().bookHandler->release(book);
+    book = nullptr;
+    Image::forgetDithered();
 }
 
 void Reader::doWhileListening(std::function<void()> func)

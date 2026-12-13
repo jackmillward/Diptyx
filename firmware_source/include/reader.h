@@ -29,6 +29,10 @@ public:
 
     // This returns false when the book cannot be loaded, which leaves the reader unusable.
     bool init(Book *book,Renderer* renderer);
+    // Let go of the open book: its parser, with the chapters it keeps, the dithered
+    // pictures, and the book's page data (BookHandler::release). Opening another book does
+    // this; a book paginated first, by a reader of its own, needs that memory before then.
+    void close();
     void indexPages(void);
     // Count the next chapter whose page count is still an estimate, nearest after the reading
     // position first, giving way to a press; returns whether any remain.

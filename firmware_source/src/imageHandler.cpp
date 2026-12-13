@@ -1370,6 +1370,11 @@ void Image::keepDithered(int width, int height, bool page)
     ditheredPictures.push_back({ditheredKey(basePath, imagePath, width, height, page), imageData, imageWidth, imageHeight, ++ditheredUse});
 }
 
+void Image::forgetDithered()
+{
+    std::vector<DitheredPicture>().swap(ditheredPictures);
+}
+
 Image::~Image()
 {
     if(zipOwned && zip!=nullptr)
