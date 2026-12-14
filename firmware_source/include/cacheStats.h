@@ -79,17 +79,10 @@ struct Counter {
     }
 };
 
-// The PSRAM the items' and pictures' caches leave free besides their budgets.
-inline std::atomic<size_t> spare{2048 * 1024};
-
 // Set the budget of the cache named name, or of the one whose name's first word it is
-// ("dithered" for "dithered pictures"), or "spare"; whether there was one.
+// ("dithered" for "dithered pictures"); whether there was one.
 inline bool setBudget(const std::string &name, size_t bytes)
 {
-    if (name == "spare") {
-        spare = bytes;
-        return true;
-    }
     for (Counter *c = Counter::head(); c; c = c->next) {
         std::string n = c->name;
         if (c->budget && (n == name || n.substr(0, n.find(' ')) == name)) {

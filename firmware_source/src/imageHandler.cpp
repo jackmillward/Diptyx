@@ -1275,9 +1275,10 @@ struct DitheredPicture {
 };
 std::vector<DitheredPicture> ditheredPictures;
 uint32_t ditheredUse = 0;
-// At most this much, and only while PSRAM keeps this much free besides; least recently used
-// first out.
-CacheStats::Counter ditheredStats("dithered pictures", 1536 * 1024);   // its budget
+// At most this much, least recently used first out: 3 MB, where the sweep of the library's
+// reading on the host found larger gained nothing but for one graphic novel, and 1.5 MB cost
+// books of pictures 4 to 5% reopened (ISSUES.md, cache sizes).
+CacheStats::Counter ditheredStats("dithered pictures", 3 * 1024 * 1024);   // its budget
 
 std::string ditheredKey(const std::string &book, const std::string &picture, int width, int height, bool page)
 {
@@ -1294,13 +1295,15 @@ bool Image::takeDithered(int width, int height, bool page)
     std::string key = ditheredKey(basePath, imagePath, width, height, page);
     for (auto &picture : ditheredPictures)
         if (picture.key == key) {
-            // Copying it needs a block that large, as keeping it did.
-            if (heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM) < picture.data.size() + CacheStats::spare / 4) {
+            // A copy that cannot be had (no block that large, even once the other caches have
+            // given way) leaves the picture to be decoded again.
+            try {
+                imageData = picture.data;
+            } catch (const std::bad_alloc &) {
                 ditheredStats.miss();
                 return false;
             }
             ditheredStats.hit();
-            imageData = picture.data;
             imageWidth = picture.width;
             imageHeight = picture.height;
             picture.used = ++ditheredUse;
@@ -1314,12 +1317,11 @@ void Image::keepDithered(int width, int height, bool page)
 {
     Memory::Busy changing;   // nor underneath an addition
     size_t bytes = imageData.size();
-    size_t budget = ditheredStats.budget, spare = CacheStats::spare;
+    size_t budget = ditheredStats.budget;
     if (!bytes || bytes > budget) return;
     size_t held = 0;
     for (auto &picture : ditheredPictures) held += picture.data.size();
-    while (!ditheredPictures.empty() &&
-           (held + bytes > budget || heap_caps_get_free_size(MALLOC_CAP_SPIRAM) < spare + bytes)) {
+    while (!ditheredPictures.empty() && held + bytes > budget) {
         auto oldest = std::min_element(ditheredPictures.begin(), ditheredPictures.end(),
                                        [](const DitheredPicture &a, const DitheredPicture &b) { return a.used < b.used; });
         held -= oldest->data.size();
@@ -1327,13 +1329,13 @@ void Image::keepDithered(int width, int height, bool page)
         ditheredStats.evicted();
         ditheredStats.holds(held, ditheredPictures.size());
     }
-    if (heap_caps_get_free_size(MALLOC_CAP_SPIRAM) < CacheStats::spare + bytes) return;
-    // The copy needs one block that large, and PSRAM can have room in all but no such block
-    // after a chapter of pictures: a failed allocation aborts (no C++ exceptions), so the
-    // picture is not kept unless the largest free block holds it with room to spare. Found
-    // turning back to Pride and Prejudice's page-high Chapter I picture.
-    if (heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM) < bytes + CacheStats::spare / 4) return;
-    ditheredPictures.push_back({ditheredKey(basePath, imagePath, width, height, page), imageData, imageWidth, imageHeight, ++ditheredUse});
+    // A copy that cannot be had (PSRAM can have room in all but no block that large after a
+    // chapter of pictures) is not kept; the picture was drawn all the same.
+    try {
+        ditheredPictures.push_back({ditheredKey(basePath, imagePath, width, height, page), imageData, imageWidth, imageHeight, ++ditheredUse});
+    } catch (const std::bad_alloc &) {
+        return;
+    }
     ditheredStats.holds(held + bytes, ditheredPictures.size());
 }
 

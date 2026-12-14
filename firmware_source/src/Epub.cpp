@@ -1383,8 +1383,7 @@ std::string EpubParser::cache_font(const std::string &item_href, int &fontClass)
   return cached;
 }
 
-// The cache holds at most this much, and only while PSRAM keeps this much free besides, so a
-// picture or a book's fonts still find room; the least recently used file goes first.
+// The cache holds at most this much, the least recently used file going first.
 // Other files read whole (style sheets), now that chapters are read through ChapterReader.
 static CacheStats::Counter itemStats("items", 256 * 1024);   // its budget
 
@@ -1614,13 +1613,12 @@ uint8_t *EpubParser::get_item_contents(const std::string &item_href, size_t *siz
   // Returned to the caller, but freed should keeping a copy of it throw.
   auto unwindContent = Memory::onUnwind([&] { free(content); });
   if (size) *size = length;
-  size_t budget = itemStats.budget, spare = CacheStats::spare;
+  size_t budget = itemStats.budget;
   if (length + 1 <= budget)
   {
     size_t held = 0;
     for (auto &item : m_itemCache) held += item.size + 1;
-    while (!m_itemCache.empty() && (held + length + 1 > budget ||
-                                    heap_caps_get_free_size(MALLOC_CAP_SPIRAM) < spare + length + 1))
+    while (!m_itemCache.empty() && held + length + 1 > budget)
     {
       auto oldest = std::min_element(m_itemCache.begin(), m_itemCache.end(),
                                      [](const CachedItem &a, const CachedItem &b) { return a.used < b.used; });
@@ -1629,14 +1627,13 @@ uint8_t *EpubParser::get_item_contents(const std::string &item_href, size_t *siz
       m_itemCache.erase(oldest);
       itemStats.evicted();
     }
-    if (heap_caps_get_free_size(MALLOC_CAP_SPIRAM) >= spare + length + 1)
-      if (uint8_t *kept = (uint8_t *)heap_caps_malloc(length + 1, MALLOC_CAP_SPIRAM))
-      {
-        auto unwindKept = Memory::onUnwind([&] { heap_caps_free(kept); });
-        memcpy(kept, content, length + 1);
-        m_itemCache.push_back({path, kept, length, ++m_itemUse});
-        itemStats.holds(held + length + 1, m_itemCache.size());
-      }
+    if (uint8_t *kept = (uint8_t *)heap_caps_malloc(length + 1, MALLOC_CAP_SPIRAM))
+    {
+      auto unwindKept = Memory::onUnwind([&] { heap_caps_free(kept); });
+      memcpy(kept, content, length + 1);
+      m_itemCache.push_back({path, kept, length, ++m_itemUse});
+      itemStats.holds(held + length + 1, m_itemCache.size());
+    }
   }
   return content;
 }
