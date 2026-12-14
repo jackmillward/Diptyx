@@ -21,6 +21,8 @@ static CacheStats::Counter inlineStyleStats("chapter style sheets");
 // Pictures' own sizes, kept for a book while it is open (Book::ImageSizes); Image::prepare
 // counts every reading of a picture's header.
 static CacheStats::Counter imageSizeStats("picture sizes");
+// Text nodes before a preview's page: skipped whole without decoding (hits), or decoded (misses).
+static CacheStats::Counter skippedTextStats("text skipped undecoded");
 static const char *TAG = "HTML Parser";
 
 const std::vector<std::string_view> HEADER_TAGS = {"h1", "h2", "h3", "h4", "h5", "h6"};
@@ -972,6 +974,29 @@ bool HtmlParser::visitText(std::string_view textValue)
   const Style &style = styleHierarchy.back();
   bool keepSpaces = style.whiteSpace == WHITE_SPACE_PRE;
   bool keepNewlines = style.whiteSpace != WHITE_SPACE_NORMAL;
+  // A whole text node before a preview's page is skipped without decoding it, as all it
+  // sets is whether it is white space alone; a spread late in a chapter decoded all the
+  // chapter's text before it, a tenth of drawing it. Not preformatted text (its columns
+  // count), nor text with references, which may stand for anything.
+  if(previewElement >= 0 && !previewStarted && !floatCapture.element && !keepNewlines &&
+     (encoding == UTF8 || encoding == ISO8859_1) && textNodeIndex + 1 < previewElement &&
+     textValue.find('&') == std::string_view::npos)
+  {
+    skippedTextStats.hit();
+    preStart = false;
+    textNodeIndex++;
+    textNodeLength = 0;   // read only by a page's start, which none before the preview's records
+    bool blank = std::all_of(textValue.begin(), textValue.end(), [](char c) { return c == ' ' || c == '\t' || c == '\n' || c == '\r'; });
+    if(contentParser->line.empty() && blank) return true;
+    if(breakPending) breakPage();
+    if(!tocPending.empty() && !measuring) placeTocEntries();
+    firstLetterBlock = nullptr;
+    if(this->isNewLine) contentParser->afterHeading = false;
+    this->isNewLine = false;
+    this->afterBreak = false;
+    return true;
+  }
+  if(previewElement >= 0 && !previewStarted) skippedTextStats.miss();
   std::vector<int> &intArray = decoded;
   intArray.clear();
   if(encoding==UTF8) utf8ToCodePoints(textValue, codePoints);
