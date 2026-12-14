@@ -919,7 +919,7 @@ bool EpubParser::renderPageToBuffers(int pageNumber, unsigned char *leftScreenBu
             parser->previewLeadingSpace = start->leadingSpace;
             if(startPage != currentPageInChapter) parser->previewPage = startPage;
         }
-        parser->cachedImages = activeBook->cachedImages;
+        parser->imageSizes = &activeBook->imageSizes;
         parser->zip = &(this->zip);
         Device::getInstance().renderer->imagePixels = 0;
         parser->abandonOnInput = giveWayToInput;
@@ -955,7 +955,7 @@ bool EpubParser::renderPreview(int chapter, int element, int offset, bool forced
   parser.previewElement = element;
   parser.previewOffset = offset;
   parser.previewForcedBreak = forced;
-  parser.cachedImages = activeBook->cachedImages;
+  parser.imageSizes = &activeBook->imageSizes;
   parser.parse();
   return parser.previewStarted;
 }
@@ -1008,7 +1008,7 @@ void EpubParser::beginIndexing()
     activeBook->chapterEstimated.clear();
     activeBook->pageStarts.clear();
     activeBook->tocPages.assign(m_toc.size(), -1);
-    activeBook->cachedImages.clear();
+    activeBook->imageSizes.clear();
     activeBook->totalPageCount = 0;
     activeBook->chapterCount = get_spine_items_count();
     const std::vector<size_t> &sizes = chapterSizes();
@@ -1053,7 +1053,7 @@ bool EpubParser::countChapter(int chapter, bool abandonOnInput)
         parser->currentChapterIndex = chapter;
         parser->currentChapterStartPageIndex = start;
         parser->bookMarks = book->bookMarks;
-        parser->cachedImages = book->cachedImages;
+        parser->imageSizes = &book->imageSizes;
         // The reading position, found by its element when this is its chapter.
         parser->bookMarks.push_back(Book::BookMark(book->currentPage, book->currentPageChapterIndex, book->currentPageElementIndex));
         std::vector<Book::PageStart> starts(1);
@@ -1069,7 +1069,6 @@ bool EpubParser::countChapter(int chapter, bool abandonOnInput)
         if(book->currentPageChapterIndex == chapter) position = parser->bookMarks.back().pageIndex;
         parser->bookMarks.pop_back();
         book->bookMarks = parser->bookMarks;
-        book->cachedImages = parser->cachedImages;
         pages = parser->pageReturn + 1;
         if(pages % 2) pages++;
         words = parser->contentParser->wordCount;
@@ -1146,7 +1145,7 @@ void EpubParser::locatePosition(int chapter)
         parser.progressTitle = book->title;
         parser.currentChapterIndex = chapter;
         parser.currentChapterStartPageIndex = 0;
-        parser.cachedImages = book->cachedImages;
+        parser.imageSizes = &book->imageSizes;
         parser.bookMarks.push_back(Book::BookMark(0, chapter, book->currentPageElementIndex));
         parser.stopAtElement = book->currentPageElementIndex;
         // The starts of the pages up to the position: the position's page is drawn from its

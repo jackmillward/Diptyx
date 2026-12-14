@@ -122,7 +122,7 @@ bool TxtParser::renderPageToBuffers(int pageNumber, unsigned char *leftScreenBuf
 bool TxtParser::indexChapters() {
     //txt files don't really need indexing; the file is a single chapter
     activeBook->chapterPageCounts.clear();
-    activeBook->cachedImages.clear();
+    activeBook->imageSizes.clear();
     activeBook->totalPageCount = 0;
     activeBook->chapterCount = 0;
     

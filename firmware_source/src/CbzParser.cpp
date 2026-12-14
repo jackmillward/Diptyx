@@ -60,7 +60,7 @@ bool CbzParser::load(Book *activeBook)
     activeBook->metadataVersion = Book::METADATA_VERSION;
 
     activeBook->chapterPageCounts.clear();
-    activeBook->cachedImages.clear();
+    activeBook->imageSizes.clear();
     activeBook->totalPageCount = 0;
     activeBook->chapterCount = 0;
     
@@ -189,7 +189,7 @@ ESP_LOGI(TAG, "timestamp 2 %d %d",1,esp_timer_get_time());
 bool CbzParser::indexChapters() {
     //cbz files don't really need indexing; each image is a single page
     activeBook->chapterPageCounts.clear();
-    activeBook->cachedImages.clear();
+    activeBook->imageSizes.clear();
     activeBook->totalPageCount = 0;
     activeBook->chapterCount = 0;
     

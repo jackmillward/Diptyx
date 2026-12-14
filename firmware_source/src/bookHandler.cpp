@@ -732,7 +732,7 @@ void BookHandler::summarize(Book *book)
     decltype(book->bookMarks)().swap(book->bookMarks);
     decltype(book->pageStarts)().swap(book->pageStarts);
     decltype(book->tocPages)().swap(book->tocPages);
-    decltype(book->cachedImages)().swap(book->cachedImages);
+    book->imageSizes.clear();
     book->locatedPage = -1;
     book->partial = true;
 }

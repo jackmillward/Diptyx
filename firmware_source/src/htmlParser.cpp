@@ -379,18 +379,15 @@ void HtmlParser::layoutImage(const std::string &imagePath, Style style)
   image.cover = imagePath == epub->getCoverImagePath();
   bool drawPage = drawingPage();
   bool known = false;
-  if(!drawPage && indexingMode == false)
+  if(!drawPage && indexingMode == false && imageSizes)
   {
-    for(size_t i=0;i<cachedImages.size();i++)
+    int width, height;
+    if(imageSizes->find(imagePath, width, height))
     {
-      if(cachedImages[i].filePath==imagePath)
-      {
-        image.cached=true;
-        image.imageHeight = cachedImages[i].height;
-        image.imageWidth = cachedImages[i].width;
-        known = true;
-        break;
-      }
+      image.cached=true;
+      image.imageHeight = height;
+      image.imageWidth = width;
+      known = true;
     }
   }
   // The cache holds pictures' own sizes, read here before layout, which leaves the size the
@@ -421,7 +418,7 @@ void HtmlParser::layoutImage(const std::string &imagePath, Style style)
       contentParser->parseOverflowedImage(styleHierarchy.back(), drawPage);
   }
 
-  if(!known) cachedImages.emplace_back(imagePath,ownWidth,ownHeight);
+  if(!known && imageSizes) imageSizes->add(imagePath,ownWidth,ownHeight);
   this->styleHierarchy.pop_back();
 }
 

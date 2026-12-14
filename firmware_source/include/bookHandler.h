@@ -50,10 +50,45 @@ public:
         int elementIndex = 0;
     };
 
-    struct cachedImage {
-        std::string filePath;
-        int width = 0;
-        int height = 0;
+    // Pictures' own sizes, by path, read as the book is counted, so laying out the pages
+    // before the one drawn need not read each picture's header again. The most recently
+    // used LIMIT are kept, as the list grew with the book and was copied into every layout;
+    // a picture missing from it has its header read again.
+    class ImageSizes {
+    public:
+        static constexpr size_t LIMIT = 256;
+        bool find(const std::string &path, int &width, int &height)
+        {
+            for (Entry &e : entries)
+                if (e.path == path) {
+                    width = e.width;
+                    height = e.height;
+                    e.used = ++clock;
+                    return true;
+                }
+            return false;
+        }
+        void add(const std::string &path, int width, int height)
+        {
+            int w, h;
+            if (find(path, w, h)) return;
+            if (entries.size() >= LIMIT) {
+                auto oldest = entries.begin();
+                for (auto it = entries.begin(); it != entries.end(); ++it)
+                    if (it->used < oldest->used) oldest = it;
+                entries.erase(oldest);
+            }
+            entries.push_back({path, width, height, ++clock});
+        }
+        void clear() { std::vector<Entry>().swap(entries); }
+    private:
+        struct Entry {
+            std::string path;
+            int width, height;
+            uint32_t used;
+        };
+        std::vector<Entry> entries;
+        uint32_t clock = 0;
     };
 
 
@@ -124,7 +159,7 @@ public:
     std::vector<BookMark> bookMarks;
     // The sizes of the book's pictures, found while it is open; not saved, as reading a
     // picture's size takes only its header.
-    std::vector<cachedImage> cachedImages;
+    ImageSizes imageSizes;
     // Read from the library index, which keeps only what the library shows: the page counts
     // and bookmarks are left out, to be read from the book's own record when they are needed
     // (BookHandler::complete).
