@@ -2045,7 +2045,10 @@ static void printStatus(void *param)
 // authors, one line each, and
 // "wifi scan" for a list of the networks in range ("wifi examples on" shows example networks
 // in the menus instead, for pictures of them). "panels off" stops driving the panels,
-// so tests run without waiting for them, and "panels on" drives them again.
+// so tests run without waiting for them, and "panels on" drives them again. "card write
+// PATH TEXT", "card mkdir PATH", and "card rm PATH" change the card from this task (PATH
+// below /sdcard), as the firmware's own changes are, for tests of what a computer using the
+// card is told (MTP's events); each answers "card: ok" or "card: error MESSAGE".
 
 // Heap debugging from the console. "heap map" lays out PSRAM as runs of used blocks and
 // the free gaps of 16 KB or more between them, which is what decides the largest block a
@@ -2379,6 +2382,37 @@ static void cdcReceived(int itf, cdcacm_event_t *event)
             {
                 strlcpy(selectRequest, line + 7, sizeof selectRequest);
                 selectRequested = true;
+                continue;
+            }
+            if(strncmp(line, "card ", 5) == 0)
+            {
+                const char *rest = line + 5;
+                bool write = strncmp(rest, "write ", 6) == 0, mkdirs = strncmp(rest, "mkdir ", 6) == 0,
+                     rm = strncmp(rest, "rm ", 3) == 0;
+                std::string arg = rest + (write || mkdirs ? 6 : rm ? 3 : 0), text;
+                if(write)
+                {
+                    size_t space = arg.find(' ');
+                    if(space != std::string::npos) { text = arg.substr(space + 1); arg.resize(space); }
+                }
+                std::string path = "/sdcard" + arg;
+                bool ok = false;
+                if(arg.empty() || arg[0] != '/' || arg.find("..") != std::string::npos) errno = EINVAL;
+                else if(write)
+                {
+                    FILE *f = fopen(path.c_str(), "w");
+                    ok = f && fwrite(text.data(), 1, text.size(), f) == text.size();
+                    if(f && fclose(f) != 0) ok = false;
+                }
+                else if(mkdirs) ok = mkdir(path.c_str(), 0775) == 0;
+                else if(rm)
+                {
+                    struct stat st;
+                    ok = stat(path.c_str(), &st) == 0 && (S_ISDIR(st.st_mode) ? rmdir(path.c_str()) : unlink(path.c_str())) == 0;
+                }
+                else errno = EINVAL;
+                if(ok) printf("card: ok\n");
+                else printf("card: error %s\n", strerror(errno));
                 continue;
             }
             if(strcmp(line, "restart") == 0)
