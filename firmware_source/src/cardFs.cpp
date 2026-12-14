@@ -491,6 +491,11 @@ int SharedFiles::realOpen()
 #include "esp_log.h"
 #include "esp_vfs.h"
 #include "esp_vfs_ops.h"
+#include "esp_heap_caps.h"
+#include "esp_timer.h"
+#include "ff.h"
+#include "diskio.h"
+#include <cstring>
 
 static const char *TAG = "cardFs";
 static SharedFiles *files;
@@ -644,5 +649,102 @@ void CardFs::onChange(void (*hook)(const std::string &path, bool removed))
 {
     changeHook = hook;
     if (files) files->changed = layerChanged;
+}
+
+static int drive = -1;
+
+void CardFs::setDrive(int number)
+{
+    drive = number;
+}
+
+namespace {
+// The volume's sectors through FatFS's disk layer. The SD host reaches only internal RAM by
+// DMA, and reads into anything else a sector a command, so sectors pass through a buffer there.
+struct VolumeDisk : CardCheck::Disk {
+    static constexpr uint32_t BOUNCE = 32;
+    BYTE pdrv;
+    LBA_t base;
+    uint8_t *bounce;
+    bool read(uint32_t sector, uint32_t count, uint8_t *buffer) override
+    {
+        while (count) {
+            uint32_t n = count < BOUNCE ? count : BOUNCE;
+            if (disk_read(pdrv, bounce, base + sector, n) != RES_OK) return false;
+            memcpy(buffer, bounce, n * 512);
+            sector += n, count -= n, buffer += n * 512;
+        }
+        return true;
+    }
+    bool write(uint32_t sector, uint32_t count, const uint8_t *buffer) override
+    {
+        while (count) {
+            uint32_t n = count < BOUNCE ? count : BOUNCE;
+            memcpy(bounce, buffer, n * 512);
+            if (disk_write(pdrv, bounce, base + sector, n) != RES_OK) return false;
+            sector += n, count -= n, buffer += n * 512;
+        }
+        return true;
+    }
+};
+}
+
+bool CardFs::check(bool repair, CardCheck::Report &report, std::string &why)
+{
+    if (!files || drive < 0) {
+        why = "no card";
+        return false;
+    }
+    char path[3] = { (char)('0' + drive), ':', 0 };
+    FATFS *fs;
+    DWORD freeClusters;
+    if (f_getfree(path, &freeClusters, &fs) != FR_OK) {
+        why = "the card cannot be read";
+        return false;
+    }
+    uint8_t *bounce = (uint8_t *)heap_caps_malloc(VolumeDisk::BOUNCE * 512, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL);
+    if (!bounce) {
+        why = "no memory";
+        return false;
+    }
+    int64_t started = esp_timer_get_time();
+    bool ok = files->exclusive([&] {
+        // FatFS's own lock too, as free space is asked of it directly.
+        if (!ff_mutex_take(fs->ldrv)) {
+            why = "the card is busy";
+            return false;
+        }
+        VolumeDisk disk;
+        disk.pdrv = fs->pdrv;
+        disk.base = fs->volbase;
+        disk.bounce = bounce;
+        bool done = false;
+        // Write back the sector FatFS holds, and have it read whatever it next needs afresh.
+        if (fs->wflag) {
+            bool written = disk_write(fs->pdrv, fs->win, fs->winsect, 1) == RES_OK;
+            if (written && fs->n_fats == 2 && fs->winsect - fs->fatbase < fs->fsize)
+                written = disk_write(fs->pdrv, fs->win, fs->winsect + fs->fsize, 1) == RES_OK;
+            if (!written) why = "the card cannot be written";
+            else fs->wflag = 0;
+        }
+        fs->winsect = (LBA_t)-1;
+        CardCheck::Layout layout;
+        if (!fs->wflag && CardCheck::readLayout(disk, layout, why)) {
+            if (layout.dataStart != fs->database - fs->volbase || layout.entries != fs->n_fatent) {
+                why = "the card's layout is not FatFS's";
+            } else {
+                CardCheck::Options options;
+                options.repair = repair;
+                report = CardCheck::check(disk, layout, options);
+                if (report.freed) fs->free_clst = report.free;
+                done = true;
+            }
+        }
+        ff_mutex_give(fs->ldrv);
+        return done;
+    });
+    heap_caps_free(bounce);
+    ESP_LOGI(TAG, "Card check: %s in %lld ms", ok ? "done" : why.c_str(), (esp_timer_get_time() - started) / 1000);
+    return ok;
 }
 #endif

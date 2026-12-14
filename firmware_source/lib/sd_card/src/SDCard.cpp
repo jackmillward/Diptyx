@@ -5,6 +5,7 @@
 #include "esp_err.h"
 #include "esp_log.h"
 #include "esp_vfs_fat.h"
+#include "diskio_sdmmc.h"
 #include "driver/sdmmc_host.h"
 #include "sdmmc_cmd.h"
 #include "freertos/FreeRTOS.h"
@@ -83,6 +84,7 @@ SDCard::SDCard(const char *mount_point,
         esp_vfs_fat_sdcard_unmount(CardFs::UNDER, m_card);
         return;
     }
+    CardFs::setDrive(ff_diskio_get_pdrv_card(m_card));
     mountedSuccesfully = true;
 }
 

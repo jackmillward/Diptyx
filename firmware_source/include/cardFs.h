@@ -31,6 +31,8 @@
 #include <sys/stat.h>
 #include <sys/types.h>
 
+#include "cardCheck.h"
+
 // The card as every task sees it. FatFS keeps a file's size and clusters in each open
 // handle, so two handles on one file each save their own picture of it, and the card is
 // left pointing a file at freed clusters; and its open handles are few and fixed. This layer
@@ -72,6 +74,15 @@ public:
     void closeAll();
     // FatFS handles open now, for tests.
     int realOpen();
+    // Run f with the layer locked and every FatFS handle closed (written back), so FatFS has
+    // nothing in hand and no task reaches the card through the layer until f returns. The
+    // files stay open, reopened when next used.
+    template <class F> auto exclusive(F f)
+    {
+        std::lock_guard<std::mutex> guard(lock);
+        for (Node &node : nodes) closeReal(&node);
+        return f();
+    }
     // An open directory. Its entries are copied into it, so another task taking its FatFS
     // directory leaves the entry just read whole. dirOpen returns null (errno set) when the
     // directory cannot be opened.
@@ -152,4 +163,9 @@ void unmount();
 void closeAll();
 // Call hook with each change any task makes to the card, its path a card path (/sdcard/...).
 void onChange(void (*hook)(const std::string &path, bool removed));
+// The FatFS drive the card is, once mounted.
+void setDrive(int drive);
+// Check the card (cardCheck.h) with every task kept off it, freeing lost clusters if repair.
+// False, with why, when it could not be checked at all.
+bool check(bool repair, CardCheck::Report &report, std::string &why);
 }

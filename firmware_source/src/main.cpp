@@ -41,6 +41,7 @@
 #include "webServer.h"
 #include "ninep.h"
 #include "mtp.h"
+#include "cardFs.h"
 
 // USB power is charging, and the device goes on as it was: a computer uses the card while it
 // runs, over MTP or 9P (the device asked, before those, whether to charge or to give the card
@@ -1912,7 +1913,10 @@ static void printStatus(void *param)
 // so tests run without waiting for them, and "panels on" drives them again. "card write
 // PATH TEXT", "card mkdir PATH", and "card rm PATH" change the card from this task (PATH
 // below /sdcard), as the firmware's own changes are, for tests of what a computer using the
-// card is told (MTP's events); each answers "card: ok" or "card: error MESSAGE".
+// card is told (MTP's events); each answers "card: ok" or "card: error MESSAGE". "card check"
+// checks the card's allocation (cardCheck.h), freeing lost clusters, and "card check -n" only
+// reports them: a "card check: problem PATH: WHAT" line for each problem found, then one
+// "card check: files=N ... ms=N" line, or "card check: error WHY".
 
 // Heap debugging from the console. "heap map" lays out PSRAM as runs of used blocks and
 // the free gaps of 16 KB or more between them, which is what decides the largest block a
@@ -2240,6 +2244,25 @@ static void cdcReceived(int itf, cdcacm_event_t *event)
             if(strncmp(line, "card ", 5) == 0)
             {
                 const char *rest = line + 5;
+                if(strcmp(rest, "check") == 0 || strcmp(rest, "check -n") == 0)
+                {
+                    CardCheck::Report r;
+                    std::string why;
+                    int64_t started = esp_timer_get_time();
+                    if(!CardFs::check(rest[5] == 0, r, why))
+                    {
+                        printf("card check: error %s\n", why.c_str());
+                        continue;
+                    }
+                    for(const std::string &p : r.problems) printf("card check: problem %s\n", p.c_str());
+                    printf("card check: files=%u folders=%u used=%u free=%u lost=%u freed=%u shared=%u "
+                           "mismatched=%u broken=%u bad=%u io=%d ms=%lld\n",
+                           (unsigned)r.files, (unsigned)r.folders, (unsigned)r.used, (unsigned)r.free,
+                           (unsigned)r.lost, (unsigned)r.freed, (unsigned)r.shared, (unsigned)r.mismatched,
+                           (unsigned)r.broken, (unsigned)r.badEntries, r.ioError,
+                           (esp_timer_get_time() - started) / 1000);
+                    continue;
+                }
                 bool write = strncmp(rest, "write ", 6) == 0, mkdirs = strncmp(rest, "mkdir ", 6) == 0,
                      rm = strncmp(rest, "rm ", 3) == 0;
                 std::string arg = rest + (write || mkdirs ? 6 : rm ? 3 : 0), text;
