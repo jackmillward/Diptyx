@@ -46,6 +46,28 @@ FT_BEGIN_HEADER
                             FT_Byte**  pbytes,
                             FT_ULong*  pbyte_len );
 
+  /* Diptyx: the cache of subroutines of streamed fonts */
+  FT_LOCAL( void* )
+  cff_subr_cache_new( FT_Memory  memory );
+
+  FT_LOCAL( void )
+  cff_subr_cache_done( void*  cache );
+
+  FT_LOCAL( void )
+  cff_subr_cache_forget( void*  cache,
+                         void*  owner );
+
+  FT_LOCAL( void )
+  cff_subr_cache_begin_glyph( void*  cache );
+
+  FT_LOCAL( FT_Error )
+  cff_subr_cache_get( void*      cache,
+                      void*      owner,
+                      CFF_Index  idx,
+                      FT_UInt    element,
+                      FT_Byte*  *start,
+                      FT_Byte*  *limit );
+
   FT_LOCAL( void )
   cff_index_forget_element( CFF_Index  idx,
                             FT_Byte**  pbytes );

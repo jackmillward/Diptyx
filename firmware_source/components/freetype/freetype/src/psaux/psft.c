@@ -642,7 +642,21 @@
     if ( idx >= decoder->num_globals )
       return TRUE;     /* error */
 
-    FT_ASSERT( decoder->globals );
+    if ( !decoder->globals )
+    {
+      FT_Byte  *start, *end;
+
+
+      if ( !decoder->get_subr_callback                       ||
+           decoder->get_subr_callback(
+             (TT_Face)decoder->builder.face,
+             decoder->current_subfont, TRUE, idx,
+             &start, &end )                                  )
+        return TRUE;   /* error */
+      buf->start = buf->ptr = start;
+      buf->end   = end;
+      return FALSE;
+    }
 
     buf->start =
     buf->ptr   = decoder->globals[idx];
@@ -807,6 +821,22 @@
     idx = (CF2_UInt)( subrNum + decoder->locals_bias );
     if ( idx >= decoder->num_locals )
       return TRUE;     /* error */
+
+    if ( !decoder->locals && !decoder->builder.is_t1 )
+    {
+      FT_Byte  *start, *end;
+
+
+      if ( !decoder->get_subr_callback                       ||
+           decoder->get_subr_callback(
+             (TT_Face)decoder->builder.face,
+             decoder->current_subfont, FALSE, idx,
+             &start, &end )                                  )
+        return TRUE;   /* error */
+      buf->start = buf->ptr = start;
+      buf->end   = end;
+      return FALSE;
+    }
 
     FT_ASSERT( decoder->locals );
 

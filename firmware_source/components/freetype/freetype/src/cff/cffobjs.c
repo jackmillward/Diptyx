@@ -1121,6 +1121,9 @@
 
       if ( cff )
       {
+        /* Diptyx: its subroutines read on demand */
+        cff_subr_cache_forget(
+          ( (PS_Driver)FT_FACE_DRIVER( cffface ) )->subr_cache, cff );
         cff_font_done( cff );
         FT_FREE( face->extra.data );
       }
@@ -1167,6 +1170,11 @@
     else if ( driver->random_seed == 0 )
       driver->random_seed = 123456789;
 
+    /* Diptyx: subroutines of streamed fonts, read on demand */
+    driver->subr_cache = cff_subr_cache_new( module->memory );
+    if ( !driver->subr_cache )
+      return FT_THROW( Out_Of_Memory );
+
     return FT_Err_Ok;
   }
 
@@ -1174,7 +1182,11 @@
   FT_LOCAL_DEF( void )
   cff_driver_done( FT_Module  module )        /* CFF_Driver */
   {
-    FT_UNUSED( module );
+    PS_Driver  driver = (PS_Driver)module;
+
+
+    cff_subr_cache_done( driver->subr_cache );
+    driver->subr_cache = NULL;
   }
 
 

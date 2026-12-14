@@ -88,6 +88,29 @@
   }
 
 
+  /* Diptyx: a subroutine of a font whose subroutines were left on its */
+  /* stream, through the driver's cache (cffload.c)                    */
+  static FT_Error
+  cff_get_subr( TT_Face       face,
+                CFF_SubFont   subfont,
+                FT_Bool       global,
+                FT_UInt       idx,
+                FT_Byte*     *start,
+                FT_Byte*     *limit )
+  {
+    CFF_Font   cff    = (CFF_Font)face->extra.data;
+    PS_Driver  driver = (PS_Driver)FT_FACE_DRIVER( face );
+
+
+    if ( !global && !subfont )
+      return FT_THROW( Invalid_Argument );
+    return cff_subr_cache_get( driver->subr_cache, cff,
+                               global ? &cff->global_subrs_index
+                                      : &subfont->local_subrs_index,
+                               idx, start, limit );
+  }
+
+
   FT_LOCAL_DEF( void )
   cff_free_glyph_data( TT_Face    face,
                        FT_Byte**  pointer,
@@ -161,6 +184,7 @@
 
     /* Initialize load decoder */
     decoder_funcs->init( &decoder, face, 0, 0, 0, 0, 0, 0 );
+    decoder.get_subr_callback = cff_get_subr;
 
     decoder.builder.metrics_only = 1;
     decoder.builder.load_points  = 0;
@@ -175,6 +199,8 @@
 
 
       /* now get load the unscaled outline */
+      cff_subr_cache_begin_glyph(
+        ( (PS_Driver)FT_FACE_DRIVER( face ) )->subr_cache );
       error = cff_get_glyph_data( face, glyph_index,
                                   &charstring, &charstring_len );
       if ( !error )
@@ -548,6 +574,9 @@
                            FT_LOAD_TARGET_MODE( load_flags ),
                            cff_get_glyph_data,
                            cff_free_glyph_data );
+      decoder.get_subr_callback = cff_get_subr;
+      cff_subr_cache_begin_glyph(
+        ( (PS_Driver)FT_FACE_DRIVER( face ) )->subr_cache );
 
       /* this is for pure CFFs */
       if ( load_flags & FT_LOAD_ADVANCE_ONLY )

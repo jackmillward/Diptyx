@@ -598,6 +598,266 @@
   }
 
 
+
+  /*************************************************************************/
+  /*                                                                       */
+  /* Diptyx: subroutines of fonts read from streams.                       */
+  /*                                                                       */
+  /* Loading a face copied every subroutine of a font read from a stream   */
+  /* (a card, not memory) into RAM: 1.8 MB of Noto Sans CJK JP's 15 font   */
+  /* dicts.  Their indexes are now left on the stream, and each subroutine */
+  /* is read as a charstring calls it, into a cache of fixed size shared   */
+  /* by every face of the driver (FreeType confines a library, and so its  */
+  /* driver, to one thread at a time).  Subroutines called while a glyph   */
+  /* is loaded stay until it is done, as the decoders hold pointers into   */
+  /* them; the rest go least recently used first.                          */
+  /*                                                                       */
+  /*************************************************************************/
+
+#ifndef CFF_SUBR_CACHE_SIZE
+#define CFF_SUBR_CACHE_SIZE  ( 128 * 1024 )
+#endif
+#define CFF_SUBR_BUCKETS  1024
+
+  typedef struct  CFF_SubrEntryRec_
+  {
+    struct CFF_SubrEntryRec_*  hash_next;
+    struct CFF_SubrEntryRec_*  newer;
+    struct CFF_SubrEntryRec_*  older;
+    void*                      owner;    /* the CFF_Font */
+    CFF_Index                  index;
+    FT_UInt                    element;
+    FT_ULong                   glyph;    /* the load that last used it */
+    FT_ULong                   size;
+    FT_Byte                    data[1];
+
+  } CFF_SubrEntryRec, *CFF_SubrEntry;
+
+  typedef struct  CFF_SubrCacheRec_
+  {
+    FT_Memory      memory;
+    CFF_SubrEntry  buckets[CFF_SUBR_BUCKETS];
+    CFF_SubrEntry  newest, oldest;
+    FT_ULong       bytes, glyph;
+    FT_ULong       hits, misses;
+
+  } CFF_SubrCacheRec, *CFF_SubrCache;
+
+
+  static FT_UInt
+  cff_subr_bucket( CFF_Index  index,
+                   FT_UInt    element )
+  {
+    FT_Offset  key = (FT_Offset)index;
+
+
+    return (FT_UInt)( ( ( key >> 4 ) * 31 + element * 2654435761U ) %
+                      CFF_SUBR_BUCKETS );
+  }
+
+
+  static void
+  cff_subr_unlink( CFF_SubrCache  cache,
+                   CFF_SubrEntry  entry )
+  {
+    if ( entry->newer )
+      entry->newer->older = entry->older;
+    else
+      cache->newest = entry->older;
+    if ( entry->older )
+      entry->older->newer = entry->newer;
+    else
+      cache->oldest = entry->newer;
+    entry->newer = entry->older = NULL;
+  }
+
+
+  static void
+  cff_subr_push( CFF_SubrCache  cache,
+                 CFF_SubrEntry  entry )
+  {
+    entry->older = cache->newest;
+    entry->newer = NULL;
+    if ( cache->newest )
+      cache->newest->newer = entry;
+    else
+      cache->oldest = entry;
+    cache->newest = entry;
+  }
+
+
+  static void
+  cff_subr_remove( CFF_SubrCache  cache,
+                   CFF_SubrEntry  entry )
+  {
+    FT_Memory       memory = cache->memory;
+    CFF_SubrEntry*  link   = &cache->buckets[cff_subr_bucket( entry->index,
+                                                              entry->element )];
+
+
+    while ( *link != entry )
+      link = &(*link)->hash_next;
+    *link = entry->hash_next;
+    cff_subr_unlink( cache, entry );
+    cache->bytes -= entry->size;
+    FT_FREE( entry );
+  }
+
+
+  FT_LOCAL_DEF( void* )
+  cff_subr_cache_new( FT_Memory  memory )
+  {
+    FT_Error       error;
+    CFF_SubrCache  cache = NULL;
+
+
+    if ( FT_NEW( cache ) )
+      return NULL;
+    cache->memory = memory;
+    return cache;
+  }
+
+
+  /* Forget the subroutines of `owner' (a CFF_Font being freed), or all. */
+  FT_LOCAL_DEF( void )
+  cff_subr_cache_forget( void*  cache_,
+                         void*  owner )
+  {
+    CFF_SubrCache  cache = (CFF_SubrCache)cache_;
+    CFF_SubrEntry  entry, older;
+
+
+    if ( !cache )
+      return;
+    for ( entry = cache->oldest; entry; entry = older )
+    {
+      older = entry->newer;
+      if ( !owner || entry->owner == owner )
+        cff_subr_remove( cache, entry );
+    }
+  }
+
+
+  FT_LOCAL_DEF( void )
+  cff_subr_cache_done( void*  cache_ )
+  {
+    CFF_SubrCache  cache = (CFF_SubrCache)cache_;
+    FT_Memory      memory;
+
+
+    if ( !cache )
+      return;
+    memory = cache->memory;
+    cff_subr_cache_forget( cache, NULL );
+    FT_FREE( cache );
+  }
+
+
+  /* A glyph's load begins: what it calls is kept until the next begins. */
+  FT_LOCAL_DEF( void )
+  cff_subr_cache_begin_glyph( void*  cache_ )
+  {
+    CFF_SubrCache  cache = (CFF_SubrCache)cache_;
+
+
+    if ( cache )
+      cache->glyph++;
+  }
+
+
+  /* Get element `element' of `index' (a subroutine index of `owner', */
+  /* left on its stream), reading it on a miss.                       */
+  FT_LOCAL_DEF( FT_Error )
+  cff_subr_cache_get( void*      cache_,
+                      void*      owner,
+                      CFF_Index  idx,
+                      FT_UInt    element,
+                      FT_Byte*  *start,
+                      FT_Byte*  *limit )
+  {
+    CFF_SubrCache  cache = (CFF_SubrCache)cache_;
+    FT_Error       error = FT_Err_Ok;
+    FT_Stream      stream;
+    FT_Memory      memory;
+    CFF_SubrEntry  entry;
+    FT_UInt        bucket, next;
+    FT_ULong       off1, off2 = 0;
+
+
+    if ( !cache || !idx || element >= idx->count )
+      return FT_THROW( Invalid_Argument );
+
+    bucket = cff_subr_bucket( idx, element );
+    for ( entry = cache->buckets[bucket]; entry; entry = entry->hash_next )
+    {
+      if ( entry->index == idx && entry->element == element )
+      {
+        cff_subr_unlink( cache, entry );
+        cff_subr_push( cache, entry );
+        entry->glyph = cache->glyph;
+        cache->hits++;
+        *start = entry->data;
+        *limit = entry->data + entry->size;
+        return FT_Err_Ok;
+      }
+    }
+    cache->misses++;
+
+    /* the element's offsets, as cff_index_access_element reads them */
+    stream = idx->stream;
+    memory = cache->memory;
+    if ( FT_STREAM_SEEK( idx->start + idx->hdr_size +
+                         element * idx->off_size ) )
+      return error;
+    off1 = cff_index_read_offset( idx, &error );
+    if ( error )
+      return error;
+    next = element;
+    if ( off1 != 0 )
+    {
+      do
+      {
+        next++;
+        off2 = cff_index_read_offset( idx, &error );
+      } while ( !error && off2 == 0 && next < idx->count );
+    }
+    if ( error )
+      return error;
+    if ( off2 > stream->size + 1                    ||
+         idx->data_offset > stream->size - off2 + 1 )
+      off2 = stream->size - idx->data_offset + 1;
+    if ( !off1 || off2 <= off1 )
+      return FT_THROW( Invalid_Table );   /* an empty subroutine */
+
+    /* room, from the least recently used not called by this glyph */
+    while ( cache->bytes + ( off2 - off1 ) > CFF_SUBR_CACHE_SIZE &&
+            cache->oldest && cache->oldest->glyph != cache->glyph )
+      cff_subr_remove( cache, cache->oldest );
+
+    if ( FT_ALLOC( entry, sizeof ( *entry ) + off2 - off1 ) )
+      return error;
+    entry->owner   = owner;
+    entry->index   = idx;
+    entry->element = element;
+    entry->glyph   = cache->glyph;
+    entry->size    = off2 - off1;
+    if ( FT_STREAM_SEEK( idx->data_offset + off1 - 1 )   ||
+         FT_STREAM_READ( entry->data, entry->size )      )
+    {
+      FT_FREE( entry );
+      return error;
+    }
+    entry->hash_next        = cache->buckets[bucket];
+    cache->buckets[bucket]  = entry;
+    cff_subr_push( cache, entry );
+    cache->bytes += entry->size;
+
+    *start = entry->data;
+    *limit = entry->data + entry->size;
+    return FT_Err_Ok;
+  }
+
+
   FT_LOCAL_DEF( void )
   cff_index_forget_element( CFF_Index  idx,
                             FT_Byte**  pbytes )
@@ -2144,12 +2404,15 @@
                            priv->local_subrs_offset ) )
         goto Exit;
 
-      error = cff_index_init( &subfont->local_subrs_index, stream, 1, cff2 );
+      /* Diptyx: a streamed font's are read as they are called */
+      error = cff_index_init( &subfont->local_subrs_index, stream,
+                              stream->base != NULL, cff2 );
       if ( error )
         goto Exit;
 
-      error = cff_index_get_pointers( &subfont->local_subrs_index,
-                                      &subfont->local_subrs, NULL, NULL );
+      if ( stream->base )
+        error = cff_index_get_pointers( &subfont->local_subrs_index,
+                                        &subfont->local_subrs, NULL, NULL );
       if ( error )
         goto Exit;
     }
@@ -2286,7 +2549,8 @@
 
       /* next, read the global subrs index */
       if ( FT_SET_ERROR( cff_index_init( &font->global_subrs_index,
-                                         stream, 1, cff2 ) ) )
+                                         stream, stream->base != NULL,
+                                         cff2 ) ) )
         goto Exit;
     }
     else
@@ -2320,7 +2584,8 @@
            FT_SET_ERROR( cff_index_init( &string_index,
                                          stream, 1, cff2 ) )                 ||
            FT_SET_ERROR( cff_index_init( &font->global_subrs_index,
-                                         stream, 1, cff2 ) )                 ||
+                                         stream, stream->base != NULL,
+                                         cff2 ) )                 ||
            FT_SET_ERROR( cff_index_get_pointers( &string_index,
                                                  &font->strings,
                                                  &font->string_pool,
@@ -2483,8 +2748,9 @@
 
     font->num_glyphs = font->charstrings_index.count;
 
-    error = cff_index_get_pointers( &font->global_subrs_index,
-                                    &font->global_subrs, NULL, NULL );
+    if ( stream->base )   /* Diptyx: else read as they are called */
+      error = cff_index_get_pointers( &font->global_subrs_index,
+                                      &font->global_subrs, NULL, NULL );
 
     if ( error )
       goto Exit;

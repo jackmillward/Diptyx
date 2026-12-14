@@ -2162,8 +2162,17 @@
             zone->cursor = ip;  /* save current instruction pointer */
 
             zone++;
-            zone->base   = decoder->locals[idx];
-            zone->limit  = decoder->locals[idx + 1];
+            if ( decoder->locals )
+            {
+              zone->base   = decoder->locals[idx];
+              zone->limit  = decoder->locals[idx + 1];
+            }
+            else if ( !decoder->get_subr_callback                   ||
+                      decoder->get_subr_callback(
+                        (TT_Face)decoder->builder.face,
+                        decoder->current_subfont, FALSE, idx,
+                        &zone->base, &zone->limit )                  )
+              zone->base = zone->limit = NULL;
             zone->cursor = zone->base;
 
             if ( !zone->base || zone->limit == zone->base )
@@ -2206,8 +2215,17 @@
             zone->cursor = ip;  /* save current instruction pointer */
 
             zone++;
-            zone->base   = decoder->globals[idx];
-            zone->limit  = decoder->globals[idx + 1];
+            if ( decoder->globals )
+            {
+              zone->base   = decoder->globals[idx];
+              zone->limit  = decoder->globals[idx + 1];
+            }
+            else if ( !decoder->get_subr_callback                   ||
+                      decoder->get_subr_callback(
+                        (TT_Face)decoder->builder.face,
+                        decoder->current_subfont, TRUE, idx,
+                        &zone->base, &zone->limit )                  )
+              zone->base = zone->limit = NULL;
             zone->cursor = zone->base;
 
             if ( !zone->base || zone->limit == zone->base )

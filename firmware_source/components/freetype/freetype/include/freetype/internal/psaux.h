@@ -47,6 +47,10 @@ FT_BEGIN_HEADER
     FT_Int    darken_params[8];
     FT_Int32  random_seed;
 
+    /* Diptyx: the CFF driver's cache of subroutines of fonts read */
+    /* from streams (cffload.c), or NULL                            */
+    void*     subr_cache;
+
   } PS_DriverRec, *PS_Driver;
 
 
@@ -630,6 +634,17 @@ FT_BEGIN_HEADER
                                      FT_Byte**  pointer,
                                      FT_ULong*  length );
 
+  /* Diptyx: fetch subroutine `idx' (biased) of a font whose subroutines */
+  /* were not loaded (read from a stream): the global ones if `global',   */
+  /* else `subfont''s; the bytes stay valid until the glyph is loaded.    */
+  typedef FT_Error
+  (*CFF_Decoder_Get_Subr_Callback)( TT_Face       face,
+                                    CFF_SubFont   subfont,
+                                    FT_Bool       global,
+                                    FT_UInt       idx,
+                                    FT_Byte*     *start,
+                                    FT_Byte*     *limit );
+
   typedef void
   (*CFF_Decoder_Free_Glyph_Callback)( TT_Face    face,
                                       FT_Byte**  pointer,
@@ -676,6 +691,7 @@ FT_BEGIN_HEADER
 
     CFF_Decoder_Get_Glyph_Callback   get_glyph_callback;
     CFF_Decoder_Free_Glyph_Callback  free_glyph_callback;
+    CFF_Decoder_Get_Subr_Callback    get_subr_callback;
 
     /* Type 1 stuff */
     FT_Service_PsCMaps  psnames;      /* for seac */
@@ -1215,6 +1231,7 @@ FT_BEGIN_HEADER
 
     CFF_Decoder_Get_Glyph_Callback   get_glyph_callback;
     CFF_Decoder_Free_Glyph_Callback  free_glyph_callback;
+    CFF_Decoder_Get_Subr_Callback    get_subr_callback;
 
   } CFF_Decoder;
 

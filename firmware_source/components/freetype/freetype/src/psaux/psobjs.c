@@ -2443,6 +2443,7 @@
 
       ps_decoder->get_glyph_callback  = cff_decoder->get_glyph_callback;
       ps_decoder->free_glyph_callback = cff_decoder->free_glyph_callback;
+      ps_decoder->get_subr_callback   = cff_decoder->get_subr_callback;
     }
   }
 
