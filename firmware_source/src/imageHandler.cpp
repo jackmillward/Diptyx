@@ -40,14 +40,6 @@ int pictureDeadZone = PICTURE_DEAD_ZONE_DEFAULT;
 
 static const char *TAG = "Image";
 
-// Without C++ exceptions, a std::vector that cannot be allocated aborts, so a picture's large
-// buffers are checked first: whether bytes fit in the largest free block, with room left for
-// the rest of the page.
-static bool fits(size_t bytes)
-{
-    return heap_caps_get_largest_free_block(MALLOC_CAP_8BIT) >= bytes + 64 * 1024;
-}
-
 // Resampling. Images are resized by a Lanczos filter of three lobes, widened by the
 // reduction when shrinking so that every source pixel contributes (as Pillow and
 // ImageMagick resize), in linear light, where averaging light is what the eye sees from
@@ -78,7 +70,8 @@ template <typename T> struct FastAllocator {
     T *allocate(size_t n)
     {
         T *p = (T *)fastAlloc(n * sizeof(T));
-        if (!p) abort(); // as operator new does when memory runs out
+        if (!p && Memory::release()) p = (T *)fastAlloc(n * sizeof(T));
+        if (!p) throw std::bad_alloc();   // as operator new does once nothing more gives way
         return p;
     }
     void deallocate(T *p, size_t) { heap_caps_free(p); }
@@ -218,85 +211,120 @@ void filterRow(const uint16_t *source, uint16_t *target, const Taps &taps)
     }
 }
 
-// Filter the columns of a linear image of width by sourceH pixels into sRGB values,
-// targetH rows of them. An output row is the weighted sum of whole source rows, so memory is
-// read in order: down a column, each pixel was a separate line of the PSRAM's cache.
-bool filterColumns(const uint16_t *rows, int width, int sourceH, uint8_t *target, int targetH)
+class RowResampler {
+public:
+    RowResampler(int sourceW, int sourceH, int targetW, int targetH, uint8_t *target);
+    ~RowResampler();
+    // The next source row: sourceW bytes of sRGB gray.
+    void add(const uint8_t *row);
+    // Complete the picture should its source have ended early.
+    void finish();
+    int rows() const { return in; }
+private:
+    int sourceW, sourceH, targetW, targetH;
+    uint8_t *target;
+    std::unique_ptr<Taps> across, down;   // none where the size does not change
+    std::unique_ptr<uint16_t[]> line, filtered;
+    std::unique_ptr<int32_t[]> sums;      // slots rows of targetW
+    int slots = 0;
+    int in = 0;     // source rows added
+    int next = 0;   // the first output row not finished
+};
+
+} // namespace
+
+// Resizes a gray picture as its rows arrive, in order, into target, targetW by targetH bytes
+// of sRGB gray, without holding the source: each row is filtered to the target's width, then
+// added into the few output rows whose vertical taps take it, an output row finished when its
+// last tap's row arrives. So a picture of any height costs a few rows of sums (about eight,
+// as each output row's taps overlap its neighbors') at the target's width, rather than the
+// whole source at that width, which a tall PNG (4000 rows into a 648-pixel column, 5 MB)
+// could not have. The sums are the same products the whole-image filter added, so the
+// result is the same to the bit.
+RowResampler::RowResampler(int sourceW, int sourceH, int targetW, int targetH, uint8_t *target)
+    : sourceW(sourceW), sourceH(sourceH), targetW(targetW), targetH(targetH), target(target)
 {
-    if (targetH == sourceH) {
-        for (size_t i = 0; i < (size_t)width * sourceH; i++) target[i] = toSRGB(rows[i]);
-        return true;
+    if (targetW != sourceW) {
+        across = std::make_unique<Taps>(lanczosTaps(sourceW, targetW));
+        line.reset(new uint16_t[sourceW]);
     }
-    Taps taps = lanczosTaps(sourceH, targetH);
-    int32_t *sums = (int32_t *)fastAlloc(width * sizeof(int32_t));
-    if (!sums) return false;
-    for (int i = 0; i < targetH; i++) {
-        const int16_t *w = &taps.weight[(size_t)i * taps.span];
-        memset(sums, 0, width * sizeof(int32_t));
-        for (int k = 0; k < taps.count[i]; k++) {
-            const uint16_t *row = rows + (size_t)(taps.first[i] + k) * width;
-            int32_t weight = w[k];
-            for (int x = 0; x < width; x++) sums[x] += row[x] * weight;
+    filtered.reset(new uint16_t[targetW]);
+    if (targetH != sourceH) {
+        down = std::make_unique<Taps>(lanczosTaps(sourceH, targetH));
+        // The output rows taking a source row are consecutive, so a ring of as many slots as
+        // the most that take any one holds their sums.
+        for (int i = 0, j = 0; i < targetH; i++) {
+            int end = down->first[i] + down->count[i];
+            if (j < i) j = i;
+            while (j + 1 < targetH && down->first[j + 1] < end) j++;
+            slots = std::max(slots, j - i + 1);
         }
-        uint8_t *out = target + (size_t)i * width;
-        for (int x = 0; x < width; x++) out[x] = toSRGB((sums[x] + (1 << (WEIGHT_BITS - 1))) >> WEIGHT_BITS);
+        sums.reset(new int32_t[(size_t)slots * targetW]);
     }
-    heap_caps_free(sums);
-    return true;
 }
 
+RowResampler::~RowResampler() = default;
+
+void RowResampler::add(const uint8_t *row)
+{
+    if (in >= sourceH) return;
+    int y = in++;
+    linearizeRow(row, sourceW, across ? line.get() : filtered.get());
+    if (across) filterRow(line.get(), filtered.get(), *across);
+    if (!down) {
+        uint8_t *out = target + (size_t)y * targetW;
+        for (int x = 0; x < targetW; x++) out[x] = toSRGB(filtered[x]);
+        return;
+    }
+    for (int i = next; i < targetH && down->first[i] <= y; i++) {
+        int k = y - down->first[i];
+        if (k >= down->count[i]) continue;
+        int32_t *sum = &sums[(size_t)(i % slots) * targetW];
+        if (k == 0) memset(sum, 0, targetW * sizeof(int32_t));
+        int32_t weight = down->weight[(size_t)i * down->span + k];
+        for (int x = 0; x < targetW; x++) sum[x] += filtered[x] * weight;
+        if (k == down->count[i] - 1) {
+            uint8_t *out = target + (size_t)i * targetW;
+            for (int x = 0; x < targetW; x++) out[x] = toSRGB((sum[x] + (1 << (WEIGHT_BITS - 1))) >> WEIGHT_BITS);
+            if (i == next) next++;
+        }
+    }
+}
+
+void RowResampler::finish()
+{
+    // A picture that ended early (a damaged file) is black below, as its decoder left it.
+    if (in < sourceH) {
+        std::unique_ptr<uint8_t[]> black(new uint8_t[sourceW]());
+        while (in < sourceH) add(black.get());
+    }
+}
+
+namespace {
+
 // Resize a whole gray image; null when the result cannot be allocated, even once the caches
-// have given way (malloc frees none itself, as new does).
+// have given way.
 uint8_t *resample(const uint8_t *source, int sourceW, int sourceH, int targetW, int targetH)
 {
-    uint16_t *rows = nullptr, *line = nullptr;
-    uint8_t *out = nullptr;
-    auto freeBuffers = Memory::onUnwind([&] { free(rows); heap_caps_free(line); free(out); });
-    for (int attempt = 0; attempt < 2; attempt++) {
-        rows = (uint16_t *)heap_caps_malloc((size_t)targetW * sourceH * sizeof(uint16_t), MALLOC_CAP_8BIT);
-        line = (uint16_t *)fastAlloc((size_t)sourceW * sizeof(uint16_t));
-        out = (uint8_t *)heap_caps_malloc((size_t)targetW * targetH, MALLOC_CAP_8BIT);
-        if (rows && line && out) break;
-        free(rows); heap_caps_free(line); free(out);
-        rows = line = nullptr; out = nullptr;
-        if (attempt || !Memory::release()) break;
-    }
-    bool ok = rows && line && out;
-    if (ok) {
-        Taps taps;
-        if (targetW != sourceW) taps = lanczosTaps(sourceW, targetW);
-        for (int y = 0; y < sourceH; y++) {
-            uint16_t *row = rows + (size_t)y * targetW;
-            linearizeRow(source + (size_t)y * sourceW, sourceW, targetW != sourceW ? line : row);
-            if (targetW != sourceW) filterRow(line, row, taps);
-        }
-        ok = filterColumns(rows, targetW, sourceH, out, targetH);
-    }
-    free(rows);
-    heap_caps_free(line);
-    if (!ok) {
-        free(out);
-        return nullptr;
-    }
+    uint8_t *out = (uint8_t *)Memory::allocate((size_t)targetW * targetH);
+    if (!out) return nullptr;
+    auto freeOut = Memory::onUnwind([&] { free(out); });
+    RowResampler resampler(sourceW, sourceH, targetW, targetH, out);
+    for (int y = 0; y < sourceH; y++) resampler.add(source + (size_t)y * sourceW);
     return out;
 }
 
 } // namespace
 
 struct PNGContext {
-    uint16_t* out;        // the rows at the target width, in linear light
-    int outW;
-    int outH;
-
+    RowResampler* resampler;   // takes each row as it is decoded
     int srcW;
     int srcH;
 
     int hasAlpha;         // a tRNS chunk was read
     uint32_t transparent; // its transparent gray or RGB value, for images without a palette
 
-    const Taps* taps;     // the horizontal filter, when the width changes
     uint8_t* row;         // a row at the source's width
-    uint16_t* line;       // and in linear light
     int paletteSize;      // entries of paletteGray made, from the first row, or 0
     uint8_t paletteGray[256]; // each palette entry's pixel as pngPixel gives it
 };
@@ -382,8 +410,7 @@ static uint8_t pngPixel(const PNGDRAW* d, const PNGContext* ctx, int x)
     return (gray * alpha + 255 * (255 - alpha) + 127) / 255;
 }
 
-// Each row is filtered to the output's width as it is decoded, so a large image is never
-// held at its full width; decodePNGAndScale then filters the columns.
+// Each row goes to the resampler as it is decoded, so the picture is never held whole.
 void pngLineCallbackBody(PNGDRAW* pDraw);
 // Called from C, so nothing may be thrown back into it.
 void pngLineCallback(PNGDRAW* pDraw) noexcept
@@ -394,11 +421,7 @@ void pngLineCallback(PNGDRAW* pDraw) noexcept
 void pngLineCallbackBody(PNGDRAW* pDraw)
 {
     PNGContext* ctx = s_pngCtx;
-    if (!ctx || !ctx->out) return;
-    int y = pDraw->y;
-    if (y >= ctx->outH) return;
-
-    uint16_t* out = &ctx->out[(size_t)y * ctx->outW];
+    if (!ctx || !ctx->resampler || pDraw->y >= ctx->srcH) return;
     // The common kinds without the general case's work for each pixel: a palette's entries
     // looked up (a pixel of each made once, through pngPixel), and 8-bit gray or color
     // without transparency.
@@ -426,8 +449,7 @@ void pngLineCallbackBody(PNGDRAW* pDraw)
             ctx->row[x] = (pixels[0] * 299 + pixels[1] * 587 + pixels[2] * 114) / 1000;
     else
         for (int x = 0; x < ctx->srcW; x++) ctx->row[x] = pngPixel(pDraw, ctx, x);
-    linearizeRow(ctx->row, ctx->srcW, ctx->taps ? ctx->line : out);
-    if (ctx->taps) filterRow(ctx->line, out, *ctx->taps);
+    ctx->resampler->add(ctx->row);
 }
 
 
@@ -448,8 +470,12 @@ struct JpegContext {
     OutCtx out;
 };
 
+// JPEGDEC draws a strip of blocks at a time, left to right; each strip is gathered at the
+// decoded width and its rows given to the resampler once its last block arrives, so the
+// decoded picture is never held whole.
 struct JpegDecodeContext {
-    uint8_t* output;
+    RowResampler* resampler;
+    std::vector<uint8_t> strip;   // rows of width, as many as a strip has
     int width;
     int height;
 };
@@ -466,46 +492,25 @@ static int jpegDrawCallbackBody(JPEGDRAW* pDraw)
     if (!pDraw || !pDraw->pPixels || !pDraw->pUser || pDraw->iBpp != 8) {
         return 0; // Abort decoding
     }
-
     auto* ctx = static_cast<JpegDecodeContext*>(pDraw->pUser);
     auto* src = reinterpret_cast<const uint8_t*>(pDraw->pPixels);
-
-    // iWidth is the source row stride. iWidthUsed is the valid width
-    // of the block, which can be smaller at the right edge.
-    for (int y = 0; y < pDraw->iHeight; ++y) {
-        const int dstY = pDraw->y + y;
-
-        if (dstY < 0 || dstY >= ctx->height) {
-            continue;
-        }
-
-        const int dstX = pDraw->x;
-        if (dstX >= ctx->width) {
-            continue;
-        }
-
-        const int copyWidth =
-            (dstX < 0)
-                ? (pDraw->iWidthUsed + dstX)
-                : pDraw->iWidthUsed;
-
-        const int srcX = (dstX < 0) ? -dstX : 0;
-        const int actualWidth =
-            (copyWidth < ctx->width - (dstX < 0 ? 0 : dstX))
-                ? copyWidth
-                : ctx->width - (dstX < 0 ? 0 : dstX);
-
-        if (actualWidth <= 0) {
-            continue;
-        }
-
-        memcpy(
-            ctx->output + dstY * ctx->width + (dstX < 0 ? 0 : dstX),
-            src + y * pDraw->iWidth + srcX,
-            actualWidth
-        );
+    const int x = pDraw->x, rows = pDraw->iHeight;
+    if (x < 0 || x >= ctx->width || rows <= 0) return 1;
+    if (ctx->strip.size() < (size_t)ctx->width * rows) ctx->strip.resize((size_t)ctx->width * rows);
+    // iWidth is the source row stride; iWidthUsed the block's valid width, smaller at the
+    // right edge.
+    const int used = std::min(pDraw->iWidthUsed, ctx->width - x);
+    for (int y = 0; y < rows; ++y)
+        memcpy(&ctx->strip[(size_t)y * ctx->width + x], src + (size_t)y * pDraw->iWidth, used);
+    if (x + used < ctx->width) return 1;   // more of the strip to come
+    // Rows JPEGDEC skipped (a damaged picture) are black, as the buffer it drew into was.
+    std::vector<uint8_t> black;
+    while (ctx->resampler->rows() < pDraw->y) {
+        black.resize(ctx->width);
+        ctx->resampler->add(black.data());
     }
-
+    for (int y = 0; y < rows && pDraw->y + y < ctx->height; ++y)
+        if (pDraw->y + y >= ctx->resampler->rows()) ctx->resampler->add(&ctx->strip[(size_t)y * ctx->width]);
     return 1; // Continue decoding
 }
 
@@ -712,7 +717,6 @@ void Image::decodeJPEGAndScale(int targetW, int targetH)
         ESP_LOGE(TAG, "Could not open JPEG: %s", imagePath.c_str());
         return;
     }
-    const size_t size = source->size();
     JPEGDEC jpeg;
     auto openJpeg = [&] {
         return source->seek(0) &&
@@ -728,16 +732,16 @@ void Image::decodeJPEGAndScale(int targetW, int targetH)
         // JPEGDEC draws only the first scan of a progressive JPEG, at an eighth of its
         // size, so decode the whole image with stb_image instead, from the whole file. That
         // holds every component's coefficients at once, about 12 bytes a pixel, so a large
-        // picture may not fit: then the first scan, scaled up, is drawn rather than nothing.
+        // picture may not fit, even once the caches have given way: then the first scan,
+        // scaled up, is drawn rather than nothing.
         jpeg.close();
         bool drawn = false;
-        if (fits(size)) {
-            uint8_t *data = (uint8_t *)malloc(size);
-            auto freeData = Memory::onUnwind([&] { free(data); });
-            if (data && source->seek(0) && source->read(data, size) == size)
-                drawn = decodeWithStb(data, size, targetW, targetH);
-            free(data); data = nullptr;
-        }
+        const size_t size = source->size();
+        uint8_t *data = (uint8_t *)Memory::allocate(size);
+        auto freeData = Memory::onUnwind([&] { free(data); });
+        if (data && source->seek(0) && source->read(data, size) == size)
+            drawn = decodeWithStb(data, size, targetW, targetH);
+        free(data); data = nullptr;
         if (drawn) return;
         ESP_LOGW(TAG, "Drawing the progressive JPEG's first scan instead");
         if (!openJpeg()) {
@@ -745,7 +749,6 @@ void Image::decodeJPEGAndScale(int targetW, int targetH)
             return;
         }
     }
-ESP_LOGI(TAG, "timestamp 03 %d %d",1,esp_timer_get_time());
     // Must be set AFTER openRAM().
     jpeg.setPixelType(EIGHT_BIT_GRAYSCALE);
 
@@ -763,14 +766,6 @@ ESP_LOGI(TAG, "timestamp 03 %d %d",1,esp_timer_get_time());
         scale++;
     }
 
-    // When the decoded picture would not fit in memory, decode it smaller, as JPEGDEC scales
-    // as it decodes, and resize it up: a softer picture rather than none.
-    auto decodedBytes = [&](int s) {
-        int d = 1 << s;
-        return (size_t)((srcW + d - 1) / d) * ((srcH + d - 1) / d);
-    };
-    while (scale < 3 && !fits(decodedBytes(scale))) scale++;
-
     const int divisor = 1 << scale;
     const int decodeOptions = (scale == 0) ? 0 : divisor;
 
@@ -778,56 +773,30 @@ ESP_LOGI(TAG, "timestamp 03 %d %d",1,esp_timer_get_time());
     const int outW = (srcW + divisor - 1) / divisor;
     const int outH = (srcH + divisor - 1) / divisor;
 
-    if (outW <= 0 || outH <= 0 ||
-        outW > 10000 || outH > 10000 ||
-        static_cast<size_t>(outW) * outH > 4'000'000) {
+    if (outW <= 0 || outH <= 0 || outW > 10000 || outH > 10000) {
         ESP_LOGE(TAG, "Invalid JPEG decode size %dx%d", outW, outH);
         jpeg.close();
-            return;
+        return;
     }
-ESP_LOGI(TAG, "timestamp 05 %d %d",1,esp_timer_get_time());
-    // ---------- Allocate output ----------
-    if (!fits((size_t)outW * outH)) {
-        ESP_LOGE(TAG, "JPEG of %dx%d left out: %dx%d does not fit in memory", srcW, srcH, outW, outH);
-        jpeg.close();
-            return;
-    }
-    std::vector<uint8_t> decodeBuffer(outW * outH);
 
-    JpegDecodeContext ctx {
-        decodeBuffer.data(),
-        outW,
-        outH
-    };
-
+    // ---------- Decode, resized as the rows arrive ----------
+    imageData.resize((size_t)targetW * targetH);
+    RowResampler resampler(outW, outH, targetW, targetH, imageData.data());
+    JpegDecodeContext ctx { &resampler, {}, outW, outH };
     jpeg.setUserPointer(&ctx);
-ESP_LOGI(TAG, "timestamp 06 %d %d",1,esp_timer_get_time());
-    // Keep decoder output blocks small to limit temporary memory use.
-    //jpeg.setMaxOutputSize(1);
-
-    // ---------- Decode ----------
     const int result = jpeg.decode(0, 0, decodeOptions);
     const int error = jpeg.getLastError();
-ESP_LOGI(TAG, "timestamp 07 %d %d",1,esp_timer_get_time());
     jpeg.close();
 
     if (!result) {
         ESP_LOGE(TAG, "JPEG decode failed: %d", error);
+        std::vector<uint8_t>().swap(imageData);
         return;
     }
-
-    imageWidth = outW;
-    imageHeight = outH;
-    imageData.swap(decodeBuffer);
-ESP_LOGI(TAG, "original scale: %dx%d (divisor=%d)",
-             imageWidth, imageHeight, divisor);
-    // ---------- Optional final resize ----------
-    if (imageWidth != targetW || imageHeight != targetH) {
-        scaleImage(targetW, targetH);
-    }
-ESP_LOGI(TAG, "timestamp 08 %d %d",1,esp_timer_get_time());
-    ESP_LOGI(TAG, "JPEG decoded %dx%d (scale=%d)",
-             imageWidth, imageHeight, scale);
+    resampler.finish();
+    imageWidth = targetW;
+    imageHeight = targetH;
+    ESP_LOGI(TAG, "JPEG decoded %dx%d at 1/%d into %dx%d", srcW, srcH, divisor, targetW, targetH);
 }
 
 // void Image::decodeJPEGAndScale(int targetW, int targetH)
@@ -935,9 +904,8 @@ ESP_LOGI(TAG, "timestamp 08 %d %d",1,esp_timer_get_time());
 // }
 
 
-// Decode a progressive JPEG with stb_image, which holds the whole image at once. Shrink it
-// as JPEGDEC would, averaging down by a power of two up to 8, then scale it to the target
-// size.
+// Decode a progressive JPEG with stb_image, which holds the whole image at once, then scale
+// it to the target size.
 bool Image::decodeWithStb(const uint8_t *data, size_t size, int targetW, int targetH)
 {
     int width, height, components;
@@ -971,13 +939,16 @@ bool Image::decodeWithStb(const uint8_t *data, size_t size, int targetW, int tar
     return true;
 }
 
+// Interlaced PNGs are decoded whole by stb_image, about three bytes a pixel with the file,
+// so larger ones are left out. Those of both corpora are at most 0.3 megapixels.
+static const size_t INTERLACED_PIXELS = 1'000'000;
+
 void Image::decodePNGAndScale(int targetW, int targetH)
 {
-    uint16_t *out = nullptr;
     stbi_uc *pixels = nullptr;
     uint8_t *scaled = nullptr;
     char *data = nullptr;   // the whole file, for stb_image's interlaced path alone
-    auto freeAll = Memory::onUnwind([&] { free(data); free(out); stbi_image_free(pixels); free(scaled); s_pngCtx = nullptr; });
+    auto freeAll = Memory::onUnwind([&] { free(data); stbi_image_free(pixels); free(scaled); s_pngCtx = nullptr; });
 
     // --- Open the PNG, read in pieces as it decodes ---
     if (!basePath.empty() && zip == nullptr) {
@@ -995,10 +966,14 @@ void Image::decodePNGAndScale(int targetW, int targetH)
 
     // PNGdec does not decode Adam7 interlaced PNGs (the interlace method, the last byte of
     // IHDR, at offset 28, is 1), so stb_image does: gray and alpha, composited over white
-    // as the rows PNGdec decodes are, then resized as a whole.
+    // as the rows PNGdec decodes are, then resized.
     if (interlaced) {
+        if ((size_t)imageWidth * imageHeight > INTERLACED_PIXELS) {
+            ESP_LOGE(TAG, "Interlaced PNG of %dx%d left out: larger than %u pixels", imageWidth, imageHeight, (unsigned)INTERLACED_PIXELS);
+            return;
+        }
         int width, height, channels;
-        if (!fits(size) || !(data = (char *)malloc(size)) || !source->seek(0) || source->read((uint8_t *)data, size) != size) {
+        if (!(data = (char *)Memory::allocate(size)) || !source->seek(0) || source->read((uint8_t *)data, size) != size) {
             ESP_LOGE(TAG, "Interlaced PNG of %u bytes left out: it does not fit in memory", (unsigned)size);
             free(data); data = nullptr;
             return;
@@ -1009,82 +984,45 @@ void Image::decodePNGAndScale(int targetW, int targetH)
             ESP_LOGE(TAG, "Interlaced PNG decode failed: %s", stbi_failure_reason());
             return;
         }
-        if (!fits((size_t)width * height)) {
-            ESP_LOGE(TAG, "Interlaced PNG of %dx%d left out: it does not fit in memory", width, height);
-            stbi_image_free(pixels); pixels = nullptr;
-            return;
-        }
-        std::vector<uint8_t> gray((size_t)width * height);
-        for (size_t i = 0; i < gray.size(); i++) {
-            unsigned v = pixels[2 * i], a = pixels[2 * i + 1];
-            gray[i] = (v * a + 255 * (255 - a) + 127) / 255;
+        // Composited a row at a time into the resampler.
+        imageData.resize((size_t)targetW * targetH);
+        RowResampler resampler(width, height, targetW, targetH, imageData.data());
+        std::unique_ptr<uint8_t[]> gray(new uint8_t[width]);
+        for (int y = 0; y < height; y++) {
+            const stbi_uc *p = pixels + (size_t)y * width * 2;
+            for (int x = 0; x < width; x++) {
+                unsigned v = p[2 * x], a = p[2 * x + 1];
+                gray[x] = (v * a + 255 * (255 - a) + 127) / 255;
+            }
+            resampler.add(gray.get());
         }
         stbi_image_free(pixels); pixels = nullptr;
-        scaled = (width == targetW && height == targetH) ? nullptr
-                 : resample(gray.data(), width, height, targetW, targetH);
-        if (scaled) {
-            imageData.assign(scaled, scaled + (size_t)targetW * targetH);
-            free(scaled); scaled = nullptr;
-            imageWidth = targetW;
-            imageHeight = targetH;
-        } else if (width == targetW && height == targetH) {
-            imageData.swap(gray);
-            imageWidth = width;
-            imageHeight = height;
-        } else {
-            ESP_LOGE(TAG, "PNG: resize to %dx%d failed, leaving the picture out", targetW, targetH);
-            std::vector<uint8_t>().swap(imageData);
-            imageWidth = imageHeight = 0;
-        }
+        imageWidth = targetW;
+        imageHeight = targetH;
         ESP_LOGI(TAG, "Interlaced PNG decoded by stb_image %dx%d", width, height);
-        return;
-    }
-
-    // --- Output buffer: the rows at the target width, in linear light ---
-    size_t outSize = (size_t)targetW * imageHeight; // temporary: original height
-    out = (uint16_t*)heap_caps_malloc(outSize * sizeof(uint16_t), MALLOC_CAP_8BIT);
-    if (!out) {
-        ESP_LOGE(TAG, "PNG output alloc failed");
-        free(data); data = nullptr;
         return;
     }
 
     // The decoder holds its inflate window and buffers, about 50 KB, so it is allocated
     // rather than put on the main task's 70 KB stack, which it nearly filled.
-    std::unique_ptr<PNG> decoder(new (std::nothrow) PNG);
-    if (!decoder) {
-        ESP_LOGE(TAG, "PNG decoder alloc failed");
-        free(data); data = nullptr;
-        free(out); out = nullptr;
-        return;
-    }
+    std::unique_ptr<PNG> decoder(new PNG);
     PNG &png = *decoder;
 
-    // Rows are filtered to the target width as they are decoded; columns afterward.
+    // Rows go to the resampler as they are decoded, into the picture at its target size.
+    imageData.resize((size_t)targetW * targetH);
+    RowResampler resampler(imageWidth, imageHeight, targetW, targetH, imageData.data());
     PNGContext ctx {
-        .out      = out,
-        .outW     = targetW,       // horizontal scale
-        .outH     = imageHeight,   // keep natural height for now
+        .resampler = &resampler,
         .srcW     = imageWidth,
         .srcH     = imageHeight,
         .hasAlpha = 0,
         .transparent = 0,
-        .taps     = nullptr,
         .row      = nullptr,
-        .line     = nullptr,
         .paletteSize = 0,
         .paletteGray = {}
     };
-    Taps taps;
     FastVector<uint8_t> row(imageWidth);
-    FastVector<uint16_t> line;
     ctx.row = row.data();
-    if (targetW != imageWidth) {
-        taps = lanczosTaps(imageWidth, targetW);
-        line.resize(imageWidth);
-        ctx.taps = &taps;
-        ctx.line = line.data();
-    }
 
     s_pngCtx = &ctx;
 
@@ -1095,8 +1033,7 @@ void Image::decodePNGAndScale(int targetW, int targetH)
     if (rc != PNG_SUCCESS) {
         ESP_LOGE(TAG, "PNG open failed: %d", rc);
         s_pngCtx = nullptr;
-        free(data); data = nullptr;
-        free(out); out = nullptr;
+        std::vector<uint8_t>().swap(imageData);
         return;
     }
     ctx.hasAlpha = png.hasAlpha();
@@ -1104,23 +1041,12 @@ void Image::decodePNGAndScale(int targetW, int targetH)
 
     png.decode(nullptr, 0);
     png.close();
-
     s_pngCtx = nullptr;
-    free(data); data = nullptr;
+    resampler.finish();
 
-    // --- The columns filtered to the target height, into imageData ---
-    imageData.resize((size_t)targetW * targetH);
-    if (!filterColumns(out, targetW, ctx.outH, imageData.data(), targetH)) {
-        ESP_LOGE(TAG, "PNG column filter alloc failed");
-        imageData.clear();
-        free(out); out = nullptr;
-        return;
-    }
-    free(out); out = nullptr;
+    ESP_LOGI(TAG, "PNG decoded %dx%d (final target %dx%d)", imageWidth, imageHeight, targetW, targetH);
     imageWidth  = targetW;
     imageHeight = targetH;
-
-    ESP_LOGI(TAG, "PNG decoded %dx%d (final target %dx%d)", imageWidth, ctx.outH, targetW, targetH);
 }
 
 
@@ -1211,10 +1137,6 @@ void Image::fillPage(int width, int height)
     uint8_t fill = 0;
     for (long seen = 0; fill < 255 && (seen += histogram[fill]) <= count / 2; fill++);
     int left = (width - std::min(imageWidth, width)) / 2, top = (height - std::min(imageHeight, height)) / 2;
-    if (!fits((size_t)width * height)) {
-        ESP_LOGE(TAG, "Page of %dx%d for the picture does not fit in memory", width, height);
-        return;
-    }
     std::vector<uint8_t> page(width * height, fill);
     for (int y = 0; y < std::min(imageHeight, height); y++)
         memcpy(&page[(top + y) * width + left], &imageData[y * imageWidth], std::min(imageWidth, width));

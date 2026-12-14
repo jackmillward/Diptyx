@@ -45,6 +45,12 @@ namespace Memory {
     void onShortage(Releaser releaser);
     // Ask every releaser to give way; whether any memory was freed.
     bool release();
+    // malloc and realloc, but should they fail, what is kept only to save time is asked to
+    // give way and they try once more, as operator new does: for a decoder's C allocations
+    // (stb_image's, a picture's buffers), which otherwise failed while the caches held
+    // memory they would have given up. Null if there is still no room.
+    void *allocate(size_t bytes);
+    void *reallocate(void *p, size_t bytes);
 
     // Held while a cache's containers are being changed, so a failed allocation in the middle
     // of it does not free them underneath.

@@ -54,6 +54,29 @@ bool Memory::release()
     return freed;
 }
 
+void *Memory::allocate(size_t bytes)
+{
+    void *p = malloc(bytes);
+    if (!p && bytes && release()) p = malloc(bytes);
+    return p;
+}
+
+// A realloc that fails leaves the block as it was, so it is asked for again; GCC takes the
+// second call for a use after the first freed it.
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wuse-after-free"
+void *Memory::reallocate(void *old, size_t bytes)
+{
+    void *p = realloc(old, bytes);
+    if (!p && bytes && release()) p = realloc(old, bytes);
+    return p;
+}
+#pragma GCC diagnostic pop
+
+// For stb_image, which is C (lib/stb_image/src/stb_image.c).
+extern "C" void *memoryAllocate(size_t bytes) { return Memory::allocate(bytes); }
+extern "C" void *memoryReallocate(void *p, size_t bytes) { return Memory::reallocate(p, bytes); }
+
 Memory::Busy::Busy() { if (xTaskGetCurrentTaskHandle() == mainTask) busy++; }
 Memory::Busy::~Busy() { if (xTaskGetCurrentTaskHandle() == mainTask) busy--; }
 
