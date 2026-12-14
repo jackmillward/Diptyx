@@ -1,3 +1,4 @@
+#include "cacheStats.h"
 #include "allocation.h"
 #include "profile.h"
 #include <htmlParser.h>
@@ -12,6 +13,14 @@
 #include "hyphenator.h"
 
 //This code is a heavily modified version of Atomic 14's Epub reader
+
+extern CacheStats::Counter styleSheetStats;
+// Style sheets parsed again at each reading of a chapter, as nothing keeps them: a chapter's
+// own <style> sheets, and the sheets it links after one.
+static CacheStats::Counter inlineStyleStats("chapter style sheets");
+// Pictures' own sizes, kept for a book while it is open (Book::ImageSizes), looked up
+// while measuring; Image::prepare counts every reading of a picture's header.
+static CacheStats::Counter imageSizeStats("picture sizes");
 static const char *TAG = "HTML Parser";
 
 const std::vector<std::string_view> HEADER_TAGS = {"h1", "h2", "h3", "h4", "h5", "h6"};
@@ -384,6 +393,7 @@ void HtmlParser::layoutImage(const std::string &imagePath, Style style)
     int width, height;
     if(imageSizes->find(imagePath, width, height))
     {
+      imageSizeStats.hit();
       image.cached=true;
       image.imageHeight = height;
       image.imageWidth = width;
@@ -396,6 +406,7 @@ void HtmlParser::layoutImage(const std::string &imagePath, Style style)
   // smaller than the counting that wrote it, and the pages' starts no longer matched.
   if(!image.cached)
   {
+    if(!drawPage && indexingMode == false && imageSizes) imageSizeStats.miss();
     image.prepare();
     image.cached = true;   // parseImage need not read its size again
   }
@@ -630,7 +641,10 @@ bool HtmlParser::VisitEnter(const xml::XMLElement &element, const xml::XMLAttrib
   else if (strcasecmp(tag_name, "style") == 0) // a style sheet in the chapter
   {
     for (const xml::XMLNode *child = element.FirstChild(); child; child = child->NextSibling())
-      if (child->ToText()) styleSheet.parse(child->Value(), base_path);
+      if (child->ToText()) {
+        inlineStyleStats.miss(strlen(child->Value()));
+        styleSheet.parse(child->Value(), base_path);
+      }
     sheetsShared = false; // no other chapter has this sheet
     registerFontFaces();
     return false;
@@ -722,6 +736,10 @@ bool HtmlParser::VisitEnter(const xml::XMLElement &element, const xml::XMLAttrib
               ESP_LOGI(TAG, "css path: %s", css_path.c_str());
               std::string sequence = sheetSequence + css_path + "\n";
               const StyleSheet *kept = sheetsShared ? this->epub->styleSheetAfter(sequence) : nullptr;
+              if (sheetsShared) {
+                  if (kept) styleSheetStats.hit();
+                  else styleSheetStats.miss();
+              }
               if (kept) {
                   styleSheet = *kept;
                   registerFontFaces();
@@ -731,6 +749,8 @@ bool HtmlParser::VisitEnter(const xml::XMLElement &element, const xml::XMLAttrib
                   if (raw_css) {
                       std::string css(reinterpret_cast<char *>(raw_css), css_size); // construct with length
                       free(raw_css);
+                      if (sheetsShared) styleSheetStats.missBytes += css_size;
+                      else inlineStyleStats.miss(css_size);
                       styleSheet.parse(css, css_path);
                       registerFontFaces();
                   }

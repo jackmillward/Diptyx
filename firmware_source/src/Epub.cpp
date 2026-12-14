@@ -1,4 +1,5 @@
 #include "allocation.h"
+#include "cacheStats.h"
 #include "profile.h"
 #include "mbedtls/sha1.h"
 #include <strings.h>
@@ -874,6 +875,12 @@ int EpubParser::getCurrentChapter(int currentPage)
 
 bool EpubParser::drawFromPageStarts = true;
 
+// Spreads drawn: a hit is one laid out from its left page's recorded start; a miss, from an
+// earlier page's or the chapter's, its "pages skipped" the pages laid out to reach it. "Chapter
+// text parsed" counts each spread's reading of its chapter, with the bytes read.
+static CacheStats::Counter spreadStartStats("spread starts"), skippedStats("pages laid out to reach a spread"),
+    parsedStats("chapter text parsed");
+
 bool EpubParser::renderPageToBuffers(int pageNumber, unsigned char *leftScreenBuffer, unsigned char *rightScreenBuffer, int pageCacheIndex)
 {
   int currentPageInChapter = getCurrentPageInChapter(pageNumber);
@@ -900,8 +907,19 @@ bool EpubParser::renderPageToBuffers(int pageNumber, unsigned char *leftScreenBu
               start ? (startPage == currentPageInChapter ? "its start" : "an earlier page's start") : currentPageInChapter == 0 ? "the chapter's start, where it begins"
               : currentChapter >= (int)activeBook->pageStarts.size() || currentPageInChapter >= (int)activeBook->pageStarts[currentChapter].size()
                   ? "the chapter's start, its start unknown" : "the chapter's start, its start unusable");
+  if(start && startPage == currentPageInChapter) spreadStartStats.hit();
+  else if(currentPageInChapter > 0)
+  {
+    spreadStartStats.miss();
+    for(int page = start ? startPage : 0; page < currentPageInChapter; page++) skippedStats.miss();
+  }
   std::string currentChapterPath = get_spine_item(currentChapter);
   ChapterReader text(this, currentChapterPath);
+  // Counted however the reading ends.
+  struct Parsed {
+    ChapterReader &text;
+    ~Parsed() { parsedStats.miss(text.consumed()); }
+  } parsed{text};
   if(text.ok())
     {
         Device::getInstance().renderer->clearScreenBuffer(leftScreenBuffer);
@@ -1366,6 +1384,7 @@ std::string EpubParser::cache_font(const std::string &item_href, int &fontClass)
 // picture or a book's fonts still find room; the least recently used file goes first.
 // Other files read whole (style sheets), now that chapters are read through ChapterReader.
 static const size_t ITEM_CACHE_BYTES = 256 * 1024, ITEM_CACHE_SPARE = 2048 * 1024;
+static CacheStats::Counter itemStats("items", ITEM_CACHE_BYTES);
 
 EpubParser::~EpubParser()
 {
@@ -1376,7 +1395,9 @@ bool EpubParser::releaseCaches()
 {
   bool held = !m_itemCache.empty();
   for (auto &item : m_itemCache) heap_caps_free(item.data);
+  if (!m_itemCache.empty()) itemStats.dropped();
   std::vector<CachedItem>().swap(m_itemCache);
+  itemStats.holds(0, 0);
   // Chapters being read are let go when their reading ends.
   for (size_t i = 0; i < m_chapterCache.size();)
   {
@@ -1390,6 +1411,8 @@ bool EpubParser::releaseCaches()
 
 // Chapters' text kept whole, in blocks of this size, within this budget.
 static const size_t CHAPTER_BLOCK = 64 * 1024, CHAPTER_CACHE_BYTES = 1024 * 1024;
+// Misses count the bytes inflated; drops, the chapters let go half kept, or all at once.
+static CacheStats::Counter chapterStats("chapters", CHAPTER_CACHE_BYTES);
 
 void EpubParser::dropChapter(ChapterText *chapter)
 {
@@ -1397,6 +1420,7 @@ void EpubParser::dropChapter(ChapterText *chapter)
   m_chapterBytes -= chapter->blocks.size() * CHAPTER_BLOCK;
   m_chapterCache.erase(std::find(m_chapterCache.begin(), m_chapterCache.end(), chapter));
   delete chapter;
+  chapterStats.holds(m_chapterBytes, m_chapterCache.size());
 }
 
 EpubParser::ChapterReader::ChapterReader(EpubParser *epub, const std::string &item_href) : epub(epub)
@@ -1408,6 +1432,7 @@ EpubParser::ChapterReader::ChapterReader(EpubParser *epub, const std::string &it
     if (chapter->path == path && chapter->complete && !chapter->discard)
     {
       cached = chapter;
+      chapterStats.hit();
       chapter->readers++;
       chapter->used = ++epub->m_itemUse;
       length = chapter->size;
@@ -1419,6 +1444,7 @@ EpubParser::ChapterReader::ChapterReader(EpubParser *epub, const std::string &it
     ESP_LOGE(TAG, "Failed to read item %s", path.c_str());
     return;
   }
+  chapterStats.miss();
   length = stream->size();
   // Kept as it is inflated if it fits, the chapters read least recently giving way; a
   // chapter half kept (its reading stopped early) is not.
@@ -1431,6 +1457,7 @@ EpubParser::ChapterReader::ChapterReader(EpubParser *epub, const std::string &it
       if (!chapter->readers && (!oldest || chapter->used < oldest->used)) oldest = chapter;
     if (!oldest) return;
     epub->dropChapter(oldest);
+    chapterStats.evicted();
   }
   filling = new ChapterText();
   filling->path = path;
@@ -1438,6 +1465,7 @@ EpubParser::ChapterReader::ChapterReader(EpubParser *epub, const std::string &it
   filling->readers = 1;
   filling->used = ++epub->m_itemUse;
   epub->m_chapterCache.push_back(filling);
+  chapterStats.holds(epub->m_chapterBytes, epub->m_chapterCache.size());
 }
 
 EpubParser::ChapterReader::~ChapterReader()
@@ -1447,7 +1475,11 @@ EpubParser::ChapterReader::~ChapterReader()
   {
     if (!chapter) continue;
     chapter->readers--;
-    if (!chapter->readers && (chapter->discard || !chapter->complete)) epub->dropChapter(chapter);
+    if (!chapter->readers && (chapter->discard || !chapter->complete))
+    {
+      epub->dropChapter(chapter);
+      chapterStats.dropped();
+    }
   }
 }
 
@@ -1475,6 +1507,7 @@ long EpubParser::ChapterReader::readSome(char *buffer, size_t size)
   }
   size_t n = stream->read(reinterpret_cast<uint8_t *>(buffer), size);
   if (n == 0) return -1;   // shorter than the zip said: damaged
+  chapterStats.missBytes += n;
   // Kept as it is inflated, unless memory has run short meanwhile.
   if (filling && !filling->discard)
   {
@@ -1493,6 +1526,7 @@ long EpubParser::ChapterReader::readSome(char *buffer, size_t size)
         }
         filling->blocks.push_back(kept);
         epub->m_chapterBytes += CHAPTER_BLOCK;
+        chapterStats.holds(epub->m_chapterBytes, epub->m_chapterCache.size());
       }
       size_t take = std::min(n - done, CHAPTER_BLOCK - at);
       memcpy(filling->blocks[block] + at, buffer + done, take);
@@ -1519,6 +1553,7 @@ uint8_t *EpubParser::get_item_contents(const std::string &item_href, size_t *siz
       memcpy(copy, item.data, item.size + 1);
       item.used = ++m_itemUse;
       if (size) *size = item.size;
+      itemStats.hit();
       return copy;
     }
   size_t length = 0;
@@ -1528,6 +1563,7 @@ uint8_t *EpubParser::get_item_contents(const std::string &item_href, size_t *siz
     ESP_LOGE(TAG, "Failed to read item %s", path.c_str());
     return nullptr;
   }
+  itemStats.miss(length);
   // Returned to the caller, but freed should keeping a copy of it throw.
   auto unwindContent = Memory::onUnwind([&] { free(content); });
   if (size) *size = length;
@@ -1543,6 +1579,7 @@ uint8_t *EpubParser::get_item_contents(const std::string &item_href, size_t *siz
       held -= oldest->size + 1;
       heap_caps_free(oldest->data);
       m_itemCache.erase(oldest);
+      itemStats.evicted();
     }
     if (heap_caps_get_free_size(MALLOC_CAP_SPIRAM) >= ITEM_CACHE_SPARE + length + 1)
       if (uint8_t *kept = (uint8_t *)heap_caps_malloc(length + 1, MALLOC_CAP_SPIRAM))
@@ -1550,6 +1587,7 @@ uint8_t *EpubParser::get_item_contents(const std::string &item_href, size_t *siz
         auto unwindKept = Memory::onUnwind([&] { heap_caps_free(kept); });
         memcpy(kept, content, length + 1);
         m_itemCache.push_back({path, kept, length, ++m_itemUse});
+        itemStats.holds(held + length + 1, m_itemCache.size());
       }
   }
   return content;
@@ -1620,8 +1658,16 @@ const StyleSheet *EpubParser::styleSheetAfter(const std::string &sequence) const
   return found == m_styleSheets.end() ? nullptr : &found->second;
 }
 
+// A chapter's linked style sheets, parsed, by the sequence of them (htmlParser.cpp counts
+// the lookups; misses count the bytes parsed).
+CacheStats::Counter styleSheetStats("style sheets");
+
 void EpubParser::keepStyleSheet(const std::string &sequence, const StyleSheet &sheet)
 {
-  if (m_styleSheets.size() >= 4) m_styleSheets.clear();
+  if (m_styleSheets.size() >= 4) {
+    styleSheetStats.evicted(m_styleSheets.size());
+    m_styleSheets.clear();
+  }
   m_styleSheets[sequence] = sheet;
+  styleSheetStats.holds(0, m_styleSheets.size());
 }

@@ -643,6 +643,11 @@
 
   } CFF_SubrCacheRec, *CFF_SubrCache;
 
+  /* Diptyx: the cache's counts, for the firmware's "cache stats": */
+  /* hits, misses, entries let go for room, bytes read on misses,  */
+  /* and the bytes and entries held, in that order.               */
+  unsigned long  diptyx_cff_subr_counts[6];
+
 
   static FT_UInt
   cff_subr_bucket( CFF_Index  index,
@@ -700,6 +705,8 @@
     *link = entry->hash_next;
     cff_subr_unlink( cache, entry );
     cache->bytes -= entry->size;
+    diptyx_cff_subr_counts[4] = cache->bytes;
+    diptyx_cff_subr_counts[5]--;
     FT_FREE( entry );
   }
 
@@ -796,12 +803,14 @@
         cff_subr_push( cache, entry );
         entry->glyph = cache->glyph;
         cache->hits++;
+        diptyx_cff_subr_counts[0]++;
         *start = entry->data;
         *limit = entry->data + entry->size;
         return FT_Err_Ok;
       }
     }
     cache->misses++;
+    diptyx_cff_subr_counts[1]++;
 
     /* the element's offsets, as cff_index_access_element reads them */
     stream = idx->stream;
@@ -832,7 +841,10 @@
     /* room, from the least recently used not called by this glyph */
     while ( cache->bytes + ( off2 - off1 ) > CFF_SUBR_CACHE_SIZE &&
             cache->oldest && cache->oldest->glyph != cache->glyph )
+    {
       cff_subr_remove( cache, cache->oldest );
+      diptyx_cff_subr_counts[2]++;
+    }
 
     if ( FT_ALLOC( entry, sizeof ( *entry ) + off2 - off1 ) )
       return error;
@@ -851,6 +863,9 @@
     cache->buckets[bucket]  = entry;
     cff_subr_push( cache, entry );
     cache->bytes += entry->size;
+    diptyx_cff_subr_counts[3] += entry->size;
+    diptyx_cff_subr_counts[4]  = cache->bytes;
+    diptyx_cff_subr_counts[5]++;
 
     *start = entry->data;
     *limit = entry->data + entry->size;

@@ -1,3 +1,4 @@
+#include "cacheStats.h"
 #include "allocation.h"
 #include "profile.h"
 /*
@@ -288,9 +289,37 @@ void OutlineFont::close()
     pixels = 0;
 }
 
+// Every face's glyphs, rendered (with the bytes of their bitmaps), their advances measured
+// without rendering, and their glyph indexes, looked up in the character map.
+static CacheStats::Counter glyphStats("glyphs"), advanceStats("advances"), indexStats("glyph indexes");
+static size_t glyphBytes, glyphCount;
+
+// FreeType's cache of CFF subroutines read from streamed fonts (cffload.c), which counts in C.
+extern "C" unsigned long diptyx_cff_subr_counts[6];
+static struct CffSubrStats : CacheStats::Counter {
+    CffSubrStats() : Counter("cff subroutines", 128 * 1024)   // its CFF_SUBR_CACHE_SIZE
+    {
+        sync = [](Counter &c, bool reset) {
+            unsigned long *n = diptyx_cff_subr_counts;
+            if (reset) n[0] = n[1] = n[2] = n[3] = 0;
+            c.hits = n[0];
+            c.misses = n[1];
+            c.evictions = n[2];
+            c.missBytes = n[3];
+            c.holds(n[4], n[5]);
+        };
+    }
+} cffSubrStats;
+
 void OutlineFont::clearCache()
 {
-    for (auto &entry : cache) free(entry.second.bits);
+    if (!cache.empty()) glyphStats.dropped();
+    for (auto &entry : cache) {
+        if (entry.second.bits) glyphBytes -= (size_t)entry.second.pitch * entry.second.rows;
+        free(entry.second.bits);
+    }
+    glyphCount -= cache.size();
+    glyphStats.holds(glyphBytes, glyphCount);
     cache.clear();
     advances.clear();
 }
@@ -326,7 +355,11 @@ bool OutlineFont::setPixelSize(int size)
 uint32_t OutlineFont::glyphIndex(int codepoint)
 {
     auto found = indexes.find(codepoint);
-    if (found != indexes.end()) return found->second;
+    if (found != indexes.end()) {
+        indexStats.hit();
+        return found->second;
+    }
+    indexStats.miss();
     uint32_t index = face ? FT_Get_Char_Index(face, codepoint) : 0;
     indexes[codepoint] = index;
     return index;
@@ -378,7 +411,11 @@ int OutlineFont::advance(int codepoint)
     // A bitmap strike's advance comes with its glyph.
     if (!FT_IS_SCALABLE(face)) return glyph(codepoint).advance;
     auto known = advances.find(codepoint);
-    if (known != advances.end()) return known->second;
+    if (known != advances.end()) {
+        advanceStats.hit();
+        return known->second;
+    }
+    advanceStats.miss();
     int pixels = outlineAdvance(codepoint);
     advances[codepoint] = pixels;
     return pixels;
@@ -389,9 +426,14 @@ const OutlineFont::Glyph &OutlineFont::glyph(int codepoint, bool gray)
     gray = gray && face && FT_IS_SCALABLE(face);
     int key = gray ? codepoint | (1 << 30) : codepoint;   // code points are below 2^21
     auto found = cache.find(key);
-    if (found != cache.end()) return found->second;
+    if (found != cache.end()) {
+        glyphStats.hit();
+        return found->second;
+    }
+    glyphStats.miss();
     int scaled = face && FT_IS_SCALABLE(face) ? advance(codepoint) : 0;
     Glyph &glyph = cache[key];
+    glyphStats.holds(glyphBytes, ++glyphCount);
     if (!face) return glyph;
     ProfileSpan span(PROFILE_GLYPH);
     // The target mode lets FreeType choose the font's hints, or the auto-hinter for a
@@ -405,6 +447,7 @@ const OutlineFont::Glyph &OutlineFont::glyph(int codepoint, bool gray)
         ESP_LOGW(TAG, "Glyph U+%04X of %s not loaded: FreeType error %d", codepoint,
                  face->family_name ? face->family_name : "?", error);
         cache.erase(key);
+        glyphStats.holds(glyphBytes, --glyphCount);
         static Glyph failed;
         failed = Glyph();
         failed.advance = scaled;
@@ -428,6 +471,8 @@ const OutlineFont::Glyph &OutlineFont::glyph(int codepoint, bool gray)
         size_t bytes = (size_t)glyph.pitch * glyph.rows;
         if (bytes) glyph.bits = (uint8_t *)heap_caps_calloc(1, bytes, MALLOC_CAP_SPIRAM);
         if (!glyph.bits) { glyph.width = glyph.rows = 0; return glyph; }
+        glyphBytes += bytes;
+        glyphStats.holds(glyphBytes, glyphCount);
         int stride = slot->bitmap.pitch > 0 ? slot->bitmap.pitch : -slot->bitmap.pitch;
         for (int r = 0; r < glyph.rows; r++)
             for (int c = 0; c < glyph.width; c++) {
@@ -447,7 +492,11 @@ const OutlineFont::Glyph &OutlineFont::glyph(int codepoint, bool gray)
     if (bytes && slot->bitmap.pixel_mode == FT_PIXEL_MODE_MONO)
     {
         glyph.bits = (uint8_t *)heap_caps_malloc(bytes, MALLOC_CAP_SPIRAM);
-        if (glyph.bits) memcpy(glyph.bits, slot->bitmap.buffer, bytes);
+        if (glyph.bits) {
+            memcpy(glyph.bits, slot->bitmap.buffer, bytes);
+            glyphBytes += bytes;
+            glyphStats.holds(glyphBytes, glyphCount);
+        }
     }
     if (!glyph.bits) glyph.width = glyph.rows = 0;
     return glyph;

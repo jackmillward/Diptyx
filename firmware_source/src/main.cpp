@@ -1,3 +1,4 @@
+#include "cacheStats.h"
 #include "allocation.h"
 #include <map>
 #include <sys/stat.h>
@@ -175,6 +176,10 @@ static volatile int chapterRequested = -1;
 static char openRequest[256];
 static volatile bool openRequested = false;
 static volatile bool libraryRequested = false;
+// A book whose pages, position, and saved fonts the host asked to forget ("cache forget
+// PATH"), so its next opening is its first.
+static char forgetRequest[256];
+static volatile bool forgetRequested = false;
 // A Wi-Fi scan the host asked for ("wifi scan"), which the main loop runs and logs.
 static volatile bool wifiScanRequested = false;
 // Example networks in the menus ("wifi examples on" or "off"), or -1.
@@ -737,6 +742,7 @@ void main_task(void *param) {
     notificationHandler->splashDueAt = esp_timer_get_time() + SPLASH_GRACE_US; // while the fonts and library load
     renderer->fontHandler.indexFonts(); //load the fonts
     memoryCheckpoint("fonts indexed");
+    BookFontCache::emptyIfAsked();   // here, rather than in the opening a test then times
 
     menuHandler =  new MenuHandler(renderer); //populate the handlers
     memoryCheckpoint("menus");
@@ -1200,6 +1206,40 @@ void main_task(void *param) {
                 }
             }
             ESP_LOGI(TAG, "open %s: %s", path.c_str(), outcome);
+            readyOwed = true;
+        }
+        if(forgetRequested)
+        {
+            // As if never opened: no page counts or starts, at its first page, and the books'
+            // fonts gone from the card when the firmware next starts (the host restarts it,
+            // so nothing kept in memory serves the opening either).
+            forgetRequested = false;
+            std::string path = forgetRequest;
+            if(path.rfind("/sdcard/", 0) != 0) path = "/sdcard" + std::string(path[0] == '/' ? "" : "/") + path;
+            Book *found = nullptr;
+            for(Book *book : device.bookHandler->bookList)
+                if(book->path == path) found = book;
+            const char *outcome = "forgotten";
+            if(!found) outcome = "no such book";
+            else if(device.state == Device::State::Reading && reader->book == found) outcome = "leave the book first";
+            else
+            {
+                if(reader->book == found) reader->close();
+                device.bookHandler->complete(found);
+                found->chapterPageCounts.clear();
+                found->chapterEstimated.clear();
+                found->pageStarts.clear();
+                found->tocPages.clear();
+                found->imageSizes.clear();
+                found->locatedPage = -1;
+                found->totalPageCount = 0;
+                found->currentPage = 0;
+                found->currentPageElementIndex = 0;
+                found->currentPageChapterIndex = 0;
+                device.bookHandler->saveBook(found);
+                BookFontCache::forgetAtStart();
+            }
+            ESP_LOGI(TAG, "cache forget %s: %s", path.c_str(), outcome);
             readyOwed = true;
         }
         if(chapterRequested >= 0)
@@ -2325,6 +2365,31 @@ static void cdcReceivedBody(int itf, cdcacm_event_t *event)
             {
                 ESP_LOGE(TAG, "crash: aborting, as asked");
                 abort();
+            }
+            // "cache stats" prints each cache's counts, "cache reset" zeroes them, and
+            // "cache forget PATH" makes the book's next opening its first (the main loop's).
+            if(strcmp(line, "cache stats") == 0)
+            {
+                // From a task of its own: this callback runs on the USB task, which must be
+                // free to send what is written, or a write longer than the port's buffer waits
+                // for room that never comes and is cut short.
+                xTaskCreate([](void *) noexcept {
+                    Memory::guarded("cacheStats", [] { CacheStats::print(stdout, "cache:"); });
+                    vTaskDelete(NULL);
+                }, "cacheStats", 4096, NULL, 5, NULL);
+                continue;
+            }
+            if(strcmp(line, "cache reset") == 0)
+            {
+                CacheStats::reset();
+                printf("cache: reset\n");
+                continue;
+            }
+            if(strncmp(line, "cache forget ", 13) == 0)
+            {
+                strlcpy(forgetRequest, line + 13, sizeof forgetRequest);
+                forgetRequested = true;
+                continue;
             }
             if(strcmp(line, "refresh library") == 0)
             {

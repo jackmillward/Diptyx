@@ -20,6 +20,7 @@
  * DEALINGS IN THE SOFTWARE.
  */
 
+#include "cacheStats.h"
 #include "allocation.h"
 #include "hyphenator.h"
 #include <stdio.h>
@@ -39,6 +40,8 @@ extern const uint8_t en_us_hyph_end[] asm("_binary_en_us_hyph_end");
 extern const uint8_t en_gb_hyph_start[] asm("_binary_en_gb_hyph_start");
 extern const uint8_t en_gb_hyph_end[] asm("_binary_en_gb_hyph_end");
 
+// Languages' patterns, read into their tables when a book first asks for them.
+static CacheStats::Counter patternStats("hyphenation patterns");
 static std::vector<std::string> tags;                         // by language id
 static std::map<int, std::unique_ptr<Hyphenator>> loaded;    // nullptr where there is none
 static std::map<std::string, std::string> cardIndex;         // index.txt: tag to file
@@ -119,7 +122,11 @@ const Hyphenator *Hyphenator::forLanguage(int id)
 {
     if (id < 0 || id >= (int)tags.size()) return nullptr;
     auto found = loaded.find(id);
-    if (found != loaded.end()) return found->second.get();
+    if (found != loaded.end()) {
+        patternStats.hit();
+        return found->second.get();
+    }
+    patternStats.miss();
     readCardIndex();
     // The tag as given, then without its last subtag, and so on: "en-gb-oxendict", "en-gb", "en".
     std::unique_ptr<Hyphenator> hyphenator;

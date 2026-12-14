@@ -1,3 +1,4 @@
+#include "cacheStats.h"
 #include "allocation.h"
 #include "profile.h"
 #include "frame.h"
@@ -968,9 +969,10 @@ void MenuHandler::openBook(Book *book)
     // has its engravings; otherwise only its band is drawn over the library.
     bool paginate = !book->matchesRenderSettings(book->getCurrentRenderSettings()) || book->chapterPageCounts.empty();
     int64_t noticeFrom = esp_timer_get_time();
+    ESP_LOGI("menu", "timing: opening %s, %s", book->path.c_str(), paginate ? "to be paginated" : "its pages counted");
     profileReport("before opening");
     Device::getInstance().notificationHandler->drawBookOpeningNotification(book->title, paginate);
-    PROFILE_LOG("menu", "timing: opening notice drawn in %lld ms", (long long)((esp_timer_get_time() - noticeFrom) / 1000));
+    ESP_LOGI("menu", "timing: opening notice drawn in %lld ms", (long long)((esp_timer_get_time() - noticeFrom) / 1000));
     profileReport("opening notice");
     if(paginate) {
         // The reader still holds the last book, its chapters and pictures cached (up to
@@ -981,7 +983,7 @@ void MenuHandler::openBook(Book *book)
     Reader *reader = Device::getInstance().reader;
     int64_t loadFrom = esp_timer_get_time();
     bool loaded = !book->badParse && reader->init(book,renderer);
-    PROFILE_LOG("menu", "timing: book loaded in %lld ms", (long long)((esp_timer_get_time() - loadFrom) / 1000));
+    ESP_LOGI("menu", "timing: book loaded in %lld ms", (long long)((esp_timer_get_time() - loadFrom) / 1000));
     profileReport("book loaded");
     if(!loaded)
     {
@@ -997,8 +999,11 @@ void MenuHandler::openBook(Book *book)
     Device::getInstance().activeBookPath = book->path;
     Device::getInstance().recentBookPath = book->path;
     Device::getInstance().saveAppState();
+    int64_t pageFrom = esp_timer_get_time();
     reader->openPage();
     Device::getInstance().notificationHandler->endIndexing();
+    ESP_LOGI("menu", "timing: first spread shown in %lld ms; opened in %lld ms", (long long)((esp_timer_get_time() - pageFrom) / 1000),
+             (long long)((esp_timer_get_time() - noticeFrom) / 1000));
 }
 
 // Open Book settings from the reader. Leaving them returns to the book, and the menu that

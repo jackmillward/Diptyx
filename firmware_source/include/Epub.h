@@ -120,6 +120,7 @@ public:
     ~ChapterReader();
     bool ok() const { return cached || stream; }
     size_t size() const { return length; }
+    size_t consumed() const { return position; }   // bytes read so far
     static long read(void *reader, char *buffer, size_t size);
   private:
     long readSome(char *buffer, size_t size);

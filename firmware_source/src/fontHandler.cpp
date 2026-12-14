@@ -1,3 +1,4 @@
+#include "cacheStats.h"
 #include "allocation.h"
 #include <array>
 #include <cmath>
@@ -558,11 +559,16 @@ OutlineFont &FontHandler::bookFace(bool bold, bool italic, int size, bool &realB
     return textFace(style, realBold, realItalic, drawScale);
 }
 
+// Faces at the sizes text asks for, each a size added to the face it came from.
+static CacheStats::Counter sizedStats("sized faces");
+
 OutlineFont *FontHandler::sizedFace(OutlineFont &base, std::map<std::pair<int, int>, std::unique_ptr<OutlineFont>> &sized, int style, int pixels)
 {
     std::unique_ptr<OutlineFont> &face = sized[{style, pixels}];
-    if (!face)
+    if (face) sizedStats.hit();
+    else
     {
+        sizedStats.miss();
         face = std::make_unique<OutlineFont>();
         if (!base.isScalable())
         {

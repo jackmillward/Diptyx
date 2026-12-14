@@ -1,3 +1,4 @@
+#include "cacheStats.h"
 #include "allocation.h"
 #include "profile.h"
 #include "frame.h"
@@ -115,8 +116,13 @@ bool Reader::prerender(int offset)
     return ready;
 }
 
+// Turns that found their spread laid out ahead (hits) or laid it out then (misses).
+static CacheStats::Counter prerenderStats("prerendered spreads");
+
 bool Reader::renderPages(unsigned char* leftPageFrameBuffer,unsigned char* rightPageFrameBuffer,int pageCacheIndex,int offset)
 {
+    // Each spread's layout is timed, for measuring opening and turning (tools/cache-test).
+    int64_t from = esp_timer_get_time();
     // A spread laid out ahead gives way to a press waiting, even before its chapter is counted.
     auto givingWay = [&]() { return fileParser->giveWayToInput && Device::getInstance().inputPending(); };
     if(givingWay()) return false;
@@ -142,6 +148,8 @@ bool Reader::renderPages(unsigned char* leftPageFrameBuffer,unsigned char* right
     int page = book->currentPage + offset;
     if(fileParser->renderPageToBuffers(page,leftPageFrameBuffer,rightPageFrameBuffer,pageCacheIndex))
     {
+        ESP_LOGI(TAG, "timing: spread at page %d (offset %d) laid out in %lld ms", page, offset,
+                 (long long)((esp_timer_get_time() - from) / 1000));
         // Numbers that rest on estimates are set in italics.
         bool pageEstimated = !book->pagesKnownBefore(fileParser->getCurrentChapter(page));
         this->renderer->drawPageOverlay(leftPageFrameBuffer,page+1,book->totalPageCount,pageEstimated,book->pagesEstimated());
@@ -352,7 +360,12 @@ void Reader::showNext()
     Device::getInstance().clearButtonLatches();
     Device::getInstance().setLatchTimeOut(100000);
     // The next spread, if a press stopped its prerendering, is laid out now.
-    if(!nextReady) renderPages(leftPageFrameBufferNext, rightPageFrameBufferNext, 2, 2);
+    if(nextReady) prerenderStats.hit();
+    else
+    {
+        prerenderStats.miss();
+        renderPages(leftPageFrameBufferNext, rightPageFrameBufferNext, 2, 2);
+    }
     book->currentPage += 2;
 
 
@@ -412,7 +425,12 @@ void Reader::showPrevious()
     Device::getInstance().setLatchTimeOut(100000);
     {
         // The previous spread, if a press stopped its prerendering, is laid out now.
-        if(!previousReady) renderPages(leftPageFrameBufferPrevious, rightPageFrameBufferPrevious, 0, -2);
+        if(previousReady) prerenderStats.hit();
+        else
+        {
+            prerenderStats.miss();
+            renderPages(leftPageFrameBufferPrevious, rightPageFrameBufferPrevious, 0, -2);
+        }
         book->currentPage -= 2;
         if(!fileParser->blockPageOverlay()) renderer->drawBattery(rightPageFrameBufferPrevious,Device::getInstance().getBatteryPercentage());
         ESP_LOGI(TAG, "image present array: %d %d %d",

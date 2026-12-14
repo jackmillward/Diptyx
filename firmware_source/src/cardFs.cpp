@@ -493,6 +493,7 @@ int SharedFiles::realOpen()
 #include "esp_vfs_ops.h"
 #include "esp_heap_caps.h"
 #include "esp_timer.h"
+#include "cacheStats.h"
 #include "ff.h"
 #include "diskio.h"
 #include <cstring>
@@ -512,24 +513,49 @@ static std::string below(const char *path)
     return std::string(CardFs::UNDER) + path;
 }
 
-static int vOpen(void *ctx, const char *path, int flags, int mode) { return static_cast<SharedFiles *>(ctx)->open(path, flags, mode); }
-static int vClose(void *ctx, int fd) { return static_cast<SharedFiles *>(ctx)->close(fd); }
-static ssize_t vRead(void *ctx, int fd, void *dst, size_t size) { return static_cast<SharedFiles *>(ctx)->read(fd, dst, size); }
-static ssize_t vWrite(void *ctx, int fd, const void *src, size_t size) { return static_cast<SharedFiles *>(ctx)->write(fd, src, size); }
-static ssize_t vPread(void *ctx, int fd, void *dst, size_t size, off_t offset) { return static_cast<SharedFiles *>(ctx)->pread(fd, dst, size, offset); }
-static ssize_t vPwrite(void *ctx, int fd, const void *src, size_t size, off_t offset) { return static_cast<SharedFiles *>(ctx)->pwrite(fd, src, size, offset); }
-static off_t vLseek(void *ctx, int fd, off_t offset, int whence) { return static_cast<SharedFiles *>(ctx)->lseek(fd, offset, whence); }
-static int vFstat(void *ctx, int fd, struct stat *st) { return static_cast<SharedFiles *>(ctx)->fstat(fd, st); }
-static int vFsync(void *ctx, int fd) { return static_cast<SharedFiles *>(ctx)->fsync(fd); }
-static int vFcntl(void *ctx, int fd, int cmd, int arg) { return static_cast<SharedFiles *>(ctx)->fcntl(fd, cmd, arg); }
-static int vStat(void *ctx, const char *path, struct stat *st) { return static_cast<SharedFiles *>(ctx)->stat(path, st); }
-static int vUnlink(void *ctx, const char *path) { return static_cast<SharedFiles *>(ctx)->unlink(path); }
-static int vRename(void *ctx, const char *from, const char *to) { return static_cast<SharedFiles *>(ctx)->rename(from, to); }
-static int vTruncate(void *ctx, const char *path, off_t length) { return static_cast<SharedFiles *>(ctx)->truncate(path, length); }
-static int vFtruncate(void *ctx, int fd, off_t length) { return static_cast<SharedFiles *>(ctx)->ftruncate(fd, length); }
+// Every operation on the card, counted and timed, for "cache stats": each costs the device
+// far more than it costs a computer (a folder searched from its start for each name, a FAT
+// sector read for each cluster crossed), so a profile of a book's layout on the host says
+// little about them. Misses count the calls; missBytes, the bytes read or written; us, the
+// microseconds spent in them.
+namespace {
+CacheStats::Counter cOpen("card open"), cClose("card close"), cRead("card read"), cWrite("card write"),
+    cSeek("card seek"), cFstat("card fstat"), cSync("card sync"), cFcntl("card fcntl"), cStat("card stat"),
+    cUnlink("card unlink"), cRename("card rename"), cTruncate("card truncate"), cOpendir("card folder open"),
+    cReaddir("card folder entry"), cDirSeek("card folder seek"), cClosedir("card folder close"),
+    cMkdir("card mkdir"), cRmdir("card rmdir"), cAccess("card access"), cUtime("card utime");
+struct Timed {
+    CacheStats::Counter &counter;
+    int64_t from = esp_timer_get_time();
+    size_t bytes = 0;
+    explicit Timed(CacheStats::Counter &counter) : counter(counter) {}
+    ~Timed()
+    {
+        counter.miss(bytes);
+        counter.micros += esp_timer_get_time() - from;
+    }
+};
+}
+
+static int vOpen(void *ctx, const char *path, int flags, int mode) { Timed t(cOpen); return static_cast<SharedFiles *>(ctx)->open(path, flags, mode); }
+static int vClose(void *ctx, int fd) { Timed t(cClose); return static_cast<SharedFiles *>(ctx)->close(fd); }
+static ssize_t vRead(void *ctx, int fd, void *dst, size_t size) { Timed t(cRead); ssize_t n = static_cast<SharedFiles *>(ctx)->read(fd, dst, size); if (n > 0) t.bytes = n; return n; }
+static ssize_t vWrite(void *ctx, int fd, const void *src, size_t size) { Timed t(cWrite); ssize_t n = static_cast<SharedFiles *>(ctx)->write(fd, src, size); if (n > 0) t.bytes = n; return n; }
+static ssize_t vPread(void *ctx, int fd, void *dst, size_t size, off_t offset) { Timed t(cRead); ssize_t n = static_cast<SharedFiles *>(ctx)->pread(fd, dst, size, offset); if (n > 0) t.bytes = n; return n; }
+static ssize_t vPwrite(void *ctx, int fd, const void *src, size_t size, off_t offset) { Timed t(cWrite); ssize_t n = static_cast<SharedFiles *>(ctx)->pwrite(fd, src, size, offset); if (n > 0) t.bytes = n; return n; }
+static off_t vLseek(void *ctx, int fd, off_t offset, int whence) { Timed t(cSeek); return static_cast<SharedFiles *>(ctx)->lseek(fd, offset, whence); }
+static int vFstat(void *ctx, int fd, struct stat *st) { Timed t(cFstat); return static_cast<SharedFiles *>(ctx)->fstat(fd, st); }
+static int vFsync(void *ctx, int fd) { Timed t(cSync); return static_cast<SharedFiles *>(ctx)->fsync(fd); }
+static int vFcntl(void *ctx, int fd, int cmd, int arg) { Timed t(cFcntl); return static_cast<SharedFiles *>(ctx)->fcntl(fd, cmd, arg); }
+static int vStat(void *ctx, const char *path, struct stat *st) { Timed t(cStat); return static_cast<SharedFiles *>(ctx)->stat(path, st); }
+static int vUnlink(void *ctx, const char *path) { Timed t(cUnlink); return static_cast<SharedFiles *>(ctx)->unlink(path); }
+static int vRename(void *ctx, const char *from, const char *to) { Timed t(cRename); return static_cast<SharedFiles *>(ctx)->rename(from, to); }
+static int vTruncate(void *ctx, const char *path, off_t length) { Timed t(cTruncate); return static_cast<SharedFiles *>(ctx)->truncate(path, length); }
+static int vFtruncate(void *ctx, int fd, off_t length) { Timed t(cTruncate); return static_cast<SharedFiles *>(ctx)->ftruncate(fd, length); }
 
 static DIR *vOpendir(void *ctx, const char *name)
 {
+    Timed t(cOpendir);
     SharedFiles::Dir *core = static_cast<SharedFiles *>(ctx)->dirOpen(name);
     if (!core) return nullptr;
     VfsDir *dir = new (std::nothrow) VfsDir();
@@ -541,9 +567,10 @@ static DIR *vOpendir(void *ctx, const char *name)
     dir->core = core;
     return &dir->dir;
 }
-static struct dirent *vReaddir(void *ctx, DIR *pdir) { return static_cast<SharedFiles *>(ctx)->dirRead(reinterpret_cast<VfsDir *>(pdir)->core); }
+static struct dirent *vReaddir(void *ctx, DIR *pdir) { Timed t(cReaddir); return static_cast<SharedFiles *>(ctx)->dirRead(reinterpret_cast<VfsDir *>(pdir)->core); }
 static int vReaddirR(void *ctx, DIR *pdir, struct dirent *entry, struct dirent **out)
 {
+    Timed t(cReaddir);
     struct dirent *e = static_cast<SharedFiles *>(ctx)->dirRead(reinterpret_cast<VfsDir *>(pdir)->core);
     if (e) {
         *entry = *e;
@@ -553,10 +580,11 @@ static int vReaddirR(void *ctx, DIR *pdir, struct dirent *entry, struct dirent *
     }
     return 0;
 }
-static long vTelldir(void *ctx, DIR *pdir) { return static_cast<SharedFiles *>(ctx)->dirTell(reinterpret_cast<VfsDir *>(pdir)->core); }
-static void vSeekdir(void *ctx, DIR *pdir, long offset) { static_cast<SharedFiles *>(ctx)->dirSeek(reinterpret_cast<VfsDir *>(pdir)->core, offset); }
+static long vTelldir(void *ctx, DIR *pdir) { Timed t(cDirSeek); return static_cast<SharedFiles *>(ctx)->dirTell(reinterpret_cast<VfsDir *>(pdir)->core); }
+static void vSeekdir(void *ctx, DIR *pdir, long offset) { Timed t(cDirSeek); static_cast<SharedFiles *>(ctx)->dirSeek(reinterpret_cast<VfsDir *>(pdir)->core, offset); }
 static int vClosedir(void *ctx, DIR *pdir)
 {
+    Timed t(cClosedir);
     VfsDir *dir = reinterpret_cast<VfsDir *>(pdir);
     int r = static_cast<SharedFiles *>(ctx)->dirClose(dir->core);
     delete dir;
@@ -564,18 +592,20 @@ static int vClosedir(void *ctx, DIR *pdir)
 }
 static int vMkdir(void *ctx, const char *name, mode_t mode)
 {
+    Timed t(cMkdir);
     if (::mkdir(below(name).c_str(), mode) != 0) return -1;
     static_cast<SharedFiles *>(ctx)->notify(name, false);
     return 0;
 }
 static int vRmdir(void *ctx, const char *name)
 {
+    Timed t(cRmdir);
     if (::rmdir(below(name).c_str()) != 0) return -1;
     static_cast<SharedFiles *>(ctx)->notify(name, true);
     return 0;
 }
-static int vAccess(void *, const char *path, int amode) { return ::access(below(path).c_str(), amode); }
-static int vUtime(void *, const char *path, const struct utimbuf *times) { return ::utime(below(path).c_str(), times); }
+static int vAccess(void *, const char *path, int amode) { Timed t(cAccess); return ::access(below(path).c_str(), amode); }
+static int vUtime(void *, const char *path, const struct utimbuf *times) { Timed t(cUtime); return ::utime(below(path).c_str(), times); }
 
 static const esp_vfs_dir_ops_t dirOps = {
     .stat_p = vStat,

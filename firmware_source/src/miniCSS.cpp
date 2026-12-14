@@ -1,4 +1,5 @@
 #include "profile.h"
+#include "cacheStats.h"
 #include "miniCSS.h"
 #include "xmlTree.h"
 #include <sstream>
@@ -373,6 +374,10 @@ bool StyleSheet::matches(const std::vector<Compound> &selector, int last, const 
     return false;
 }
 
+// Hits are elements whose style was remembered; misses, those matched against the rules,
+// with "cascade unremembered" counting the misses whose result depends on where the element is.
+static CacheStats::Counter memoStats("cascade"), contextStats("cascade unremembered");
+
 const StyleMap &StyleSheet::computed(const xml::XMLElement &element) const
 {
     ProfileSpan span(PROFILE_STYLE);
@@ -387,7 +392,11 @@ const StyleMap &StyleSheet::computed(const xml::XMLElement &element) const
         if (part) memoKey += part;
     }
     auto memoized = data->memo.find(memoKey);
-    if (memoized != data->memo.end() && memoized->second.contextFree) return memoized->second.styles;
+    if (memoized != data->memo.end() && memoized->second.contextFree) {
+        memoStats.hit();
+        return memoized->second.styles;
+    }
+    memoStats.miss();
 
     // Find the rules whose last compound could match: by id, by each class, by tag, and any.
     std::vector<int> &candidates = work.candidates;
@@ -438,9 +447,14 @@ const StyleMap &StyleSheet::computed(const xml::XMLElement &element) const
         const Rule &rule = data->rules[candidate];
         if (rule.selector.size() > 1 || rule.selector.back().firstChild || rule.selector.back().lastChild) contextFree = false;
     }
+    if (!contextFree) contextStats.miss();
     if (memoized == data->memo.end()) {
-        if (data->memo.size() >= 512) data->memo.clear();
+        if (data->memo.size() >= 512) {
+            memoStats.evicted(data->memo.size());
+            data->memo.clear();
+        }
         data->memo[memoKey].contextFree = contextFree;
+        memoStats.holds(0, data->memo.size());
     }
     StyleMap &styles = contextFree ? data->memo[memoKey].styles : work.styles;
     styles.clear();

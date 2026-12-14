@@ -20,6 +20,7 @@
  * DEALINGS IN THE SOFTWARE.
  */
 
+#include "cacheStats.h"
 #include "cardFs.h"
 #include "allocation.h"
 #include "bookFontCache.h"
@@ -38,6 +39,8 @@ static const char *TAG = "FONT_CACHE";
 static const char CACHE_DIR[] = "/sdcard/book_data/fonts";
 static const char INDEX_PATH[] = "/sdcard/book_data/fonts/cache.idx";
 static const char INDEX_TEMP[] = "/sdcard/book_data/fonts/cache.idx.tmp";
+// Present, the cache is emptied as it is first read (forgetAtStart).
+static const char FORGET_PATH[] = "/sdcard/book_data/fonts/forget";
 
 // Each cached font's class, size, and when it was last used, as a count that grows with
 // each use. The card's file times cannot serve, as the clock is not set.
@@ -88,6 +91,13 @@ static void load()
     loaded = true;
     mkdir("/sdcard/book_data", 0777);
     mkdir(CACHE_DIR, 0777);
+    struct stat forget;
+    if (stat(FORGET_PATH, &forget) == 0) {
+        // Every font then has no entry, and is removed below as a stray.
+        unlink(INDEX_PATH);
+        unlink(FORGET_PATH);
+        ESP_LOGI(TAG, "Emptying the cache, as asked");
+    }
     FILE *file = fopen(INDEX_PATH, "r");
     auto unwind_file = Memory::onUnwind([&] { if (file) fclose(file); });
     if (file) {
@@ -124,19 +134,27 @@ static void load()
     ESP_LOGI(TAG, "%u fonts cached", (unsigned)entries.size());
 }
 
+// Books' fonts, written out whole on the card, and found there again.
+static CacheStats::Counter cardFontStats("book fonts on the card");
+
 std::string BookFontCache::find(const std::string &key, int &fontClass)
 {
     load();
     auto it = entries.find(key);
-    if (it == entries.end()) return "";
+    if (it == entries.end()) {
+        cardFontStats.miss();
+        return "";
+    }
     std::string path = fontPath(key);
     struct stat st;
     if (stat(path.c_str(), &st) != 0) {
         // The font was removed, perhaps while the card was on a computer.
         entries.erase(it);
         save();
+        cardFontStats.miss();
         return "";
     }
+    cardFontStats.hit();
     it->second.used = ++useCount;
     save();
     fontClass = it->second.fontClass;
@@ -200,6 +218,19 @@ std::string BookFontCache::add(const std::string &key, size_t size, const std::f
     save();
     ESP_LOGI(TAG, "Cached %s (%s, %u bytes)", key.c_str(), family.c_str(), (unsigned)size);
     return path;
+}
+
+void BookFontCache::emptyIfAsked()
+{
+    struct stat st;
+    if (stat(FORGET_PATH, &st) == 0) load();
+}
+
+void BookFontCache::forgetAtStart()
+{
+    mkdir("/sdcard/book_data", 0777);
+    mkdir(CACHE_DIR, 0777);
+    if (FILE *file = fopen(FORGET_PATH, "w")) fclose(file);
 }
 
 bool BookFontCache::holds(const std::string &path)

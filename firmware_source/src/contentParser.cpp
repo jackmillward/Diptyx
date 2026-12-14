@@ -1,3 +1,4 @@
+#include "cacheStats.h"
 #include "profile.h"
 #include "lineBreak.h"
 #include "contentParser.h"
@@ -1024,9 +1025,13 @@ void ContentParser::parseFloatImage(Image &image, Style &style, bool draw)
 // patterns unless the book's CSS says hyphens: none; Book's choice uses them only for
 // hyphens: auto. Soft hyphens break wherever CSS allows (anything but none). Returns the
 // characters, counting first, before the latest break whose part and hyphen fit room.
+// Words broken across lines, worked out afresh at each layout.
+static CacheStats::Counter hyphenStats("words hyphenated");
+
 int ContentParser::hyphenation(const Character &first, const std::vector<Character> &rest, int room, const Style &style, int family)
 {
     ProfileSpan span(PROFILE_HYPHEN);
+    hyphenStats.miss();
     int setting = Device::getInstance().renderSettings.hyphenation;
     if (setting == HYPHENATE_OFF || style.hyphens == HYPHENS_NONE) return 0;
     bool patterns = setting == HYPHENATE_ALWAYS || style.hyphens == HYPHENS_AUTO;
