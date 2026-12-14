@@ -48,6 +48,6 @@ namespace BookFontCache {
     // This says whether a path names a cached font.
     bool holds(const std::string &path);
     // Close the files that faces read from the cache hold open, as before the card is
-    // handed to a computer.
+    // handed to a computer or another book opened, and write the uses counted since.
     void closeFiles();
 }

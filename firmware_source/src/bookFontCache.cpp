@@ -31,6 +31,7 @@
 #include <string.h>
 #include <algorithm>
 #include <map>
+#include <set>
 #include <vector>
 #include "esp_log.h"
 #include "esp_vfs_fat.h"
@@ -52,6 +53,14 @@ struct Entry {
 static std::map<std::string, Entry> entries;
 static uint32_t useCount = 0;
 static bool loaded = false;
+// Uses counted since the index was last written, which closeFiles writes: a book's opening
+// finds each of its fonts, and writing the index at each (a new file, renamed over the
+// old) took about half a second on the card, 9 s for a book of 19 fonts. Should the
+// device stop first, only the order fonts would be removed in is lost.
+static bool unsaved = false;
+// The fonts whose files were found since the files were last closed; a font is looked for
+// only the first time.
+static std::set<std::string> present;
 
 static std::string fontPath(const std::string &key)
 {
@@ -68,6 +77,7 @@ static bool endsWith(const std::string &s, const char *suffix)
 // written to a temporary file and renamed into place.
 static void save()
 {
+    unsaved = false;
     FILE *file = fopen(INDEX_TEMP, "w");
     auto unwind_file = Memory::onUnwind([&] { if (file) fclose(file); });
     if (!file) {
@@ -147,16 +157,19 @@ std::string BookFontCache::find(const std::string &key, int &fontClass)
     }
     std::string path = fontPath(key);
     struct stat st;
-    if (stat(path.c_str(), &st) != 0) {
-        // The font was removed, perhaps while the card was on a computer.
-        entries.erase(it);
-        save();
-        cardFontStats.miss();
-        return "";
+    if (!present.count(key)) {
+        if (stat(path.c_str(), &st) != 0) {
+            // The font was removed, perhaps while the card was on a computer.
+            entries.erase(it);
+            save();
+            cardFontStats.miss();
+            return "";
+        }
+        present.insert(key);
     }
     cardFontStats.hit();
     it->second.used = ++useCount;
-    save();
+    unsaved = true;
     fontClass = it->second.fontClass;
     return path;
 }
@@ -215,6 +228,7 @@ std::string BookFontCache::add(const std::string &key, size_t size, const std::f
         return "";
     }
     entries[key] = {fontClass, size, ++useCount};
+    present.insert(key);
     save();
     ESP_LOGI(TAG, "Cached %s (%s, %u bytes)", key.c_str(), family.c_str(), (unsigned)size);
     return path;
@@ -241,4 +255,6 @@ bool BookFontCache::holds(const std::string &path)
 void BookFontCache::closeFiles()
 {
     OutlineFont::closeStreamFiles();
+    present.clear();   // the card may go to a computer
+    if (unsaved) save();
 }
