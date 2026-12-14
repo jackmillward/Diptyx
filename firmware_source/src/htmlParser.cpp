@@ -18,8 +18,8 @@ extern CacheStats::Counter styleSheetStats;
 // Style sheets parsed again at each reading of a chapter, as nothing keeps them: a chapter's
 // own <style> sheets, and the sheets it links after one.
 static CacheStats::Counter inlineStyleStats("chapter style sheets");
-// Pictures' own sizes, kept for a book while it is open (Book::ImageSizes), looked up
-// while measuring; Image::prepare counts every reading of a picture's header.
+// Pictures' own sizes, kept for a book while it is open (Book::ImageSizes); Image::prepare
+// counts every reading of a picture's header.
 static CacheStats::Counter imageSizeStats("picture sizes");
 static const char *TAG = "HTML Parser";
 
@@ -397,7 +397,9 @@ void HtmlParser::layoutImage(const std::string &imagePath, Style style)
   image.cover = imagePath == epub->getCoverImagePath();
   bool drawPage = drawingPage();
   bool known = false;
-  if(!drawPage && indexingMode == false && imageSizes)
+  // A picture's own size is the same however the page is laid out, so the table serves
+  // counting and drawing too: drawing a spread read the header of each picture on it again.
+  if(imageSizes)
   {
     int width, height;
     if(imageSizes->find(imagePath, width, height))
@@ -415,7 +417,7 @@ void HtmlParser::layoutImage(const std::string &imagePath, Style style)
   // smaller than the counting that wrote it, and the pages' starts no longer matched.
   if(!image.cached)
   {
-    if(!drawPage && indexingMode == false && imageSizes) imageSizeStats.miss();
+    if(imageSizes) imageSizeStats.miss();
     image.prepare();
     image.cached = true;   // parseImage need not read its size again
   }
