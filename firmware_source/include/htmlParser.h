@@ -160,8 +160,8 @@ public:
     bool precedingWhiteSpace = false;
     bool imagePresentOnPage = false;
     bool doneParsing = false;
-    // Stop the walk when free memory runs low, as when the last page needed is laid out.
-    bool outOfMemory();
+    // Stop the walk for a press waiting, where it gives way to input (abandonOnInput).
+    bool givingWay();
     int pageReturn = 0;
     int currentElementIndex = 0;
     int textNodeIndex = -1;       // the text node being laid out, counting every one in the chapter

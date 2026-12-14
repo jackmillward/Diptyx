@@ -154,28 +154,14 @@ HtmlParser::~HtmlParser()
   delete contentParser;
 }
 
-// A chapter laid out as it is parsed allocates in small pieces: its open elements' nodes,
-// Expat's buffer, and the layout's lines and styles. The walk stops once free PSRAM falls below
-// this, which leaves room for any one of them, so no allocation fails during a chapter.
-static const size_t PARSE_RESERVE = 256 * 1024;
-
-bool HtmlParser::outOfMemory()
+// Whether the walk stops for a press waiting, which a spread laid out ahead gives way to.
+bool HtmlParser::givingWay()
 {
   if (abandonOnInput && Device::getInstance().inputPending()) {
     abandoned = doneParsing = true;
     return true;
   }
-  if (heap_caps_get_free_size(MALLOC_CAP_SPIRAM) >= PARSE_RESERVE) return false;
-  // The caches keep 2 MB free as they fill, but memory taken after them, such as a CJK
-  // font's 4 MB of FreeType tables, can leave too little; found setting Noto Sans CJK JP in
-  // Book settings with a book open, its sample page cut short.
-  if (Memory::release()) {
-    ESP_LOGW(TAG, "Memory is low, so cached chapters and pictures are freed");
-    if (heap_caps_get_free_size(MALLOC_CAP_SPIRAM) >= PARSE_RESERVE) return false;
-  }
-  ESP_LOGE(TAG, "Memory is low, so the rest of the chapter is left out");
-  doneParsing = true;
-  return true;
+  return false;
 }
 
 // Compute an element's style: its parent's, with the style sheet's declarations for it
@@ -539,7 +525,7 @@ void HtmlParser::layoutFloat()
 bool HtmlParser::VisitEnter(const xml::XMLElement &element, const xml::XMLAttribute *firstAttribute)
 {
     ProfileSpan span(PROFILE_VISIT);
-  if(doneParsing || outOfMemory()) return false;
+  if(doneParsing || givingWay()) return false;
   const char *tag_name = element.Name();
   if (tocAnchors && !measuring)
     if (const char *id = element.Attribute("id"))
@@ -910,7 +896,7 @@ bool HtmlParser::Visit(const xml::XMLText &text)
 {
     ProfileSpan span(PROFILE_VISIT);
   
-  if(doneParsing || outOfMemory()) return false;
+  if(doneParsing || givingWay()) return false;
   if(styleHierarchy.empty()) return true; // outside the body
   // The text is copied into a buffer kept between nodes, so it is rarely allocated.
   std::string &textValue = this->textValue;
@@ -1337,8 +1323,18 @@ void HtmlParser::parse()
   if (parseInPlace)
   {
     ProfileSpan span(PROFILE_PARSE);
-    if (source) doc.ParseVisiting(source, sourceContext, this, parsedWhole);
-    else doc.ParseVisiting(htmlRaw, htmlLength, this, parsedWhole);
+    // Memory that runs out, once the caches have given way, ends the chapter where it ran
+    // out, as pages are drawn and counted as they go: the rest of it is left out. (A walk that
+    // stopped below a fixed amount of free PSRAM, which this replaces, left out chapters that
+    // would have fit.) Failing in the visit leaves only this parser half done, and it is not
+    // used again.
+    try {
+      if (source) doc.ParseVisiting(source, sourceContext, this, parsedWhole);
+      else doc.ParseVisiting(htmlRaw, htmlLength, this, parsedWhole);
+    } catch (const std::bad_alloc &) {
+      ESP_LOGE(TAG, "Memory ran out, so the rest of the chapter is left out");
+      doneParsing = true;
+    }
   }
   else
   {
