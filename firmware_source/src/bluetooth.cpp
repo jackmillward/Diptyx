@@ -405,6 +405,9 @@ bool Bluetooth::keyFor(const KeyEvent &event, Key &key)
     return false;
 }
 
+// Whether each notification is logged as it came (the console's "bt raw on").
+static bool logRaw = false;
+
 static void inputReport(Peer &p, uint8_t id, const uint8_t *data, size_t length)
 {
     Held now;
@@ -825,6 +828,16 @@ static int connectionEventBody(struct ble_gap_event *event, void * a1)
         uint8_t data[64];
         size_t length = std::min<size_t>(OS_MBUF_PKTLEN(event->notify_rx.om), sizeof data);
         ble_hs_mbuf_to_flat(event->notify_rx.om, data, length, nullptr);
+        if (logRaw) {
+            // Every notification as it came, for learning what a remote sends ("bt raw on"),
+            // reports the report map does not describe among them.
+            char hex[3 * sizeof data + 1] = "";
+            for (size_t i = 0; i < length; i++) snprintf(hex + 3 * i, 4, " %02x", data[i]);
+            int id = -1;
+            for (const Report &r : peer.reports)
+                if (r.valueHandle == event->notify_rx.attr_handle) id = r.id;
+            ESP_LOGI(TAG, "raw: handle %u, report %d:%s", (unsigned)event->notify_rx.attr_handle, id, hex);
+        }
         for (const Report &r : peer.reports)
             if (r.valueHandle == event->notify_rx.attr_handle && r.type == 1) inputReport(peer, r.id, data, length);
         return 0;
@@ -1122,5 +1135,9 @@ void Bluetooth::console(const char *command)
     else if (strcmp(command, "dump") == 0) dump();
     else if (strcmp(command, "forget") == 0) { ble_store_clear(); ESP_LOGI(TAG, "bonds forgotten"); }
     else if (strcmp(command, "memory") == 0) logMemory("now");
-    else ESP_LOGW(TAG, "bt %s: no such command (start, stop, scan, connect N, reconnect, dump, forget, memory)", command);
+    else if (strcmp(command, "raw on") == 0 || strcmp(command, "raw off") == 0) {
+        logRaw = command[5] == 'n';
+        ESP_LOGI(TAG, "raw reports %s", logRaw ? "logged" : "not logged");
+    }
+    else ESP_LOGW(TAG, "bt %s: no such command (start, stop, scan, connect N, reconnect, dump, forget, memory, raw on, raw off)", command);
 }
