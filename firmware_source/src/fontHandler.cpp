@@ -712,6 +712,7 @@ void FontHandler::useBook(const std::string &book)
     scaledFaces.clear();
     mono.scaled.clear();
     embeddedFamilies.clear();
+    familyByName.clear();
     BookFontCache::closeFiles();
     currentBook = book;
 }
@@ -727,6 +728,7 @@ void FontHandler::addEmbeddedFace(const std::string &book, const std::string &fa
         fam.name = fam.label = fam.fontName = family;
         fam.fontClass = fontClass;
         embeddedFamilies.push_back(fam);
+        familyByName.clear();
         known = embeddedFamilies.end() - 1;
     }
     int style = bold + 2 * italic;
@@ -752,14 +754,27 @@ int FontHandler::familyGroup(const fontFamily &fam)
     return serif ? SERIF_INCOMPLETE : SANS_INCOMPLETE;
 }
 
+static CacheStats::Counter familyStats("families by name");
+
 int FontHandler::findFamily(const std::string &name)
 {
-    for (int i = 0; i < (int)embeddedFamilies.size(); i++)
-        if (strcasecmp(embeddedFamilies[i].fontName.c_str(), name.c_str()) == 0) return EMBEDDED_FAMILY + i;
-    for (int i = 0; i < (int)families.size(); i++)
+    std::string key = name;
+    for (char &c : key) c = tolower((unsigned char)c);
+    auto known = familyByName.find(key);
+    if (known != familyByName.end()) {
+        familyStats.hit();
+        return known->second;
+    }
+    familyStats.miss();
+    int found = -1;
+    for (int i = 0; found < 0 && i < (int)embeddedFamilies.size(); i++)
+        if (strcasecmp(embeddedFamilies[i].fontName.c_str(), name.c_str()) == 0) found = EMBEDDED_FAMILY + i;
+    for (int i = 0; found < 0 && i < (int)families.size(); i++)
         if (strcasecmp(families[i].name.c_str(), name.c_str()) == 0 || strcasecmp(families[i].label.c_str(), name.c_str()) == 0 ||
-            strcasecmp(families[i].fontName.c_str(), name.c_str()) == 0) return i;
-    return -1;
+            strcasecmp(families[i].fontName.c_str(), name.c_str()) == 0) found = i;
+    familyByName[key] = found;
+    familyStats.holds(0, familyByName.size());
+    return found;
 }
 
 int FontHandler::fallbackScale(int pixels) const
@@ -849,6 +864,7 @@ bool FontHandler::checkCharExist(int index, bool bold, bool italic)
 void FontHandler::indexFonts() {
     forgetTextFace();
     families.clear();
+    familyByName.clear();
     // Indexing again, after fonts arrive while the device runs, replaces the card's fallbacks,
     // which come before the built-in ones in the chain.
     fallbacks.erase(fallbacks.begin(), fallbacks.end() - embeddedFallbacks);
@@ -944,6 +960,7 @@ void FontHandler::indexFonts() {
     }
     std::sort(families.begin(), families.end(),
               [](const fontFamily &a, const fontFamily &b) { return strcasecmp(a.label.c_str(), b.label.c_str()) < 0; });
+    familyByName.clear();
 
     int64_t t4 = esp_timer_get_time();
     snprintf(indexTimings, sizeof indexTimings, "%d files listed in %lld ms, indexed in %lld ms (%s), built-in %lld ms, names %lld ms",

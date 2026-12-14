@@ -4,6 +4,7 @@
 #include <vector>
 #include <memory>
 #include <map>
+#include <unordered_map>
 #include <functional>
 #include "outlineFont.h"
 
@@ -138,6 +139,10 @@ public:
     // This returns the family a CSS font-family name names, ignoring case, or -1. The book's
     // own font of that name comes before the card's.
     int findFamily(const std::string &name);
+    // findFamily's answers, by the name in lowercase: it is asked for every element whose
+    // style names a family, at every layout, and searching the families by name is slow
+    // with a card of fonts. Forgotten whenever the families change.
+    std::unordered_map<std::string, int> familyByName;
     // A book's own fonts (@font-face), read from the book font cache while it is read, are
     // families numbered from EMBEDDED_FAMILY, which the font menu does not list.
     static const int EMBEDDED_FAMILY = 10000;
