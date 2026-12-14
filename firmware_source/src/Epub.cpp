@@ -175,15 +175,27 @@ std::string normalise_path(const std::string &path)
   return result;
 }
 
+// Read a file of the book's zip into doc as it inflates, rather than inflating it whole
+// first (MacKay's content.opf is 436 KB). False when the file is not in the zip.
+static bool parseZipItem(ZipFile &zip, const std::string &path, xml::XMLDocument &doc, xml::XMLError &result)
+{
+  std::unique_ptr<ByteSource> stream = zip.open_stream(path.c_str());
+  if (!stream) return false;
+  result = doc.Parse([](void *source, char *buffer, size_t size) -> long {
+    return (long)static_cast<ByteSource *>(source)->read(reinterpret_cast<uint8_t *>(buffer), size);
+  }, stream.get());
+  return true;
+}
+
 bool EpubParser::parse_content_opf(std::string &content_opf_file)
 {
-  // read in the content.opf file and parse it
-  char *contents = (char *)zip.read_file_to_memory(content_opf_file.c_str());
-  auto unwindContents = Memory::onUnwind([&] { free(contents); });
-  // parse the contents
   xml::XMLDocument doc;
-  auto result = doc.Parse(contents);
-  free(contents); contents = nullptr;
+  xml::XMLError result = xml::XML_ERROR_PARSING;
+  if (!parseZipItem(zip, content_opf_file, doc, result))
+  {
+    ESP_LOGE(TAG, "Could not find %s", content_opf_file.c_str());
+    return false;
+  }
   if (result != xml::XML_SUCCESS)
   {
     ESP_LOGE(TAG, "Error parsing content.opf - %s", doc.ErrorIDToName(result));
@@ -452,18 +464,13 @@ bool EpubParser::parse_toc_ncx_file()
 
     ESP_LOGI(TAG, "toc path: %s\n", m_toc_ncx_item.c_str());
 
-    char *ncx_data = (char *)zip.read_file_to_memory(m_toc_ncx_item.c_str());
-    auto unwindNcx_data = Memory::onUnwind([&] { free(ncx_data); });
-    if (!ncx_data)
+    xml::XMLDocument doc;
+    xml::XMLError result = xml::XML_ERROR_PARSING;
+    if (!parseZipItem(zip, m_toc_ncx_item, doc, result))
     {
         ESP_LOGE(TAG, "Could not find %s", m_toc_ncx_item.c_str());
         return false;
     }
-
-    // Parse the TOC contents
-    xml::XMLDocument doc;
-    auto result = doc.Parse(ncx_data);
-    free(ncx_data); ncx_data = nullptr;
 
     if (result != xml::XML_SUCCESS)
     {
@@ -562,18 +569,13 @@ bool EpubParser::parse_nav_file()
 
     ESP_LOGI(TAG, "nav path: %s\n", m_nav_item.c_str());
 
-    char *nav_data = (char *)zip.read_file_to_memory(m_nav_item.c_str());
-    auto unwindNav_data = Memory::onUnwind([&] { free(nav_data); });
-    if (!nav_data)
+    xml::XMLDocument doc;
+    xml::XMLError result = xml::XML_ERROR_PARSING;
+    if (!parseZipItem(zip, m_nav_item, doc, result))
     {
         ESP_LOGE(TAG, "Could not find %s", m_nav_item.c_str());
         return false;
     }
-
-    // Parse the TOC contents
-    xml::XMLDocument doc;
-    auto result = doc.Parse(nav_data);
-    free(nav_data); nav_data = nullptr;
 
     if (result != xml::XML_SUCCESS)
     {
