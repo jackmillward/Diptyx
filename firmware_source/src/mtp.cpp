@@ -28,6 +28,8 @@
 #include "wifi.h"
 #include <algorithm>
 #include <atomic>
+#include <deque>
+#include <mutex>
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
@@ -56,6 +58,8 @@ static const char *ROOT = "/sdcard";
 
 enum : uint16_t {
     CONTAINER_COMMAND = 1, CONTAINER_DATA = 2, CONTAINER_RESPONSE = 3, CONTAINER_EVENT = 4,
+    EVENT_OBJECT_ADDED = 0x4002, EVENT_OBJECT_REMOVED = 0x4003, EVENT_STORE_INFO_CHANGED = 0x400C,
+    EVENT_OBJECT_INFO_CHANGED = 0x4007,
 };
 
 enum : uint16_t {
@@ -140,6 +144,11 @@ static volatile bool dtr = false;     // CDC's DTR: the host has the port open (
 static volatile bool rxArmed = false;  // a transfer armed on the OUT endpoint (Mtp::receive)
 static volatile int32_t rxHeld = -1;   // bytes it received, in rxBounce, not yet taken
 static volatile bool txBusy = false;   // a transfer started on the IN endpoint, not waited for
+static volatile bool eventBusy = false;  // an event on the interrupt endpoint, not yet taken
+static volatile bool idleWait = false;   // the serve task waits for a command (events may go)
+static uint8_t *eventBounce;
+static TaskHandle_t serveTask;
+static void sendEvents();
 
 static void driverInit() {}
 
@@ -150,6 +159,7 @@ static void driverReset(uint8_t)
     rxArmed = false;
     rxHeld = -1;
     txBusy = false;
+    eventBusy = false;
     isAttached = false;
     Ninep::connectionReset();
     generation++;
@@ -249,6 +259,9 @@ static bool driverXfer(uint8_t, uint8_t ep, xfer_result_t, uint32_t bytes)
         xSemaphoreGive(received);
     } else if (ep == epIn) {
         xSemaphoreGive(sentSem);
+    } else if (ep == epEvent) {
+        eventBusy = false;
+        xSemaphoreGive(received);   // the serve task sends the next
     }
     return true;
 }
@@ -348,6 +361,9 @@ int32_t Mtp::receive(uint8_t *dst, uint32_t want, uint32_t gen)
                 return -1;
             }
         }
+        // Waiting for a command, the serve task sends the events the card's changes made;
+        // a change, or the last event's going, wakes it.
+        if (idleWait) sendEvents();
         xSemaphoreTake(received, pdMS_TO_TICKS(1000));
     }
 }
@@ -672,6 +688,140 @@ static bool folderPath(uint32_t parent, std::string &path)
     return true;
 }
 
+// --- Events ---
+//
+// Changes to the card by anything but this task (the library, Calibre, the web page, a
+// note saved) are sent to the host as events while a session is open, so a file browser
+// showing a folder shows them: what is new in a folder the host knows (one with a handle,
+// or the top) as ObjectAdded, with a handle given it; what has a handle and is gone as
+// ObjectRemoved; a file with a handle rewritten as ObjectInfoChanged. The card layer
+// reports each change (CardFs::onChange) from the task making it; the serve task, which
+// alone uses the handles, sends them while it waits for a command. Changes the host
+// cannot be told one by one, past the queue's room, are sent as StoreInfoChanged.
+
+namespace {
+struct Change {
+    std::string path;
+    bool removed;
+};
+} // namespace
+static std::mutex changesLock;
+static std::deque<Change> changes;
+static bool changesLost = false;
+static constexpr size_t CHANGES_KEPT = 128;
+
+static void forgetChanges()
+{
+    std::lock_guard<std::mutex> guard(changesLock);
+    changes.clear();
+    changesLost = false;
+}
+
+// Whether every part of a card path is one the host may see.
+static bool shown(const std::string &path)
+{
+    if (path.compare(0, strlen(ROOT), ROOT) != 0 || (path.size() > strlen(ROOT) && path[strlen(ROOT)] != '/'))
+        return false;
+    size_t at = strlen(ROOT);
+    while (at < path.size()) {
+        size_t next = path.find('/', at + 1);
+        if (next == std::string::npos) next = path.size();
+        if (!Ninep::visible(path.substr(0, at), path.substr(at + 1, next - at - 1).c_str())) return false;
+        at = next;
+    }
+    return true;
+}
+
+// The card layer's hook: called by the task changing the card, with the layer locked.
+static void cardChanged(const std::string &path, bool removed)
+{
+    if (!sessionOpen || !epEvent || xTaskGetCurrentTaskHandle() == serveTask || !shown(path)) return;
+    {
+        std::lock_guard<std::mutex> guard(changesLock);
+        if (changes.size() < CHANGES_KEPT) changes.push_back({path, removed});
+        else changesLost = true;
+    }
+    if (received) xSemaphoreGive(received);
+}
+
+// Start an event on the interrupt endpoint: false when it cannot go now.
+static bool startEvent(uint16_t code, uint32_t param)
+{
+    if (eventBusy || !epEvent || !usbd_edpt_claim(0, epEvent)) return false;
+    put32(eventBounce, 16);
+    put16(eventBounce + 4, CONTAINER_EVENT);
+    put16(eventBounce + 6, code);
+    put32(eventBounce + 8, 0xFFFFFFFF);   // no transaction's
+    put32(eventBounce + 12, param);
+    eventBusy = true;
+    bool ok = usbd_edpt_xfer(0, epEvent, eventBounce, 16);
+    usbd_edpt_release(0, epEvent);
+    if (!ok) eventBusy = false;
+    return ok;
+}
+
+// Forget an object, and everything below it if it is a folder.
+static void forgetTree(uint32_t handle)
+{
+    Object *o = objectOf(handle);
+    if (!o) return;
+    std::string below = keyOf(o->path) + "/";
+    for (size_t i = 0; i < objects.size(); i++)
+        if (!objects[i].path.empty() && keyOf(objects[i].path).compare(0, below.size(), below) == 0) forget(i + 1);
+    forget(handle);
+}
+
+// Send what events can go now, one at a time: each next when the last has gone.
+static void sendEvents()
+{
+    while (!eventBusy && epEvent) {
+        Change change;
+        bool lost = false;
+        {
+            std::lock_guard<std::mutex> guard(changesLock);
+            if (changes.empty()) {
+                if (!changesLost) return;
+                lost = true;
+            } else {
+                change = changes.front();   // taken off once its event has gone
+            }
+        }
+        uint16_t code = 0;
+        uint32_t param = 0;
+        if (lost) {
+            code = EVENT_STORE_INFO_CHANGED;
+            param = STORAGE;
+        } else {
+            auto found = byPath.find(keyOf(change.path));
+            if (change.removed) {
+                if (found != byPath.end()) {
+                    code = EVENT_OBJECT_REMOVED;
+                    param = found->second;
+                }
+            } else if (found != byPath.end()) {
+                objects[found->second - 1].known = false;
+                code = EVENT_OBJECT_INFO_CHANGED;
+                param = found->second;
+            } else {
+                std::string dir = folderOf(change.path);
+                uint32_t parent = 0;
+                auto folder = byPath.find(keyOf(dir));
+                struct stat st;
+                if ((dir == ROOT || folder != byPath.end()) && stat(change.path.c_str(), &st) == 0) {
+                    if (dir != ROOT) parent = folder->second;
+                    code = EVENT_OBJECT_ADDED;
+                    param = handleFor(change.path, parent, S_ISDIR(st.st_mode));
+                }
+            }
+        }
+        if (code && !startEvent(code, param)) return;   // tried again when woken
+        if (code == EVENT_OBJECT_REMOVED) forgetTree(param);
+        std::lock_guard<std::mutex> guard(changesLock);
+        if (lost) changesLost = false;
+        else changes.pop_front();
+    }
+}
+
 // The visible entries of a folder, each given a handle, with their sizes and times.
 static std::vector<uint32_t> list(const std::string &dir, uint32_t parentHandle)
 {
@@ -863,8 +1013,9 @@ static void deviceInfo(Out &o)
     o.str("microsoft.com: 1.0;");
     o.u16(0);
     o.array16(OPERATIONS, sizeof OPERATIONS / sizeof OPERATIONS[0]);
-    static const uint16_t events[] = {0x4002, 0x4003};
-    o.array16(events, 2);
+    static const uint16_t events[] = {EVENT_OBJECT_ADDED, EVENT_OBJECT_REMOVED, EVENT_OBJECT_INFO_CHANGED,
+                                      EVENT_STORE_INFO_CHANGED};
+    o.array16(events, sizeof events / sizeof events[0]);
     static const uint16_t props[] = {DEVICE_PROP_BATTERY_LEVEL, DEVICE_PROP_FRIENDLY_NAME};
     o.array16(props, 2);
     o.array16(nullptr, 0);          // capture formats
@@ -958,6 +1109,7 @@ static void handle(const Command &c)
         objects.clear();
         byPath.clear();
         pending = Pending();
+        forgetChanges();
         sessionOpen = true;
         isAttached = true;
         Device::wake();   // a computer using the card answers the USB question
@@ -966,6 +1118,7 @@ static void handle(const Command &c)
         return;
     case OP_CLOSE_SESSION:
         sessionOpen = false;
+        forgetChanges();
         respond(c, RC_OK);
         return;
     case OP_GET_STORAGE_IDS:
@@ -1250,7 +1403,11 @@ static void serve(void *)
         cancelled = false;
         int32_t n = pending;
         pending = 0;
-        if (!n) n = Mtp::receive(firstBuf, CHUNK, gen);
+        if (!n) {
+            idleWait = true;
+            n = Mtp::receive(firstBuf, CHUNK, gen);
+            idleWait = false;
+        }
         if (n < 0) {
             if (cancelled) { cancelled = false; inTransaction = false; }
             continue;
@@ -1291,12 +1448,14 @@ void Mtp::start()
     dataBuf = (uint8_t *)heap_caps_malloc(CHUNK, MALLOC_CAP_SPIRAM);
     fileBuf = (uint8_t *)heap_caps_malloc(CHUNK, MALLOC_CAP_SPIRAM);
     firstBuf = (uint8_t *)heap_caps_malloc(CHUNK, MALLOC_CAP_SPIRAM);
-    if (!received || !sentSem || !rxBounce || !txBounce || !rxData || !dataBuf || !fileBuf || !firstBuf) {
+    eventBounce = (uint8_t *)heap_caps_aligned_alloc(4, 16, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL);
+    if (!received || !sentSem || !rxBounce || !txBounce || !rxData || !dataBuf || !fileBuf || !firstBuf || !eventBounce) {
         ESP_LOGE(TAG, "no memory for the MTP server");
         return;
     }
     // Internal RAM: the 9P server's requests run on this stack too (its own task used at
     // most 2.8 KB walking and reading the card).
-    xTaskCreatePinnedToCore(serve, "usb-files", 8192, nullptr, 4, nullptr, 0);
+    xTaskCreatePinnedToCore(serve, "usb-files", 8192, nullptr, 4, &serveTask, 0);
+    CardFs::onChange(cardChanged);
     ESP_LOGI(TAG, "serving the card over MTP and 9P");
 }

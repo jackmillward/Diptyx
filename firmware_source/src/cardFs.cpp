@@ -135,6 +135,7 @@ int SharedFiles::open(const char *path, int flags, int mode)
         }
         if ((write || (flags & O_TRUNC)) && !ensure(node, true)) return -1;
         if ((flags & O_TRUNC) && ::ftruncate(node->real, 0) != 0) return -1;
+        if (flags & O_TRUNC) node->changed = true;
     } else {
         if (!makeRoom(nullptr)) return -1;
         // Opened to read and write when written, so later readers can share it; appends are
@@ -149,6 +150,7 @@ int SharedFiles::open(const char *path, int flags, int mode)
         node->writable = write;
         node->at = 0;
         node->used = ++clock;
+        node->changed = (flags & (O_CREAT | O_TRUNC)) != 0;
     }
     node->refs++;
     if (write) node->writers++;
@@ -167,6 +169,7 @@ int SharedFiles::close(int fd)
     *h = Handle();
     if (--node->refs > 0) return 0;
     closeReal(node);
+    if (node->changed) notify(node->path, false);
     int error = node->error;
     for (auto it = nodes.begin(); it != nodes.end(); ++it)
         if (&*it == node) {
@@ -205,6 +208,7 @@ ssize_t SharedFiles::writeAt(Handle *h, const void *src, size_t size, off_t offs
     ssize_t n = ::write(node->real, src, size);
     if (n < 0) node->at = -1;
     else node->at += n;
+    if (n > 0) node->changed = true;
     return n;
 }
 
@@ -309,6 +313,7 @@ int SharedFiles::ftruncate(int fd, off_t length)
     }
     if (!ensure(h->node, true)) return -1;
     h->node->at = -1;
+    h->node->changed = true;
     return ::ftruncate(h->node->real, length);
 }
 
@@ -343,7 +348,9 @@ int SharedFiles::unlink(const char *path)
         errno = EBUSY;
         return -1;
     }
-    return ::unlink((base + path).c_str());
+    if (::unlink((base + path).c_str()) != 0) return -1;
+    notify(path, true);
+    return 0;
 }
 
 int SharedFiles::rename(const char *from, const char *to)
@@ -361,6 +368,8 @@ int SharedFiles::rename(const char *from, const char *to)
         source->path = to;
         source->key = keyOf(to);
     }
+    notify(from, true);
+    notify(to, false);
     return 0;
 }
 
@@ -368,9 +377,14 @@ int SharedFiles::truncate(const char *path, off_t length)
 {
     std::lock_guard<std::mutex> guard(lock);
     Node *node = find(keyOf(path));
-    if (!node) return ::truncate((base + path).c_str(), length);
+    if (!node) {
+        if (::truncate((base + path).c_str(), length) != 0) return -1;
+        notify(path, false);
+        return 0;
+    }
     if (!ensure(node, true)) return -1;
     node->at = -1;
+    node->changed = true;
     return ::ftruncate(node->real, length);
 }
 
@@ -543,8 +557,18 @@ static int vClosedir(void *ctx, DIR *pdir)
     delete dir;
     return r;
 }
-static int vMkdir(void *, const char *name, mode_t mode) { return ::mkdir(below(name).c_str(), mode); }
-static int vRmdir(void *, const char *name) { return ::rmdir(below(name).c_str()); }
+static int vMkdir(void *ctx, const char *name, mode_t mode)
+{
+    if (::mkdir(below(name).c_str(), mode) != 0) return -1;
+    static_cast<SharedFiles *>(ctx)->notify(name, false);
+    return 0;
+}
+static int vRmdir(void *ctx, const char *name)
+{
+    if (::rmdir(below(name).c_str()) != 0) return -1;
+    static_cast<SharedFiles *>(ctx)->notify(name, true);
+    return 0;
+}
 static int vAccess(void *, const char *path, int amode) { return ::access(below(path).c_str(), amode); }
 static int vUtime(void *, const char *path, const struct utimbuf *times) { return ::utime(below(path).c_str(), times); }
 
@@ -582,9 +606,12 @@ static const esp_vfs_fs_ops_t fsOps = {
     .dir = &dirOps,
 };
 
+static void layerChanged(const std::string &path, bool removed);
+
 bool CardFs::mount(const char *at, int pool, int maxOpens)
 {
     if (!files) files = new SharedFiles(UNDER, pool, maxOpens);
+    files->changed = layerChanged;
     esp_err_t err = esp_vfs_register_fs(at, &fsOps, ESP_VFS_FLAG_CONTEXT_PTR | ESP_VFS_FLAG_STATIC, files);
     if (err != ESP_OK) {
         ESP_LOGE(TAG, "Could not register %s: %s", at, esp_err_to_name(err));
@@ -604,5 +631,18 @@ void CardFs::unmount()
 void CardFs::closeAll()
 {
     if (files) files->closeAll();
+}
+
+// The layer's paths are below its mount point; the hook is given card paths.
+static void (*changeHook)(const std::string &path, bool removed);
+static void layerChanged(const std::string &path, bool removed)
+{
+    if (changeHook) changeHook(mountedAt + path, removed);
+}
+
+void CardFs::onChange(void (*hook)(const std::string &path, bool removed))
+{
+    changeHook = hook;
+    if (files) files->changed = layerChanged;
 }
 #endif

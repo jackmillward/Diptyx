@@ -91,6 +91,16 @@ public:
     int realDirsOpen();
     // The path under the layer: the FatFS path of a card path.
     std::string under(const char *path) const { return base + path; }
+    // Called, by the task making it, with each change to the card through the layer: a file
+    // written (at its last close) or truncated, a folder made, either renamed (its old path
+    // removed, its new one changed), or removed. The path is the layer's (as given to open);
+    // the hook is called with the layer locked, so it must not use the card.
+    using ChangeHook = void (*)(const std::string &path, bool removed);
+    ChangeHook changed = nullptr;
+    void notify(const std::string &path, bool removed)
+    {
+        if (changed) changed(path, removed);
+    }
 
 private:
     struct Node {
@@ -100,6 +110,7 @@ private:
         off_t at = -1;          // where the FatFS handle is, or -1 if not known
         int refs = 0, writers = 0;
         int error = 0;          // a write-back that failed while it was closed for room
+        bool changed = false;   // made, written, or truncated since it was opened
         uint32_t used = 0;
     };
     struct Handle {
@@ -139,4 +150,6 @@ static constexpr const char *UNDER = "/fat";
 bool mount(const char *at, int pool, int maxOpens);
 void unmount();
 void closeAll();
+// Call hook with each change any task makes to the card, its path a card path (/sdcard/...).
+void onChange(void (*hook)(const std::string &path, bool removed));
 }
