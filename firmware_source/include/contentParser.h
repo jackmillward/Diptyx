@@ -129,7 +129,7 @@ private:
         int x, top, width, bottom;
         // A shape-outside polygon, in panel pixels, which text may run up to rather than the
         // box's edge, and its shape-margin.
-        std::vector<std::pair<int, int>> shape;
+        std::vector<std::pair<int, int>> shape{};
         int shapeMargin = 0;
     };
     // Give the float just placed the shape its style gives it (shape-outside: polygon()).

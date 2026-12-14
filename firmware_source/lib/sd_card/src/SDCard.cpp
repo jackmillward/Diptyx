@@ -23,11 +23,11 @@ SDCard::SDCard(const char *mount_point,
     esp_err_t ret;
 
     // Mount options
-    esp_vfs_fat_sdmmc_mount_config_t mount_config = {
-        .format_if_mount_failed = false,
-        // The card layer's handles (cardFs.h), which every open file shares.
-        .max_files = CARD_HANDLES,
-        .allocation_unit_size = 16 * 1024};
+    esp_vfs_fat_sdmmc_mount_config_t mount_config = {};
+    mount_config.format_if_mount_failed = false;
+    // The card layer's handles (cardFs.h), which every open file shares.
+    mount_config.max_files = CARD_HANDLES;
+    mount_config.allocation_unit_size = 16 * 1024;
 
     ESP_LOGI(TAG, "Initializing SD card using SDMMC 1-bit mode");
 

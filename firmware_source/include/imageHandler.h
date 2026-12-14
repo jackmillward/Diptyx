@@ -9,6 +9,12 @@
 
 
 #include <JPEGDEC.h>
+// JPEGDEC and PNGdec define the same byte order macros, spaced differently, which C counts as
+// a redefinition; PNGdec's are the ones left defined.
+#undef INTELSHORT
+#undef INTELLONG
+#undef MOTOSHORT
+#undef MOTOLONG
 #include "PNGdec.h"
 #undef Trace
 

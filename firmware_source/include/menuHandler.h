@@ -123,10 +123,10 @@ class MenuHandler
         // is kept by its key: a server found on the network by its host name, port, and
         // path, which stay the same when its address changes; any other by its first feed.
         struct Library {
-            std::string name, url, search, detail;
-            std::string user, password, scheme;
+            std::string name{}, url{}, search{}, detail{};
+            std::string user{}, password{}, scheme{};
             bool saved = false, adding = false;
-            std::string key;
+            std::string key{};
             const std::string &id() const { return key.empty() ? url : key; }
             bool plainLogin = false; // it asked for its login by Basic over plain HTTP, readable on the network
         };

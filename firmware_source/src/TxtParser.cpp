@@ -10,7 +10,6 @@
 #include <cstdio>
 #include "styleHandler.h"
 
-static const char *TAG = "TXT_PARSER";
 
 char* readTxtFile(const char* path, size_t& fileSize)
 {
@@ -106,7 +105,6 @@ bool TxtParser::renderPageToBuffers(int pageNumber, unsigned char *leftScreenBuf
     {
         Device::getInstance().renderer->clearScreenBuffer(leftScreenBuffer);
         Device::getInstance().renderer->clearScreenBuffer(rightScreenBuffer);
-        HtmlParser *parser = nullptr;
         parseTxtFile(content, fileSize,pageNumber, leftScreenBuffer, rightScreenBuffer,false);
         //pageElementIndex[pageCacheIndex] = parser->currentElementIndex;
         pageChapterIndex[pageCacheIndex] = this->currentLineIndex;
@@ -130,7 +128,6 @@ bool TxtParser::indexChapters() {
     char* content = readTxtFile(filePath.c_str(),fileSize);
     if(content)
     {
-        HtmlParser *parser = nullptr;
         int parsedPages = parseTxtFile(content, fileSize,-2, nullptr, nullptr,true); 
         parsedPages += 1;
         if(parsedPages%2) parsedPages+=1;
@@ -185,10 +182,6 @@ int TxtParser::parseTxtFile(char* content, size_t contentLength,int targetPage, 
         line = lineEnd + 1;
     }
 
-    // Process the final line
-    if (*line != '\0') {
-        size_t lineLength = strlen(line);
-    }
     bool drawPage = (currentPage==targetPage)||(currentPage==targetPage+1);
     contentParser->finishLine(drawPage);
     contentParser->finishPage(drawPage);

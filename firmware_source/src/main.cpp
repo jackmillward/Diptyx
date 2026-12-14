@@ -215,7 +215,7 @@ void Device::startupProgress(const char *step)
 {
     if (mainLoopRunning) return;
     if (step) startupStep = step;
-    startupCount++;
+    startupCount = startupCount + 1;
     if (startupDeadline) esp_timer_restart(startupDeadline, STARTUP_STALL_US);
 }
 static void pauseStartupDeadline()
@@ -307,19 +307,19 @@ static IRAM_ATTR esp_err_t countLightSleep(int64_t sleptUs, void *)
 {
     // Called after every try, including those that never slept (a wake source already
     // pending, or the Bluetooth controller refusing): only a sleep that lasted counts.
-    if (sleptUs <= 0) { sleepRecord.rejected++; return ESP_OK; }
-    sleepRecord.taken++;
-    sleepRecord.asleepUs += sleptUs;
+    if (sleptUs <= 0) { sleepRecord.rejected = sleepRecord.rejected + 1; return ESP_OK; }
+    sleepRecord.taken = sleepRecord.taken + 1;
+    sleepRecord.asleepUs = sleepRecord.asleepUs + sleptUs;
     esp_sleep_wakeup_cause_t cause = esp_sleep_get_wakeup_cause();
-    if (cause == ESP_SLEEP_WAKEUP_TIMER) sleepRecord.byTimer++;
+    if (cause == ESP_SLEEP_WAKEUP_TIMER) sleepRecord.byTimer = sleepRecord.byTimer + 1;
     else if (cause == ESP_SLEEP_WAKEUP_GPIO) {
-        sleepRecord.byGpio++;
+        sleepRecord.byGpio = sleepRecord.byGpio + 1;
         sleepRecord.gpioIn = REG_READ(GPIO_IN_REG);
         sleepRecord.gpioIn1 = REG_READ(GPIO_IN1_REG);
         sleepRecord.gpioStatus = REG_READ(GPIO_STATUS_REG);
         sleepRecord.gpioStatus1 = REG_READ(GPIO_STATUS1_REG);
     }
-    else sleepRecord.byOther++;
+    else sleepRecord.byOther = sleepRecord.byOther + 1;
     return ESP_OK;
 }
 // Where a key goes, taken by the main loop in its place among the presses (Device::latchQueued):
@@ -2471,11 +2471,10 @@ static void startUsb(bool everything)
     tusb_cfg.event_cb = [](tinyusb_event_t *, void *) { Device::wake(); };
     ESP_ERROR_CHECK(tinyusb_driver_install(&tusb_cfg));
     memoryCheckpoint("USB");
-    tinyusb_config_cdcacm_t acm_cfg = {
-        .cdc_port = TINYUSB_CDC_ACM_0,
-        .callback_rx = everything ? cdcReceived : nullptr,
-        .callback_line_coding_changed = cdcLineCodingChanged,
-    };
+    tinyusb_config_cdcacm_t acm_cfg = {};
+    acm_cfg.cdc_port = TINYUSB_CDC_ACM_0;
+    acm_cfg.callback_rx = everything ? cdcReceived : nullptr;
+    acm_cfg.callback_line_coding_changed = cdcLineCodingChanged;
     ESP_ERROR_CHECK(tinyusb_cdcacm_init(&acm_cfg));
     if (!everything) return;
     ESP_ERROR_CHECK(tinyusb_console_init(TINYUSB_CDC_ACM_0));

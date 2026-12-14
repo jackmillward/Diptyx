@@ -18,7 +18,7 @@ extern "C" {
 class FontHandler {
 public:
     // Where indexing the fonts at startup spent its time, for the console's "status".
-    char indexTimings[200] = "";
+    char indexTimings[320] = "";   // room for every field at its widest
     char outlineTimings[100] = "";
 
     // The book font in use is a family's faces at one size.

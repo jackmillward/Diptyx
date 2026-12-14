@@ -269,9 +269,7 @@ static bool driverXfer(uint8_t, uint8_t ep, xfer_result_t, uint32_t bytes)
 }
 
 static const usbd_class_driver_t driver = {
-#if CFG_TUSB_DEBUG >= 2
     .name = "MTP",
-#endif
     .init = driverInit,
     .deinit = nullptr,
     .reset = driverReset,
@@ -871,7 +869,7 @@ static std::string dateOf(time_t t)
 {
     struct tm tm;
     Device::getInstance().localTime(t, tm);
-    char s[20];
+    char s[72];   // room for every field at its widest, which a valid time never is
     snprintf(s, sizeof s, "%04d%02d%02dT%02d%02d%02d", tm.tm_year + 1900, tm.tm_mon + 1, tm.tm_mday,
              tm.tm_hour, tm.tm_min, tm.tm_sec);
     return s;

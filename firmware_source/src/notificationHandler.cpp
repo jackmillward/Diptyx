@@ -44,32 +44,6 @@ static int drawNotice(Renderer *renderer, const std::vector<NoticeLine> &lines)
     return top - height - 1;
 }
 
-// Draw choices in a row under the notice's rule, centered, with bars between them. The
-// selected one, if any, is inverted.
-static void drawNoticeChoices(Renderer *renderer, int noticeBottom, const std::vector<std::string> &labels, int selected)
-{
-    int pixels = renderer->uiPixels(), ascender, descender, lineHeight;
-    renderer->fontHandler.uiLineMetrics(pixels, ascender, descender, lineHeight);
-    int pad = std::max(4, pixels / 2);
-    int height = lineHeight + 2 * pad;
-    std::vector<int> widths;
-    int total = 0;
-    for (const auto &label : labels) {
-        widths.push_back(renderer->uiTextWidth(label, true, pixels) + 4 * pad);
-        total += widths.back();
-    }
-    total += labels.size() - 1;
-    int x = (EPD_HEIGHT - total) / 2;
-    int y = noticeBottom - height;
-    for (size_t i = 0; i < labels.size(); i++) {
-        if (i > 0) { renderer->drawRectangle(x, y, 1, height, true); x++; }
-        bool inverted = (int)i == selected;
-        if (inverted) renderer->drawRectangle(x, y, widths[i], height, true);
-        renderer->drawUiText(x + 2 * pad, y + pad - descender, labels[i], pixels, true, !inverted);
-        x += widths[i];
-    }
-}
-
 // Show a notice drawn on the left page, with the given right page. A notice over the
 // interface, such as "Connecting to Wi-Fi", is part of using it, so it never flashes
 // (Epd::chooseFullRefresh).

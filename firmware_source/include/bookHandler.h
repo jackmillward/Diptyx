@@ -15,7 +15,7 @@
 
 
 #define MAX_BOOK_NAME 128
-extern RTC_NOINIT_ATTR char rtc_currently_parsing_book[MAX_BOOK_NAME];
+extern char rtc_currently_parsing_book[MAX_BOOK_NAME];   // in RTC memory, kept through resets
 
 enum class BookSortingMethod {
     Author,
@@ -252,7 +252,7 @@ public:
 
     std::map<std::string, Book*> indexedBooks;
     // Where the last listing's time went, for the console's "status".
-    char listTimings[160] = "";
+    char listTimings[256] = "";   // room for every field at its widest
     char indexTimings[96] = "";
 private:
     bool indexCurrent = false; // the index on disk, without a journal, holds the cached books as they are

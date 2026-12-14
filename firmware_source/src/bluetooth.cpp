@@ -73,7 +73,7 @@ static void (*wakeHook)() = nullptr;
 // Something the main loop shows or acts on changed: it is woken to look.
 static void changed()
 {
-    changeCount++;
+    changeCount = changeCount + 1;
     if (wakeHook) wakeHook();
 }
 // When a key last went down, or Bluetooth started: the main loop stops Bluetooth once it has

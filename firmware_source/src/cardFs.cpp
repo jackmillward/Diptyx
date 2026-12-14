@@ -609,6 +609,12 @@ static const esp_vfs_fs_ops_t fsOps = {
     .ioctl_p = nullptr,
     .fsync_p = vFsync,
     .dir = &dirOps,
+#ifdef CONFIG_VFS_SUPPORT_TERMIOS
+    .termios = nullptr,
+#endif
+#if CONFIG_VFS_SUPPORT_SELECT
+    .select = nullptr,
+#endif
 };
 
 static void layerChanged(const std::string &path, bool removed);

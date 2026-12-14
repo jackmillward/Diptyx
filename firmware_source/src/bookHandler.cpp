@@ -155,12 +155,11 @@ Folder::Folder(std::string name)
 
 void BookHandler::initFilesystem() {
     //mount the bookstorage filesystem. book metadata is stored here
-    esp_vfs_littlefs_conf_t conf = {  
-        .base_path = "/littlefs",
-        .partition_label = "bookStorage",
-        .format_if_mount_failed = true,
-        .read_only = false,
-    };
+    esp_vfs_littlefs_conf_t conf = {};
+    conf.base_path = "/littlefs";
+    conf.partition_label = "bookStorage";
+    conf.format_if_mount_failed = true;
+    conf.read_only = false;
     esp_err_t ret = esp_vfs_littlefs_register(&conf);
     if (ret != ESP_OK) {
         if (ret == ESP_FAIL) {
@@ -178,12 +177,11 @@ void BookHandler::initFilesystem() {
     ensureBooksDir();
 
     //mount the assets filesystem. System epubs are stored here
-    esp_vfs_littlefs_conf_t conf_2 = {
-        .base_path = "/assets",
-        .partition_label = "assets",
-        .format_if_mount_failed = true,
-        .read_only = false,
-    };
+    esp_vfs_littlefs_conf_t conf_2 = {};
+    conf_2.base_path = "/assets";
+    conf_2.partition_label = "assets";
+    conf_2.format_if_mount_failed = true;
+    conf_2.read_only = false;
     
     esp_err_t ret_2 = esp_vfs_littlefs_register(&conf_2);
 
@@ -1540,19 +1538,6 @@ void BookHandler::listBooks(bool loaded, bool writeIndexNow)
              (long long)((esp_timer_get_time() - tWritten) / 1000));
     ESP_LOGI(TAG, "Library listed: %s", listTimings);
 
-    // Step 5: Restore the active folder and book
-
-    Book* activeBook = findBookByPath(dev.activeBookPath);
-
-    // dev.activeFolder = nullptr;
-
-    // if (activeBook != nullptr)
-    // {
-    //     dev.activeFolder = getParentFolder(activeBook);
-    // }
-
-    // If the active book or its group cannot be found,
-    // leave activeFolder as nullptr.
 }
 
 // Group the books by author, by folder, and by the first letter of the title.
