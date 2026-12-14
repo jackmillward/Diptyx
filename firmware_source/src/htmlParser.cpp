@@ -178,8 +178,20 @@ bool HtmlParser::outOfMemory()
 
 // Compute an element's style: its parent's, with the style sheet's declarations for it
 // applied. The block argument returns whether it is laid out as a block.
+// Element styles worked out as a start tag is read (keptTogether) and taken again by the
+// element's visit (hits), or worked out for the visit (misses).
+static CacheStats::Counter startStyleStats("start tag styles");
+
 Style HtmlParser::elementStyle(const xml::XMLElement &element, bool &block, bool floating)
 {
+  if (startStyle.element == &element && !floating && startStyle.depth == styleHierarchy.size())
+  {
+    startStyleStats.hit();
+    startStyle.element = nullptr;
+    block = startStyle.block;
+    return startStyle.style;
+  }
+  startStyleStats.miss();
   Style style(styleHierarchy.empty() ? nullptr : &styleHierarchy.back());
   const StyleMap &declarations = styleSheet.computed(element);
   std::string tag = element.Name();
@@ -1178,9 +1190,14 @@ static bool parsedWhole(const xml::XMLElement &element)
 
 bool HtmlParser::keptTogether(const xml::XMLElement &element)
 {
+  startStyle.element = nullptr;
   if (styleHierarchy.empty() || floatCapture.element) return false;
   bool block;
   Style style = elementStyle(element, block);
+  startStyle.element = &element;
+  startStyle.depth = styleHierarchy.size();
+  startStyle.style = style;
+  startStyle.block = block;
   return block && style.keepTogether && style.floatSide == FLOAT_NONE && style.display != DISPLAY_NONE;
 }
 

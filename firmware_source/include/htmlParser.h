@@ -216,6 +216,14 @@ public:
     bool nodeLeadingSpace = false;
     // Whether an element starts a block that is parsed whole to be kept together.
     bool keptTogether(const xml::XMLElement &element);
+    // The style keptTogether computed, as its element's start tag was read, for the visit
+    // of that element that follows at once, rather than computed again; used once.
+    struct {
+        const xml::XMLElement *element = nullptr;
+        size_t depth = 0;
+        Style style;
+        bool block = false;
+    } startStyle;
     // The book whose opening notice shows how far through the chapter layout has got; empty
     // when none does.
     std::string progressTitle;
