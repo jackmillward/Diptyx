@@ -241,8 +241,7 @@ auto fileTransferButton = leading(std::make_shared<ActionElement>(
     "Transfer files over USB",
     "Enter USB mass storage mode",
     []() {
-        // Enter the main loop's file transfer mode, as the USB question does. It waits for a
-        // cable.
+        // Enter the main loop's file transfer mode. It waits for a cable.
         Device::getInstance().usb_state = Device::usbState::FileTransfer;
         Device::getInstance().state = Device::State::USB_FileTransfer;
     }

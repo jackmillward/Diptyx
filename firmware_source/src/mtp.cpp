@@ -145,7 +145,8 @@ static volatile bool rxArmed = false;  // a transfer armed on the OUT endpoint (
 static volatile int32_t rxHeld = -1;   // bytes it received, in rxBounce, not yet taken
 static volatile bool txBusy = false;   // a transfer started on the IN endpoint, not waited for
 static volatile bool eventBusy = false;  // an event on the interrupt endpoint, not yet taken
-static volatile bool idleWait = false;   // the serve task waits for a command (events may go)
+static volatile bool idleWait = false;
+   // the serve task waits for a command (events may go)
 static uint8_t *eventBounce;
 static TaskHandle_t serveTask;
 static void sendEvents();
@@ -1112,13 +1113,14 @@ static void handle(const Command &c)
         forgetChanges();
         sessionOpen = true;
         isAttached = true;
-        Device::wake();   // a computer using the card answers the USB question
+        Device::wake();   // a computer using the card: the status line's USB mark
         ESP_LOGI(TAG, "session opened");
         respond(c, RC_OK);
         return;
     case OP_CLOSE_SESSION:
         sessionOpen = false;
         forgetChanges();
+        Device::wake();   // the status line's USB mark
         respond(c, RC_OK);
         return;
     case OP_GET_STORAGE_IDS:
@@ -1436,6 +1438,11 @@ static void serve(void *)
             cancelled = false;
         }
     }
+}
+
+bool Mtp::inUse()
+{
+    return sessionOpen && epEvent;
 }
 
 void Mtp::start()

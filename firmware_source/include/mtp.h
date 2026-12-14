@@ -46,6 +46,9 @@ namespace Mtp {
     void start();
     // Whether a computer has opened an MTP session during this USB connection.
     bool attached();
+    // Whether a computer is using the card: it has a session open, as Windows does from
+    // seeing the device until it is unplugged (Ninep::inUse is a 9P mount's).
+    bool inUse();
     // When the last request arrived, in esp_timer microseconds.
     int64_t lastRequest();
     // The interface's bulk transfers, which the 9P server shares (ninep.cpp): receive one

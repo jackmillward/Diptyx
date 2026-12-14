@@ -17,12 +17,11 @@ class NotificationHandler
         NotificationHandler(Renderer *renderer);
 
         
-        void drawUSBQuery();
         void drawSplash();
         // Draw the splash's progress bar while the splash is shown. It is redrawn at most
         // once a second, without waiting for the panel, so it costs the loading almost nothing.
         void drawSplashProgress(int percent);
-        // The splash waits, as the USB question does, so a start that loads quickly goes
+        // The splash waits, so a start that loads quickly goes
         // straight to its book or menu: it is drawn only once loading has run until
         // splashDueAt (0: not wanted), from the progress calls and startup's steps.
         void splashWhenSlow();

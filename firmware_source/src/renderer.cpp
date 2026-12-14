@@ -3,6 +3,7 @@
 #include <cmath>
 #include "lineBreak.h"
 #include "ninep.h"
+#include "mtp.h"
 #include "bluetooth.h"
 #include <map>
 #include "renderer.h"
@@ -1245,8 +1246,10 @@ void Renderer::drawBattery(unsigned char* framebuffer,int level,bool overBook)
     int digits = text.digitHeight();
     const int height = std::max(9, digits), width = 2 * height, nub = std::max(2, height / 5);
     std::string levelString = std::to_string(level) + "%";
-    // On USB power, a plug; while a computer is using the card, the USB trident.
-    std::string mark = Ninep::inUse() ? "\uE1E0" : "🔌";
+    // On USB power, a plug; while a computer is using the card (a 9P mount, an MTP session),
+    // the USB trident. Both take the wider's room, drawn at its right, so the change moves
+    // nothing.
+    std::string mark = Ninep::inUse() || Mtp::inUse() ? "\uE1E0" : "🔌";
     // At the right, from the edge inward, equally spaced: the percentage, a battery filled
     // to the level, when USB is connected, the USB mark, and while Bluetooth runs, its
     // rune. Over
@@ -1254,7 +1257,7 @@ void Renderer::drawBattery(unsigned char* framebuffer,int level,bool overBook)
     // far as its strength, and ⇅ while the web server runs.
     Device::usbState usb = Device::getInstance().usb_state;
     bool battery = Device::getInstance().deviceSettings.displayBattery;
-    bool plugged = battery && (usb == Device::usbState::Charging || usb == Device::usbState::Query);
+    bool plugged = battery && usb == Device::usbState::Charging;
     bool wifi = !overBook && Wifi::online();
     bool serving = wifi && WebServer::running();
     int fan = std::min(band - 2, std::max(9, digits * 5 / 4)); // the arcs' outer radius
@@ -1267,7 +1270,10 @@ void Renderer::drawBattery(unsigned char* framebuffer,int level,bool overBook)
         levelX = place(text.width(levelString));
         batteryX = place(width + nub);
     }
-    if (plugged) markX = place(uiTextWidth(mark, false, pixels));
+    if (plugged) {
+        int slot = std::max(uiTextWidth("\uE1E0", false, pixels), uiTextWidth("🔌", false, pixels));
+        markX = place(slot) + slot - uiTextWidth(mark, false, pixels);
+    }
     // While Bluetooth runs (listening for a keyboard or connected to one), its rune.
     bool bluetooth = Bluetooth::running();
     int bluetoothX = 0;

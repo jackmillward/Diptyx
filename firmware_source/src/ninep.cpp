@@ -614,7 +614,7 @@ static void handle(In &in, Out &o, uint8_t type, uint16_t tag)
         describe(ROOT, st);
         readAname(aname);
         isAttached = true;
-        Device::wake();   // the attach answers the USB question, and sets the clock
+        Device::wake();   // the attach sets the clock
         ESP_LOGI(TAG, "attached as %s (%u)", uname.c_str(), (unsigned)uid);
         begin(o, type + 1, tag);
         o.qid(qidOf(ROOT, st));

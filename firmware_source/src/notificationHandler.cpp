@@ -344,40 +344,6 @@ void NotificationHandler::showSplashNotice(bool full)
     shownUpdates = epd.updates;
 }
 
-// The question asked when USB power arrives, drawn over the engraving with the choice
-// below it. The first drawing refreshes both pages fully, and a change of choice updates
-// the band.
-void NotificationHandler::drawUSBQuery()
-{
-    Device::usbState selectionState = Device::getInstance().usb_state;
-    bool chargingSelected = selectionState==Device::usbState::Charging;
-    bool transferSelected = selectionState==Device::usbState::FileTransfer;
-    int pixels = renderer->uiPixels(), ascender, descender, lineHeight;
-    renderer->fontHandler.uiLineMetrics(pixels, ascender, descender, lineHeight);
-    int choices = lineHeight + 2 * std::max(4, pixels / 2);
-    int top = drawSplashNotice(ENGRAVING_QUESTION_LEFT, ENGRAVING_QUESTION_RIGHT, {{"USB connected", true}, {"Charge only, or connect to your computer as the drive DIPTYX to add or remove books?", false}}, choices);
-    // Each choice sits at the edge above the page button that picks it, left for Charge and
-    // right for Connect. It is outlined, and inverted once picked.
-    int pad = std::max(4, pixels / 2);
-    auto choice = [&](const std::string &label, bool atLeft, bool picked) {
-        int width = renderer->uiTextWidth(label, true, pixels) + 4 * pad;
-        int x = atLeft ? NOTICE_SIDE : EPD_HEIGHT - NOTICE_SIDE - width;
-        int y = top - choices;
-        if (picked) renderer->drawRectangle(x, y, width, choices, true);
-        else renderer->drawPaddedBox(x, y, width, choices, 1, true);
-        renderer->drawUiText(x + 2 * pad, y + pad - descender, label, pixels, true, !picked);
-    };
-    choice("Charge", true, chargingSelected);
-    choice("Connect", false, transferSelected);
-
-    Epd &epd = renderer->epd;
-    if (!transferSelected && !chargingSelected) showSplashNotice(true);
-    else {
-        epd.DisplayPicturePartial(true, noticeLeft, 0, 0, EPD_HEIGHT, top + lineHeight);
-        epd.forceRefresh();
-    }
-}
-
 // File transfer gives the card to the computer, as the drive DIPTYX, until it is ejected
 // or the cable is unplugged; the device then restarts. The text is on the right page,
 // above the USB connector. Entered from the menu before a cable is connected, it asks for

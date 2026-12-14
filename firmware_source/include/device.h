@@ -110,7 +110,6 @@ public:
 
     enum class usbState {
         Unconnected,
-        Query,
         Charging,
         FileTransfer
     };
@@ -164,7 +163,7 @@ public:
     // The number of the last press latched, which "ready" reports once its action is done, so
     // a host waits for its own press rather than for whatever finished last.
     uint32_t lastPress = 0;
-    // Take the oldest queued press of pin, for the USB question at boot.
+    // Take the oldest queued press of pin, for a wait outside the main loop.
     bool takeQueuedPress(gpio_num_t pin);
     // Drop the queued events.
     void clearQueuedButtons();
