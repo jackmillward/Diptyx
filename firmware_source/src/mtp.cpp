@@ -141,8 +141,12 @@ static volatile bool inTransaction = false;
 static volatile bool cancelled = false;
 static volatile int64_t lastRequestTime = 0;
 static volatile bool dtr = false;     // CDC's DTR: the host has the port open (9P)
-static volatile bool rxArmed = false;  // a transfer armed on the OUT endpoint (Mtp::receive)
-static volatile int32_t rxHeld = -1;   // bytes it received, in rxBounce, not yet taken
+// The OUT endpoint's transfer, in one value that the USB task (driverXfer) and the serve
+// task (Mtp::receive) each change whole: none armed, one armed, or the bytes one received,
+// in rxBounce, not yet taken. Two flags let the serve task see a transfer finished before
+// its bytes were recorded, arm the next into the same buffer, and lose the first's data.
+static constexpr int32_t RX_IDLE = -2, RX_ARMED = -1;
+static std::atomic<int32_t> rxState{RX_IDLE};
 static volatile bool txBusy = false;   // a transfer started on the IN endpoint, not waited for
 static volatile bool eventBusy = false;  // an event on the interrupt endpoint, not yet taken
 static volatile bool idleWait = false;
@@ -157,8 +161,7 @@ static void driverReset(uint8_t)
 {
     epOut = epIn = epEvent = 0;
     dtr = false;
-    rxArmed = false;
-    rxHeld = -1;
+    rxState = RX_IDLE;
     txBusy = false;
     eventBusy = false;
     isAttached = false;
@@ -188,8 +191,7 @@ static uint16_t driverOpen(uint8_t rhport, const tusb_desc_interface_t *itf, uin
         len += tu_desc_len(p);
         p = tu_desc_next(p);
     }
-    rxArmed = false;
-    rxHeld = -1;
+    rxState = RX_IDLE;
     txBusy = false;
     generation++;
     if (received) xSemaphoreGive(received);
@@ -255,8 +257,7 @@ static bool driverXfer(uint8_t, uint8_t ep, xfer_result_t, uint32_t bytes)
 {
     if (ep == epOut) {
         receivedBytes = bytes;
-        rxArmed = false;
-        rxHeld = bytes;
+        rxState = (int32_t)bytes;
         xSemaphoreGive(received);
     } else if (ep == epIn) {
         xSemaphoreGive(sentSem);
@@ -332,36 +333,47 @@ int64_t Mtp::lastRequest() { return lastRequestTime; }
 // cancelled.
 // A transfer armed on the OUT endpoint stays armed when its reader gives up (the host
 // closing the 9P port, or cancelling): TinyUSB cannot cancel it, and the next data, the next
-// session's, completes it. So it is remembered (rxArmed), and what it received is held
-// (rxHeld) until a receive takes it, rather than another being armed and the data lost: a
+// session's, completes it. So it is remembered (rxState), and what it received is held
+// until a receive takes it, rather than another being armed and the data lost: a
 // mount after an unmount waited forever for the reply to a Tversion that had gone there.
 // A bus reset or configuration cancels transfers, and clears both.
+// Arm a transfer on the OUT endpoint if none is armed or held: false when it could not be.
+// The state is set armed before the transfer starts, so its finishing, which records its
+// bytes, comes after.
+static bool armOut(uint32_t want, uint32_t gen)
+{
+    for (;;) {
+        if (gen != ::generation || !epOut) return false;
+        if (rxState.load() != RX_IDLE) return true;
+        if (usbd_edpt_claim(0, epOut)) break;
+        vTaskDelay(1);
+    }
+    xSemaphoreTake(received, 0);
+    int32_t idle = RX_IDLE;
+    if (!rxState.compare_exchange_strong(idle, RX_ARMED)) {   // a reset or configuration came
+        usbd_edpt_release(0, epOut);
+        return true;
+    }
+    bool ok = usbd_edpt_xfer(0, epOut, rxBounce, want);
+    usbd_edpt_release(0, epOut);
+    if (!ok) rxState = RX_IDLE;
+    return ok;
+}
+
 int32_t Mtp::receive(uint8_t *dst, uint32_t want, uint32_t gen)
 {
     for (;;) {
         if (gen != ::generation || !epOut) return -1;
-        int32_t held = rxHeld;
+        int32_t held = rxState.load();
         if (held >= 0) {
-            uint32_t n = std::min<uint32_t>(held, want);
+            // Nothing is armed while bytes are held, so the buffer is still.
+            int32_t n = std::min<int32_t>(held, want);
             memcpy(dst, rxBounce, n);
-            if ((uint32_t)held > n) memmove(rxBounce, rxBounce + n, held - n);
-            rxHeld = held - n > 0 ? held - n : -1;
+            if (held > n) memmove(rxBounce, rxBounce + n, held - n);
+            rxState = held > n ? held - n : RX_IDLE;
             return n;
         }
-        if (!rxArmed) {
-            if (!usbd_edpt_claim(0, epOut)) {
-                vTaskDelay(1);
-                continue;
-            }
-            xSemaphoreTake(received, 0);
-            rxArmed = true;
-            bool ok = usbd_edpt_xfer(0, epOut, rxBounce, want);
-            usbd_edpt_release(0, epOut);
-            if (!ok) {
-                rxArmed = false;
-                return -1;
-            }
-        }
+        if (held == RX_IDLE && !armOut(want, gen)) return -1;
         // Waiting for a command, the serve task sends the events the card's changes made;
         // a change, or the last event's going, wakes it.
         if (idleWait) sendEvents();
@@ -373,18 +385,7 @@ int32_t Mtp::receive(uint8_t *dst, uint32_t want, uint32_t gen)
 // it has to the card (receiveData); the next receive takes it.
 bool Mtp::arm(uint32_t want, uint32_t gen)
 {
-    for (;;) {
-        if (gen != ::generation || !epOut) return false;
-        if (rxArmed || rxHeld >= 0) return true;
-        if (usbd_edpt_claim(0, epOut)) break;
-        vTaskDelay(1);
-    }
-    xSemaphoreTake(received, 0);
-    rxArmed = true;
-    bool ok = usbd_edpt_xfer(0, epOut, rxBounce, want);
-    usbd_edpt_release(0, epOut);
-    if (!ok) rxArmed = false;
-    return ok;
+    return armOut(want, gen);
 }
 
 // Sending is started and waited for apart, so a data phase reads its next piece from the
@@ -575,6 +576,7 @@ static bool respond(const Command &c, uint16_t code, std::initializer_list<uint3
 // a phase that is a whole number of packets long is ended by a zero-length one.
 static uint8_t *rxData;  // CHUNK bytes in PSRAM
 template <typename Take>
+
 static bool receiveData(uint64_t &length, Take take)
 {
     int32_t n = Mtp::receive(rxData, CHUNK, gen);
@@ -1246,6 +1248,7 @@ static void handle(const Command &c)
         });
         if (fd >= 0 && close(fd) != 0 && !error) error = errno;
         bool valid = pending.valid;
+        uint64_t pendingSize = pending.size;
         std::string path = pending.path;
         pending.valid = false;
         if (!received) {
@@ -1253,6 +1256,16 @@ static void handle(const Command &c)
             return;
         }
         if (!valid) { respond(c, RC_NO_VALID_OBJECT_INFO); return; }
+        // A file shorter than its ObjectInfo said is not kept: the data phase ends at a
+        // short packet, so a transfer lost on the way would otherwise leave the file short
+        // and answered OK. (0xFFFFFFFF: 4 GB or more, its size unknown.)
+        if (!error && pendingSize != 0xFFFFFFFF && length != pendingSize) {
+            ESP_LOGW(TAG, "%s: %llu of %llu bytes arrived; not kept", path.c_str(), (unsigned long long)length,
+                     (unsigned long long)pendingSize);
+            unlink(path.c_str());
+            respond(c, RC_INCOMPLETE_TRANSFER);
+            return;
+        }
         if (error) {
             unlink(path.c_str());
             respond(c, error == ENOSPC ? RC_STORE_FULL : RC_GENERAL_ERROR);
