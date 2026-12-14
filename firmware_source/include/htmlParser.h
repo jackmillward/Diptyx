@@ -125,10 +125,13 @@ private:
 
 public:
     HtmlParser(const char *html, int length, const std::string &base_path, int page, EpubParser *epub, unsigned char *leftScreenBuffer=nullptr, unsigned char *rightScreenBuffer=nullptr);
+    HtmlParser(xml::Source source, void *context, size_t length, const std::string &base_path, int page, EpubParser *epub, unsigned char *leftScreenBuffer=nullptr, unsigned char *rightScreenBuffer=nullptr);
     ~HtmlParser();
 
     const char *htmlRaw;
-    bool parseInPlace = false; // the html is the parser's to overwrite, and is parsed without a copy
+    bool parseInPlace = false; // visited as it is read, rather than read whole and then visited
+    xml::Source source = nullptr;   // where the chapter comes from, when not htmlRaw
+    void *sourceContext = nullptr;
     int htmlLength;
 
     bool VisitEnter(const xml::XMLElement &element, const xml::XMLAttribute *firstAttribute);

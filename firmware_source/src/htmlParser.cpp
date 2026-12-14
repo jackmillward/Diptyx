@@ -129,6 +129,15 @@ HtmlParser::HtmlParser(const char *html, int length, const std::string &base_pat
   this->htmlRaw = html;
 }
 
+// A chapter read from source, length bytes long, rather than from memory.
+HtmlParser::HtmlParser(xml::Source source, void *context, size_t length, const std::string &base_path, int page,
+                       EpubParser *epub, unsigned char *leftScreenBuffer, unsigned char *rightScreenBuffer)
+  : HtmlParser(nullptr, (int)length, base_path, page, epub, leftScreenBuffer, rightScreenBuffer)
+{
+  this->source = source;
+  this->sourceContext = context;
+}
+
 HtmlParser::~HtmlParser()
 {
   delete contentParser;
@@ -1267,10 +1276,16 @@ void HtmlParser::parse()
     contentParser->forcedBreak = true;
     nextPage(-1);
   }
-  if (parseInPlace) { ProfileSpan span(PROFILE_PARSE); doc.ParseVisiting(const_cast<char *>(htmlRaw), htmlLength, this, parsedWhole); }
+  if (parseInPlace)
+  {
+    ProfileSpan span(PROFILE_PARSE);
+    if (source) doc.ParseVisiting(source, sourceContext, this, parsedWhole);
+    else doc.ParseVisiting(htmlRaw, htmlLength, this, parsedWhole);
+  }
   else
   {
-    doc.Parse(htmlRaw, htmlLength);
+    if (source) doc.Parse(source, sourceContext);
+    else doc.Parse(htmlRaw, htmlLength);
     doc.Accept(this);
   }
   parsing = nullptr;

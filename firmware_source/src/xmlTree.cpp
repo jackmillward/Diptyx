@@ -643,6 +643,12 @@ XMLError XMLDocument::Parse(const char *xml, size_t nBytes)
     return reader.run(readMemory, &memory);
 }
 
+XMLError XMLDocument::Parse(Source source, void *context)
+{
+    Reader reader(*this, nullptr, nullptr);
+    return reader.run(source, context);
+}
+
 XMLError XMLDocument::ParseVisiting(Source source, void *context, XMLVisitor *visitor,
                                     bool (*whole)(const XMLElement &))
 {

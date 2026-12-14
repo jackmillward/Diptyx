@@ -4,7 +4,9 @@
 #include <unordered_map>
 #include <freertos/FreeRTOS.h>
 #include <freertos/task.h>
+#include <memory>
 #include "fileParser.h"
+#include "byteSource.h"
 #include "miniCSS.h"
 
 class ZipFile;
@@ -90,11 +92,43 @@ public:
   // The spine items' sizes, for estimating their page counts.
   std::vector<size_t> m_chapterSizes;
   // The files read last, inflated, for get_item_contents to copy rather than read and inflate
-  // again: a spread laid out again, or the next, reads its chapter's file once more.
+  // again: a chapter's style sheets, read again with it.
   struct CachedItem { std::string path; uint8_t *data; size_t size; uint32_t used; };
   std::vector<CachedItem> m_itemCache;
   uint32_t m_itemUse = 0;
   bool releaseCaches() override;
+  // Chapters' text, inflated, kept whole for the next reading of them (a spread laid out
+  // again, or the next, reads its chapter again from its start): in blocks, so no chapter
+  // needs one large allocation, within a fixed budget, the least recently read going first.
+  // A chapter larger than the budget is inflated afresh each time it is read, through a
+  // window of the zip's (ByteSource), never held whole.
+  struct ChapterText {
+    std::string path;
+    size_t size = 0;
+    std::vector<uint8_t *> blocks;
+    uint32_t used = 0;
+    int readers = 0;
+    bool complete = false, discard = false;
+  };
+  std::vector<ChapterText *> m_chapterCache;
+  size_t m_chapterBytes = 0;
+  void dropChapter(ChapterText *chapter);
+  // One reading of a chapter, from the cache or the zip; an xml::Source.
+  class ChapterReader {
+  public:
+    ChapterReader(EpubParser *epub, const std::string &path);
+    ~ChapterReader();
+    bool ok() const { return cached || stream; }
+    size_t size() const { return length; }
+    static long read(void *reader, char *buffer, size_t size);
+  private:
+    long readSome(char *buffer, size_t size);
+    EpubParser *epub;
+    ChapterText *cached = nullptr;    // complete, read from its blocks
+    ChapterText *filling = nullptr;   // being kept as it is inflated
+    std::unique_ptr<ByteSource> stream;
+    size_t length = 0, position = 0;
+  };
   const std::vector<size_t> &chapterSizes();
   // Set a chapter's page count, moving the reading position and the bookmarks after it.
   void setChapterPages(int chapter, int pages);
