@@ -730,18 +730,15 @@ void Image::decodeJPEGAndScale(int targetW, int targetH)
     const bool progressive = jpeg.getJPEGType() == JPEG_MODE_PROGRESSIVE;
     if (progressive) {
         // JPEGDEC draws only the first scan of a progressive JPEG, at an eighth of its
-        // size, so decode the whole image with stb_image instead, from the whole file. That
-        // holds every component's coefficients at once, about 12 bytes a pixel, so a large
-        // picture may not fit, even once the caches have given way: then the first scan,
-        // scaled up, is drawn rather than nothing.
+        // size, so stb_image decodes it instead, read from the zip as it goes, as gray, and
+        // reduced as JPEGDEC would reduce a baseline picture: keeping only the coefficients
+        // that size needs, about 0.6 bytes a pixel at half size rather than the 2 that
+        // all of them took (stbi_diptyx_reduce_next_jpeg). Should it still not fit, the first
+        // scan, scaled up, is drawn rather than nothing.
+        int shift = 0;
+        while (shift < 3 && (jpeg.getWidth() >> (shift + 1)) >= targetW && (jpeg.getHeight() >> (shift + 1)) >= targetH) shift++;
         jpeg.close();
-        bool drawn = false;
-        const size_t size = source->size();
-        uint8_t *data = (uint8_t *)Memory::allocate(size);
-        auto freeData = Memory::onUnwind([&] { free(data); });
-        if (data && source->seek(0) && source->read(data, size) == size)
-            drawn = decodeWithStb(data, size, targetW, targetH);
-        free(data); data = nullptr;
+        bool drawn = source->seek(0) && decodeWithStb(*source, shift, targetW, targetH);
         if (drawn) return;
         ESP_LOGW(TAG, "Drawing the progressive JPEG's first scan instead");
         if (!openJpeg()) {
@@ -904,12 +901,30 @@ void Image::decodeJPEGAndScale(int targetW, int targetH)
 // }
 
 
-// Decode a progressive JPEG with stb_image, which holds the whole image at once, then scale
-// it to the target size.
-bool Image::decodeWithStb(const uint8_t *data, size_t size, int targetW, int targetH)
+// stb_image's reading of a ByteSource.
+static int stbRead(void *source, char *data, int size)
+{
+    return (int)static_cast<ByteSource *>(source)->read(reinterpret_cast<uint8_t *>(data), size);
+}
+static void stbSkip(void *source, int n)
+{
+    ByteSource *s = static_cast<ByteSource *>(source);
+    s->seek(s->tell() + n);
+}
+static int stbEof(void *source)
+{
+    ByteSource *s = static_cast<ByteSource *>(source);
+    return s->tell() >= s->size();
+}
+
+// Decode a progressive JPEG with stb_image, as gray and reduced by 1 << shift, then scale it
+// to the target size.
+bool Image::decodeWithStb(ByteSource &source, int shift, int targetW, int targetH)
 {
     int width, height, components;
-    stbi_uc *pixels = stbi_load_from_memory(data, size, &width, &height, &components, 1);
+    static const stbi_io_callbacks io = {stbRead, stbSkip, stbEof};
+    stbi_diptyx_reduce_next_jpeg(shift);
+    stbi_uc *pixels = stbi_load_from_callbacks(&io, &source, &width, &height, &components, 1);
     if (!pixels) {
         ESP_LOGE(TAG, "JPEG decode failed: %s", stbi_failure_reason());
         return false;
@@ -935,7 +950,7 @@ bool Image::decodeWithStb(const uint8_t *data, size_t size, int targetW, int tar
         imageWidth = imageHeight = 0;
     }
     stbi_image_free(pixels); pixels = nullptr;
-    ESP_LOGI(TAG, "JPEG decoded by stb_image %dx%d", width, height);
+    ESP_LOGI(TAG, "JPEG decoded by stb_image at 1/%d, %dx%d", 1 << shift, width, height);
     return true;
 }
 

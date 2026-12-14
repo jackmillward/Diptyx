@@ -464,6 +464,10 @@ typedef struct
 
 STBIDEF stbi_uc *stbi_load_from_memory   (stbi_uc           const *buffer, int len   , int *x, int *y, int *channels_in_file, int desired_channels);
 STBIDEF stbi_uc *stbi_load_from_callbacks(stbi_io_callbacks const *clbk  , void *user, int *x, int *y, int *channels_in_file, int desired_channels);
+// Diptyx: decode the next progressive JPEG loaded as one gray component at a 1 << shift
+// reduction (shift 0 to 3), keeping only the coefficients that size needs; its size comes back
+// reduced. The setting holds for that one load.
+STBIDEF void stbi_diptyx_reduce_next_jpeg(int shift);
 
 #ifndef STBI_NO_STDIO
 STBIDEF stbi_uc *stbi_load            (char const *filename, int *x, int *y, int *channels_in_file, int desired_channels);
@@ -2061,6 +2065,13 @@ typedef struct
    int            rgb;
    int            want_luma_only; // Diptyx: the caller asked for one component
    int            luma_only;      // Diptyx: Cb and Cr are parsed but not kept
+   // Diptyx: a progressive picture decoded reduced (stbi_diptyx_reduce_next_jpeg): its first
+   // component keeps only the top-left keep_n by keep_n coefficients of each block, in
+   // coeff, keep_n * keep_n a block, and for the rest whether each is nonzero, a bit a
+   // coefficient in nonzero, which refinement scans need; the plane is reduced as well.
+   int            reduce_shift;
+   int            keep_n;
+   unsigned long long *nonzero;
 
    int scan_n, order[4];
    int restart_interval, todo;
@@ -2331,6 +2342,46 @@ static int stbi__jpeg_decode_block(stbi__jpeg *j, short data[64], stbi__huffman 
       }
    } while (k < 64);
    return 1;
+}
+
+// Diptyx: a reduced component's block, made whole in scratch for the block decoders (a
+// coefficient not kept and nonzero as 1, which they need only to tell from zero), and kept
+// again from scratch after.
+static int stbi__diptyx_kept(stbi__jpeg *z, int pos)
+{
+   return (pos >> 3) < z->keep_n && (pos & 7) < z->keep_n;
+}
+
+static short *stbi__diptyx_expand(stbi__jpeg *z, int b, short scratch[64], int markers)
+{
+   int n = z->keep_n, pos;
+   short *kept = z->img_comp[0].coeff + (size_t)b * n * n;
+   unsigned long long bits = z->nonzero ? z->nonzero[b] : 0;
+   for (pos = 0; pos < 64; ++pos)
+      scratch[pos] = stbi__diptyx_kept(z, pos) ? kept[(pos >> 3) * n + (pos & 7)]
+                     : (markers && (bits >> pos & 1)) ? 1 : 0;
+   return scratch;
+}
+
+static void stbi__diptyx_keep(stbi__jpeg *z, int b, const short scratch[64])
+{
+   int n = z->keep_n, pos;
+   short *kept = z->img_comp[0].coeff + (size_t)b * n * n;
+   unsigned long long bits = 0;
+   for (pos = 0; pos < 64; ++pos) {
+      if (stbi__diptyx_kept(z, pos)) kept[(pos >> 3) * n + (pos & 7)] = scratch[pos];
+      else if (scratch[pos]) bits |= (unsigned long long) 1 << pos;
+   }
+   if (z->nonzero) z->nonzero[b] = bits;
+}
+
+// Whether a scan of the reduced component is needed. Keeping the DC alone, no AC scan is, and
+// all are skipped whole. Keeping more, all are read: a scan of coefficients none of which are
+// kept still says which are nonzero, which a later refinement scan whose band also covers
+// kept ones needs (Ss 6 to 63, then 1 to 63, is a common order).
+static int stbi__diptyx_scan_kept(stbi__jpeg *z)
+{
+   return z->keep_n > 1 || z->spec_start == 0;
 }
 
 static int stbi__jpeg_decode_block_prog_dc(stbi__jpeg *j, short data[64], stbi__huffman *hdc, int b)
@@ -3092,14 +3143,23 @@ static int stbi__parse_entropy_coded_data(stbi__jpeg *z)
          int w = (z->img_comp[n].x+7) >> 3;
          int h = (z->img_comp[n].y+7) >> 3;
          // Diptyx: the scan's data, up to the next marker other than a restart, is skipped.
-         if (!z->img_comp[n].coeff) {
+         if (!z->img_comp[n].coeff || (n == 0 && z->keep_n && !stbi__diptyx_scan_kept(z))) {
             do z->marker = stbi__skip_jpeg_junk_at_end(z);
             while (STBI__RESTART(z->marker));
             return 1;
          }
+         // Diptyx: AC scans of a reduced component need the nonzero bits of those not kept.
+         if (n == 0 && z->keep_n && z->spec_start > 0 && !z->nonzero) {
+            z->nonzero = (unsigned long long *) stbi__malloc_mad2(z->img_comp[0].coeff_w * z->img_comp[0].coeff_h, sizeof(unsigned long long), 0);
+            if (!z->nonzero) return stbi__err("outofmem", "Out of memory");
+            memset(z->nonzero, 0, sizeof(unsigned long long) * z->img_comp[0].coeff_w * z->img_comp[0].coeff_h);
+         }
          for (j=0; j < h; ++j) {
             for (i=0; i < w; ++i) {
-               short *data = z->img_comp[n].coeff + 64 * (i + j * z->img_comp[n].coeff_w);
+               short scratch[64];
+               int b = i + j * z->img_comp[n].coeff_w;
+               int reduced = n == 0 && z->keep_n;
+               short *data = reduced ? stbi__diptyx_expand(z, b, scratch, 1) : z->img_comp[n].coeff + 64 * b;
                // if we're out of data, just skip decoding this MCU
                // progressive coeffs got initialized at setup so this is fine
                if (!z->nomore) {
@@ -3112,6 +3172,7 @@ static int stbi__parse_entropy_coded_data(stbi__jpeg *z)
                         return 0;
                   }
                }
+               if (reduced) stbi__diptyx_keep(z, b, data);
                // every data block is an MCU, so countdown the restart interval
                if (--z->todo <= 0) {
                   if (z->code_bits < 24) stbi__grow_buffer_unsafe(z);
@@ -3135,9 +3196,13 @@ static int stbi__parse_entropy_coded_data(stbi__jpeg *z)
                      for (x=0; x < z->img_comp[n].h; ++x) {
                         int x2 = (i*z->img_comp[n].h + x);
                         int y2 = (j*z->img_comp[n].v + y);
-                        short *data = z->img_comp[n].coeff ? z->img_comp[n].coeff + 64 * (x2 + y2 * z->img_comp[n].coeff_w) : scratch;
+                        int b = x2 + y2 * z->img_comp[n].coeff_w;
+                        int reduced = n == 0 && z->keep_n;
+                        short *data = reduced ? stbi__diptyx_expand(z, b, scratch, 1)
+                                      : z->img_comp[n].coeff ? z->img_comp[n].coeff + 64 * b : scratch;
                         if (!stbi__jpeg_decode_block_prog_dc(z, data, &z->huff_dc[z->img_comp[n].hd], n))
                            return 0;
+                        if (reduced) stbi__diptyx_keep(z, b, data);
                      }
                   }
                }
@@ -3171,6 +3236,40 @@ static void stbi__jpeg_finish(stbi__jpeg *z)
          int w = (z->img_comp[n].x+7) >> 3;
          int h = (z->img_comp[n].y+7) >> 3;
          if (!z->img_comp[n].coeff) continue; // Diptyx: not kept
+         if (n == 0 && z->keep_n) {
+            // Diptyx: each block from its kept coefficients, others zero, then averaged down
+            // to keep_n pixels a side, a box of (8 / keep_n) a side each.
+            int shift = z->reduce_shift, box = 1 << shift, stride = z->img_comp[0].w2 >> shift, x, y, u, v;
+            for (j=0; j < h; ++j) {
+               for (i=0; i < w; ++i) {
+                  short scratch[64];
+                  stbi_uc pixels[64];
+                  short *data = stbi__diptyx_expand(z, i + j * z->img_comp[0].coeff_w, scratch, 0);
+                  stbi__jpeg_dequantize(data, z->dequant[z->img_comp[0].tq]);
+                  z->idct_block_kernel(pixels, 8, data);
+                  for (y = 0; y < z->keep_n; ++y)
+                     for (x = 0; x < z->keep_n; ++x) {
+                        int sum = 0;
+                        for (v = 0; v < box; ++v)
+                           for (u = 0; u < box; ++u) sum += pixels[(y * box + v) * 8 + x * box + u];
+                        z->img_comp[0].data[(size_t)(j * z->keep_n + y) * stride + i * z->keep_n + x] = (stbi_uc) ((sum + box * box / 2) >> (2 * shift));
+                     }
+               }
+            }
+            STBI_FREE(z->img_comp[0].raw_coeff);
+            z->img_comp[0].raw_coeff = 0;
+            z->img_comp[0].coeff = 0;
+            STBI_FREE(z->nonzero);
+            z->nonzero = 0;
+            // The picture is its reduced size from here on.
+            z->s->img_x = (z->s->img_x + box - 1) >> shift;
+            z->s->img_y = (z->s->img_y + box - 1) >> shift;
+            z->img_comp[0].x = (z->img_comp[0].x + box - 1) >> shift;
+            z->img_comp[0].y = (z->img_comp[0].y + box - 1) >> shift;
+            z->img_comp[0].w2 >>= shift;
+            z->img_comp[0].h2 >>= shift;
+            continue;
+         }
          for (j=0; j < h; ++j) {
             for (i=0; i < w; ++i) {
                short *data = z->img_comp[n].coeff + 64 * (i + j * z->img_comp[n].coeff_w);
@@ -3332,6 +3431,8 @@ static int stbi__process_scan_header(stbi__jpeg *z)
 static int stbi__free_jpeg_components(stbi__jpeg *z, int ncomp, int why)
 {
    int i;
+   STBI_FREE(z->nonzero); // Diptyx
+   z->nonzero = 0;
    for (i=0; i < ncomp; ++i) {
       if (z->img_comp[i].raw_data) {
          STBI_FREE(z->img_comp[i].raw_data);
@@ -3431,6 +3532,25 @@ static int stbi__process_frame_header(stbi__jpeg *z, int scan)
       z->img_comp[i].raw_coeff = 0;
       z->img_comp[i].linebuf = NULL;
       if (z->luma_only && i > 0) continue;
+      // Diptyx: a progressive picture's one component, reduced as asked, keeps a reduced
+      // plane and only the coefficients that size needs.
+      if (i == 0 && z->progressive && z->reduce_shift > 0 && (z->luma_only || s->img_n == 1) &&
+          z->img_comp[0].h == h_max && z->img_comp[0].v == v_max) {
+         int n = 8 >> z->reduce_shift;
+         z->keep_n = n;
+         z->img_comp[0].raw_data = stbi__malloc_mad2(z->img_comp[0].w2 >> z->reduce_shift, z->img_comp[0].h2 >> z->reduce_shift, 15);
+         if (z->img_comp[0].raw_data == NULL)
+            return stbi__free_jpeg_components(z, 1, stbi__err("outofmem", "Out of memory"));
+         z->img_comp[0].data = (stbi_uc*) (((size_t) z->img_comp[0].raw_data + 15) & ~15);
+         z->img_comp[0].coeff_w = z->img_comp[0].w2 / 8;
+         z->img_comp[0].coeff_h = z->img_comp[0].h2 / 8;
+         z->img_comp[0].raw_coeff = stbi__malloc_mad3(z->img_comp[0].coeff_w * z->img_comp[0].coeff_h, n * n, sizeof(short), 15);
+         if (z->img_comp[0].raw_coeff == NULL)
+            return stbi__free_jpeg_components(z, 1, stbi__err("outofmem", "Out of memory"));
+         z->img_comp[0].coeff = (short*) (((size_t) z->img_comp[0].raw_coeff + 15) & ~15);
+         memset(z->img_comp[0].coeff, 0, (size_t) z->img_comp[0].coeff_w * z->img_comp[0].coeff_h * n * n * sizeof(short));
+         continue;
+      }
       z->img_comp[i].raw_data = stbi__malloc_mad2(z->img_comp[i].w2, z->img_comp[i].h2, 15);
       if (z->img_comp[i].raw_data == NULL)
          return stbi__free_jpeg_components(z, i+1, stbi__err("outofmem", "Out of memory"));
@@ -3922,6 +4042,9 @@ static void stbi__YCbCr_to_RGB_simd(stbi_uc *out, stbi_uc const *y, stbi_uc cons
 static void stbi__setup_jpeg(stbi__jpeg *j)
 {
    j->idct_block_kernel = stbi__idct_block;
+   j->reduce_shift = 0; // Diptyx
+   j->keep_n = 0;
+   j->nonzero = 0;
    j->YCbCr_to_RGB_kernel = stbi__YCbCr_to_RGB_row;
    j->resample_row_hv_2_kernel = stbi__resample_row_hv_2;
 
@@ -3963,6 +4086,13 @@ static stbi_uc stbi__blinn_8x8(stbi_uc x, stbi_uc y)
    return (stbi_uc) ((t + (t >>8)) >> 8);
 }
 
+static int stbi__diptyx_reduce_shift; // Diptyx: for the next load (stbi_diptyx_reduce_next_jpeg)
+
+STBIDEF void stbi_diptyx_reduce_next_jpeg(int shift)
+{
+   stbi__diptyx_reduce_shift = shift < 0 ? 0 : shift > 3 ? 3 : shift;
+}
+
 static stbi_uc *load_jpeg_image(stbi__jpeg *z, int *out_x, int *out_y, int *comp, int req_comp)
 {
    int n, decode_n, is_rgb;
@@ -3973,6 +4103,10 @@ static stbi_uc *load_jpeg_image(stbi__jpeg *z, int *out_x, int *out_y, int *comp
 
    // load a jpeg image from whichever source, but leave in YCbCr format
    z->want_luma_only = req_comp == 1; // Diptyx
+   z->reduce_shift = req_comp == 1 ? stbi__diptyx_reduce_shift : 0; // Diptyx
+   stbi__diptyx_reduce_shift = 0;
+   z->keep_n = 0;
+   z->nonzero = 0;
    if (!stbi__decode_jpeg_image(z)) { stbi__cleanup_jpeg(z); return NULL; }
 
    // determine actual number of components to generate

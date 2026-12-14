@@ -36,7 +36,7 @@ public:
     void decodeAndScale(int newWidth, int newHeight);
     void decodeAndScaleUnguarded(int newWidth, int newHeight);
     void decodePNGAndScale(int targetW, int targetH);
-    bool decodeWithStb(const uint8_t *data, size_t size, int targetW, int targetH);
+    bool decodeWithStb(class ByteSource &source, int shift, int targetW, int targetH);
     void decodeJPEGAndScale(int targetW, int targetH);
     void scaleImage(int newWidth, int newHeight);
     void floydSteinbergDither();
