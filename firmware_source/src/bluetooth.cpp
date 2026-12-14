@@ -128,6 +128,9 @@ struct Peer {
     std::vector<Held> held;  // what each input report holds down
     size_t step = 0;  // the report whose reference or configuration is being dealt with
     bool ready = false;
+    // A media remote: its report map offers the track keys besides volume, so the track keys
+    // can turn pages and volume move up and down (Bluetooth::keyFor).
+    bool media = false;
 };
 static Peer peer;
 
@@ -248,6 +251,17 @@ static void parseMap(Peer &p)
         }
     }
     ESP_LOGI(TAG, "report map: %u bytes, %u input fields", (unsigned)m.size(), (unsigned)p.fields.size());
+    // What the remote offers, rather than which it is: clones of one design share its report
+    // map under many names, and one name covers different designs.
+    auto offers = [&p](uint16_t page, uint16_t usage) {
+        for (const Field &f : p.fields)
+            if (f.page == page && (std::find(f.usages.begin(), f.usages.end(), usage) != f.usages.end() ||
+                                   (f.usages.empty() && usage >= f.usageMin && usage <= f.usageMax)))
+                return true;
+        return false;
+    };
+    p.media = offers(0x0C, 0xB5) && offers(0x0C, 0xB6) && offers(0x0C, 0xE9) && offers(0x0C, 0xEA);
+    if (p.media) ESP_LOGI(TAG, "a media remote: track keys turn pages, volume moves up and down, play is Center");
 }
 
 static uint32_t bits(const uint8_t *data, size_t length, unsigned offset, unsigned size)
@@ -390,6 +404,15 @@ int Bluetooth::character(const KeyEvent &e)
 bool Bluetooth::keyFor(const KeyEvent &event, Key &key)
 {
     uint32_t usage = (uint32_t)event.page << 16 | event.usage;
+    // A media remote (track keys and volume both, as its report map says) turns pages with
+    // its track keys and moves through menus with volume, Play/Pause as Center; a remote with
+    // volume alone (a camera shutter, a page-turner clicker) turns pages with volume, below.
+    static const struct { uint32_t usage; Key key; } media[] = {
+        {0x0C00B6, Key::PageLeft}, {0x0C00B5, Key::PageRight}, {0x0C00E9, Key::Up}, {0x0C00EA, Key::Down}, {0x0C00CD, Key::Middle},
+    };
+    if (peer.media)
+        for (const auto &k : media)
+            if (k.usage == usage) { key = k.key; return true; }
     // Escape is Back, and so is ` (0x35), which compact keyboards put on Escape's key, some
     // sending Escape only with Fn and Shift; text boxes and notes, which are given keys
     // first, still type it. The consumer page's AC Home and AC Back (0x223, 0x224) are Back
