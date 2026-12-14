@@ -290,6 +290,10 @@ int64_t Bluetooth::lastKey()
 // in typing the link is slowed to an event every 100 to 150 ms, and the first key down speeds
 // it up again, so that key arrives up to about 150 ms late and the rest at once.
 static bool linkSlow = false;
+// When a refused change of pace may be asked for again: one asked while the link is changing
+// already (the remote's own change, as it connects) is refused, and asked again at once from
+// the main loop it was refused a hundred times a second.
+static int64_t paceRetryAt = 0;
 static const int64_t LINK_SLOW_AFTER_US = 5000000;
 
 // The last few link events, for "status": what each was, when, and its detail.
@@ -325,6 +329,7 @@ static void setLinkPace(bool slow)
     params.supervision_timeout = 600;    // 6 s, in 10 ms
     int rc = ble_gap_update_params(peer.conn, &params);
     if (rc == 0) linkSlow = slow;
+    else paceRetryAt = esp_timer_get_time() + 1000000;
     noteLink(slow ? 's' : 'f', rc);
     ESP_LOGI(TAG, "asking for a %s link: %d", slow ? "slow" : "fast", rc);
 }
@@ -340,14 +345,14 @@ int64_t Bluetooth::nextDue()
 {
     if (!running()) return INT64_MAX;
     if (peer.conn != BLE_HS_CONN_HANDLE_NONE)
-        return !linkSlow && peer.ready ? lastKeyAt + LINK_SLOW_AFTER_US + 1000 : INT64_MAX;
+        return !linkSlow && peer.ready ? std::max(lastKeyAt + LINK_SLOW_AFTER_US + 1000, paceRetryAt) : INT64_MAX;
     return reconnectCheckedAt + 3000000;
 }
 
 void Bluetooth::maintain()
 {
     if (running() && !linkSlow && peer.conn != BLE_HS_CONN_HANDLE_NONE && peer.ready &&
-        esp_timer_get_time() - lastKeyAt > LINK_SLOW_AFTER_US)
+        esp_timer_get_time() - lastKeyAt > LINK_SLOW_AFTER_US && esp_timer_get_time() >= paceRetryAt)
         setLinkPace(true);
     // Nothing connected and nothing waiting (an attempt that ended without an event, or
     // the host reset): wait for the bonded device again, at most every few seconds.
