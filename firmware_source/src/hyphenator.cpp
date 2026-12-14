@@ -29,7 +29,6 @@
 #include <map>
 #include <memory>
 #include "esp_log.h"
-#include "esp_heap_caps.h"
 
 static const char *TAG = "Hyphenator";
 static const char *FOLDER = "/sdcard/hyphenation";
@@ -128,6 +127,16 @@ const Hyphenator *Hyphenator::forLanguage(int id)
     }
     patternStats.miss();
     readCardIndex();
+    // A language whose table cannot be had, once the caches have given way, is not hyphenated:
+    // German's is 342 KB and Hungarian's 637 KB.
+    auto parseFitting = [](Hyphenator &candidate, Source &source, const std::string &tag) {
+        try {
+            return candidate.parse(source);
+        } catch (const std::bad_alloc &) {
+            ESP_LOGW(TAG, "%s: not enough memory for its patterns", tag.c_str());
+            return false;
+        }
+    };
     // The tag as given, then without its last subtag, and so on: "en-gb-oxendict", "en-gb", "en".
     std::unique_ptr<Hyphenator> hyphenator;
     std::string tag = tags[id];
@@ -137,7 +146,7 @@ const Hyphenator *Hyphenator::forLanguage(int id)
             Source source;
             source.file = fopen((std::string(FOLDER) + "/" + file->second + ".hyph").c_str(), "rb");
             auto candidate = std::make_unique<Hyphenator>();
-            bool parsed = source.file && candidate->parse(source);
+            bool parsed = source.file && parseFitting(*candidate, source, tags[id]);
             if (source.file) fclose(source.file);
             if (parsed) {
                 ESP_LOGI(TAG, "%s: %s.hyph from the card, %u patterns in %u bytes", tags[id].c_str(),
@@ -154,7 +163,7 @@ const Hyphenator *Hyphenator::forLanguage(int id)
             source.memory = (const char *)start;
             source.size = end - start;
             auto candidate = std::make_unique<Hyphenator>();
-            if (candidate->parse(source)) {
+            if (parseFitting(*candidate, source, tags[id])) {
                 ESP_LOGI(TAG, "%s: built-in %s, %u patterns in %u bytes", tags[id].c_str(), tag == "en-gb" ? "en-gb" : "en-us",
                          (unsigned)candidate->count, (unsigned)candidate->table.size());
                 hyphenator = std::move(candidate);
@@ -208,13 +217,6 @@ bool Hyphenator::parse(Source &source)
             else if ((word == "left" || word == "right" || word == "table") && source.word(value)) {
                 size_t n = strtoul(value.c_str(), nullptr, 10);
                 if (word == "table") {
-                    // A language that would not fit, with room to spare for the book, is not
-                    // hyphenated, rather than risk the book.
-                    size_t largest = heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM);
-                    if (largest < n + 256 * 1024) {
-                        ESP_LOGW(TAG, "Not enough memory for %u bytes of patterns (largest block %u)", (unsigned)n, (unsigned)largest);
-                        return false;
-                    }
                     table.reserve(n);
                     blocks.reserve(n / 64 + 1);
                 } else (word == "left" ? left : right) = std::max<int>(1, n);
