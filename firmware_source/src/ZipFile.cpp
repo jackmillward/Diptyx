@@ -77,24 +77,30 @@ ZipFile::~ZipFile()
 // read a file from the zip file allocating the required memory for the data
 #ifdef DIPTYX_PROFILE
 int64_t profileUs[PROFILE_COUNT];
+int64_t profileSelfUs[PROFILE_COUNT];
 uint32_t profileCalls[PROFILE_COUNT];
+int64_t *profileInner;
+const char *const profileNames[PROFILE_COUNT] = {"card", "zip", "font reads", "glyphs", "text", "styles",
+                                                 "pictures", "picture sizes", "visits", "measuring", "hyphens",
+                                                 "lines", "chapter reads", "parse", "engravings"};
 
+// Each component's own time (less the spans within it) and calls since the last report, in
+// microseconds, with the time since then: "PHASE: wall US; NAME US/CALLS ...".
 void profileReport(const char *phase)
 {
-  static int64_t lastUs[PROFILE_COUNT];
+  static int64_t lastSelf[PROFILE_COUNT], lastWall;
   static uint32_t lastCalls[PROFILE_COUNT];
-  static const char *const names[PROFILE_COUNT] = {"card", "zip", "font reads", "glyphs", "text", "styles",
-                                                   "pictures", "picture sizes", "visits", "measuring", "hyphens",
-                                                   "lines", "chapter reads", "parse", "engravings"};
-  char line[600];
-  int length = snprintf(line, sizeof line, "%s:", phase);
+  int64_t now = esp_timer_get_time();
+  char line[700];
+  int length = snprintf(line, sizeof line, "%s: wall %lld;", phase, (long long)(lastWall ? now - lastWall : 0));
   for (int i = 0; i < PROFILE_COUNT && length < (int)sizeof line; i++)
   {
-    length += snprintf(line + length, sizeof line - length, " %s %lld ms/%u", names[i],
-                       (long long)((profileUs[i] - lastUs[i]) / 1000), (unsigned)(profileCalls[i] - lastCalls[i]));
-    lastUs[i] = profileUs[i];
+    length += snprintf(line + length, sizeof line - length, " %s %lld/%u", profileNames[i],
+                       (long long)(profileSelfUs[i] - lastSelf[i]), (unsigned)(profileCalls[i] - lastCalls[i]));
+    lastSelf[i] = profileSelfUs[i];
     lastCalls[i] = profileCalls[i];
   }
+  lastWall = now;
   ESP_LOGI("profile", "%s", line);
 }
 #endif

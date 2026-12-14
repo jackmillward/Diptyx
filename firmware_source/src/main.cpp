@@ -1,4 +1,5 @@
 #include "cacheStats.h"
+#include "profile.h"
 #include "allocation.h"
 #include <map>
 #include <sys/stat.h>
@@ -2377,6 +2378,19 @@ static void cdcReceivedBody(int itf, cdcacm_event_t *event)
                     Memory::guarded("cacheStats", [] { CacheStats::print(stdout, "cache:"); });
                     vTaskDelete(NULL);
                 }, "cacheStats", 4096, NULL, 5, NULL);
+                continue;
+            }
+            // "profile": each component's own time since the last asking, with -D DIPTYX_PROFILE.
+            if(strcmp(line, "profile") == 0)
+            {
+#ifdef DIPTYX_PROFILE
+                xTaskCreate([](void *) noexcept {
+                    Memory::guarded("profile", [] { profileReport("profile"); });
+                    vTaskDelete(NULL);
+                }, "profile", 4096, NULL, 5, NULL);
+#else
+                printf("profile: off (build with -D DIPTYX_PROFILE)\n");
+#endif
                 continue;
             }
             if(strcmp(line, "cache reset") == 0)
