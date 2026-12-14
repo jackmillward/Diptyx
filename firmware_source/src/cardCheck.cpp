@@ -409,6 +409,7 @@ void Checker::entry(const Folder &f, const uint8_t *e, const std::string &name)
 
 Report Checker::run()
 {
+    r.clusterBytes = l.clusterSectors * l.sectorSize;
     Folder root{ "", {} };
     if (l.fat32) {
         uint32_t count;

@@ -50,6 +50,10 @@ static bool usbMarkChanged = false;   // USB power came: the status line's plug 
 // Whether the console's "show" drew a notice over the screen, which the status line's
 // redraws must leave alone until the screen is drawn again.
 static bool noticeShown = false;
+// After a crash, the only thing that interrupts a write on a sealed device, the card is
+// checked (cardCheck.h) once the device has been left alone for CARD_CHECK_IDLE_US.
+static bool cardCheckOwed = false;
+static const int64_t CARD_CHECK_IDLE_US = 10000000;
 #include "tusb.h"
 #include "calibre.h"
 #include "bluetooth.h"
@@ -149,7 +153,7 @@ static volatile bool stripeTestRequested = false;
 // The console changed the panel tuning, for the main loop to save.
 static volatile bool panelSaveRequested = false;
 
-// "refresh library": as Device settings' "Refresh library", a restart that reads every book again
+// "refresh library": as Device settings' "Check card and library" without the check, a restart that reads every book again
 static volatile bool consoleRefreshRequested = false;
 // A 38400 bps line coding change dumps the displayed screens from the main loop.
 static volatile bool debugDumpRequested = false;
@@ -700,6 +704,7 @@ void main_task(void *param) {
 
     esp_reset_reason_t resetReason = esp_reset_reason();
     bool afterCrash = resetReason==ESP_RST_PANIC || resetReason==ESP_RST_INT_WDT || resetReason==ESP_RST_TASK_WDT || resetReason==ESP_RST_WDT;
+    cardCheckOwed = afterCrash;
     {
         if(device.safeBoot) renderer->fontHandler.loadFont(-1, 0); //in safeboot we use unifont only
         else device.loadFont();
@@ -936,6 +941,34 @@ void main_task(void *param) {
         bool paginating = false;
         if(device.state==Device::State::Reading && reader->book && !anyButtonDown && !device.inputPending() && !device.drawOwed)
             paginating = reader->paginateInBackground();
+        // The card check a crash left owed, in a pause: it keeps every task off the card for
+        // about five seconds.
+        // Quiet means no press and no request from a computer using the card, so the check
+        // never stalls a copy. (last_interaction_time is reset by every pass of the loop.)
+        static unsigned checkPressSeen = 0;
+        static int64_t checkQuietSince = 0;
+        if(device.lastPress != checkPressSeen)
+        {
+            checkPressSeen = device.lastPress;
+            checkQuietSince = esp_timer_get_time();
+        }
+        if(Ninep::attached()) checkQuietSince = std::max(checkQuietSince, Ninep::lastRequest());
+        if(Mtp::attached()) checkQuietSince = std::max(checkQuietSince, Mtp::lastRequest());
+        if(cardCheckOwed && !paginating && !libraryPending && !indexOwed && !anyButtonDown && !device.inputPending() &&
+           !device.drawOwed && (device.state==Device::State::Menu || device.state==Device::State::Reading))
+        {
+            if(esp_timer_get_time() - checkQuietSince >= CARD_CHECK_IDLE_US)
+            {
+                cardCheckOwed = false;
+                CardCheck::Report report;
+                std::string why;
+                bool ok = CardFs::check(true, report, why);
+                ESP_LOGI(TAG, "card check after a crash: %s", MenuHandler::cardCheckSummary(ok, report, why).c_str());
+                menuHandler->showCardCheck(ok, report, why, true);
+                if(!ok || report.damaged()) noticeShown |= device.state==Device::State::Menu;
+            }
+            else dueBy(checkQuietSince + CARD_CHECK_IDLE_US);
+        }
         // Light sleep would stop USB, and drop the Wi-Fi connection while the radio is up.
         // Bluetooth's connection keeps through it.
         bool usbPowered = gpio_get_level(GPIO_NUM_16), repeating = device.repeatUnfinished();

@@ -18,6 +18,8 @@
 #include "UIElements.h"
 #include "textEntry.h"
 
+#include "cardFs.h"
+
 class MenuHandler
 {
     public:
@@ -207,6 +209,13 @@ class MenuHandler
         bool tickClock();
         // Draw the right page again for a change in its status line.
         void refreshStatus();
+        // One line saying what a card check found, for its menu item and notices; ok is false,
+        // with why, when the card could not be checked.
+        static std::string cardCheckSummary(bool ok, const CardCheck::Report &report, const std::string &why);
+        // Show what a card check found: as a third line of Device settings' check item, and, when
+        // the card is damaged, as an error notice (only if the menu is shown, when notice).
+        void showCardCheck(bool ok, const CardCheck::Report &report, const std::string &why, bool notice);
+        std::shared_ptr<ActionElement> cardCheckItem;
     private:
         void joinNetwork(const std::string &ssid, bool open, int channel);
         void connectTo(const std::string &ssid, const std::string &password, int channel);

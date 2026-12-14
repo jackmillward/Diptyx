@@ -25,6 +25,7 @@
 #include "cJSON.h"
 #include "note.h"
 #include "noteEditor.h"
+#include "engravings.h"
 
 PageShowcase pageShowcase;
 
@@ -347,15 +348,31 @@ auto fileTransferButton = leading(std::make_shared<ActionElement>(
     deviceSettingsMenu->addChild(std::make_shared<ValueElement>(renderer, std::string("Time zone"), std::string("For the clock"),
                                                                 zones, zoneNames, &(Device::getInstance().deviceSettings.timeZone)));
     deviceSettingsMenu->addChild(storeDataOnSDBox);
-    // Every book's record and details read again, at a restart: the remedy for a library
-    // that looks wrong, and the step after running upstream's firmware.
-    deviceSettingsMenu->addChild(std::make_shared<ActionElement>(renderer, std::string("Refresh library"),
-                                                                 std::string("Read every book again"), []() {
+    // The remedy for a library or card that looks wrong, and the step after running
+    // upstream's firmware: the card checked, space a crash lost freed, and then, on a card
+    // with nothing else wrong, every book's record and details read again at a restart. A
+    // damaged card is left for a computer to repair, as reading it again would not help.
+    cardCheckItem = std::make_shared<ActionElement>(renderer, std::string("Check card and library"),
+                                                    std::string("Free lost space, read every book again"), [this]() {
         Device &device = Device::getInstance();
+        device.notificationHandler->drawNotification("Checking the card");
+        CardCheck::Report report;
+        std::string why;
+        bool ok = CardFs::check(true, report, why);
+        ESP_LOGI("MenuHandler", "card check: %s", cardCheckSummary(ok, report, why).c_str());
+        if (!ok || report.damaged()) {
+            showCardCheck(ok, report, why, true);
+            return;
+        }
+        if (report.freed) {
+            device.notificationHandler->drawNotification(cardCheckSummary(ok, report, why));
+            vTaskDelay(pdMS_TO_TICKS(3000));
+        }
         device.saveAppState();
         device.bookHandler->refreshAtRestart();
         esp_restart();
-    }));
+    });
+    deviceSettingsMenu->addChild(cardCheckItem);
 
     einkSettingsMenu->addChild(displayRefreshBox);
     einkSettingsMenu->addChild(smartImageDetectBox);
@@ -363,6 +380,34 @@ auto fileTransferButton = leading(std::make_shared<ActionElement>(
     einkSettingsMenu->addChild(vcomLeftBox);
     einkSettingsMenu->addChild(vcomRightBox);
     //drawMenu();
+}
+
+std::string MenuHandler::cardCheckSummary(bool ok, const CardCheck::Report &r, const std::string &why)
+{
+    if (!ok) return "Not checked: " + why;
+    if (r.damaged()) return "The card is damaged";
+    if (!r.lost) return "The card has no problems";
+    char size[32], text[80];
+    uint64_t bytes = (uint64_t)r.lost * r.clusterBytes;
+    if (bytes >= 1024 * 1024) snprintf(size, sizeof size, "%.1f MB", bytes / 1048576.0);
+    else snprintf(size, sizeof size, "%u KB", (unsigned)(bytes / 1024));
+    snprintf(text, sizeof text, r.freed ? "Freed %s lost in a crash" : "%s lost in a crash", size);
+    return text;
+}
+
+void MenuHandler::showCardCheck(bool ok, const CardCheck::Report &report, const std::string &why, bool notice)
+{
+    cardCheckItem->elementExtraDescription = cardCheckSummary(ok, report, why);
+    Device &device = Device::getInstance();
+    if (notice && (!ok || report.damaged()) && device.state == Device::State::Menu) {
+        device.notificationHandler->drawSplashNotice(ENGRAVING_ERROR_LEFT, ENGRAVING_ERROR_RIGHT,
+                                                     {{cardCheckItem->elementExtraDescription, true},
+                                                      {"Repair it from a computer, as the manual describes", false}},
+                                                     0, false, true);
+        device.notificationHandler->showSplashNotice();
+    } else if (currentElement == deviceSettingsMenu && device.state == Device::State::Menu) {
+        drawMenu();
+    }
 }
 
 // Returns the selected item's picker if it is open, else null.
@@ -2306,7 +2351,7 @@ void MenuHandler::SetBookElementActive(Book* book)
 
 
 void MenuHandler::updateSettingsValues() {
-    // Only values read settings: a menu's actions (such as Device settings' Refresh library)
+    // Only values read settings: a menu's actions (such as Device settings' Check card and library)
     // are no ValueElements, and casting one to read it fails at every start.
     for (const auto &menu : {readSettingsMenu, deviceSettingsMenu, einkSettingsMenu})
         for (const auto &child : menu->children)

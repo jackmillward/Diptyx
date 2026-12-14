@@ -70,6 +70,7 @@ struct Report {
     uint32_t mismatched = 0;    // files whose chain disagrees with their size
     uint32_t broken = 0;        // chains through a free, bad, or impossible cluster
     uint32_t badEntries = 0;    // directory entries that cannot be right
+    uint32_t clusterBytes = 0;
     bool ioError = false;
     bool aborted = false;       // stopped by the caller
     std::vector<std::string> problems;   // the first few, as "path: what"

@@ -214,7 +214,7 @@ public:
     bool quietListing = false; // listing under an open book: no notices drawn over it
     void writeIndex();
     void invalidateIndex();
-    // "Refresh library": delete the index and have the next start, which the caller makes,
+    // "Check card and library", after the check: delete the index and have the next start, which the caller makes,
     // read every book's record from its file and every book's details from the book again
     // (keeping positions, bookmarks, and favorites), retrying books that could not be read.
     // The remedy for a library that looks wrong, and after running upstream's firmware,
