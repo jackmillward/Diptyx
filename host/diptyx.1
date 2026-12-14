@@ -136,6 +136,23 @@ ends drive mode; the Diptyx then restarts and finds new books and fonts.
 Eject the card this way, or with the desktop, rather than unplugging, so that every write
 reaches it.
 .TP
+.BR check " [" \-\-repair "] [" \-\-keep ]
+Check the card with this computer's own checker.
+The Diptyx checks its card itself after a crash, and from Device settings'
+\(lqCheck card and library\(rq, freeing space a crash left in use; anything else wrong, such
+as files sharing space or a broken folder, it leaves for a computer, as it cannot tell which
+file is whole.
+This opens the card as a drive, unmounts it if the desktop mounted it, runs
+.BR fsck.fat (8)
+on it (through UDisks when the disk cannot be opened), reports, and ejects it, so the
+Diptyx restarts.
+.B \-\-repair
+repairs what the check finds;
+.B \-\-keep
+leaves the card open as a drive.
+It exits 1 when the card has problems.
+On macOS and Windows it opens the drive and names the system's checker.
+.TP
 .BR cp " [" \-r "] \fIsource\fR... \fItarget\fR"
 Copy files to the card (when
 .I target
