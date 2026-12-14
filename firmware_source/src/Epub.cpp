@@ -1409,15 +1409,25 @@ bool EpubParser::releaseCaches()
   return held;
 }
 
-// Chapters' text kept whole, in blocks of this size, within this budget.
+// Chapters' text kept, in blocks of this size, within this budget; and at most this many
+// chapters kept partly, each with its stream paused where its last reading stopped.
 static const size_t CHAPTER_BLOCK = 64 * 1024, CHAPTER_CACHE_BYTES = 1024 * 1024;
-// Misses count the bytes inflated; drops, the chapters let go half kept, or all at once.
+// A chapter's last block holds only what is left of it, so a short chapter takes its size
+// of the budget rather than a whole block.
+static size_t blockBytes(size_t chapterSize, size_t block)
+{
+  return std::min(CHAPTER_BLOCK, chapterSize - block * CHAPTER_BLOCK);
+}
+static const int CHAPTER_STREAMS = 2;
+// Hits are readings of a chapter kept, whole or in part; misses, those of one not kept, and
+// missBytes every byte inflated, for a kept chapter's rest too; drops, chapters let go before
+// all was kept (memory short, or a stream given up), or all at once.
 static CacheStats::Counter chapterStats("chapters", CHAPTER_CACHE_BYTES);
 
 void EpubParser::dropChapter(ChapterText *chapter)
 {
   for (uint8_t *block : chapter->blocks) heap_caps_free(block);
-  m_chapterBytes -= chapter->blocks.size() * CHAPTER_BLOCK;
+  m_chapterBytes -= chapter->size;   // reserved whole as it was first kept
   m_chapterCache.erase(std::find(m_chapterCache.begin(), m_chapterCache.end(), chapter));
   delete chapter;
   chapterStats.holds(m_chapterBytes, m_chapterCache.size());
@@ -1429,9 +1439,10 @@ EpubParser::ChapterReader::ChapterReader(EpubParser *epub, const std::string &it
   std::string path = normalise_path(item_href);
   Memory::Busy changing;   // the cache is not freed underneath a lookup or an addition
   for (ChapterText *chapter : epub->m_chapterCache)
-    if (chapter->path == path && chapter->complete && !chapter->discard)
+    // A chapter kept in part has one stream, so one reader.
+    if (chapter->path == path && !chapter->discard && (chapter->complete() || !chapter->readers))
     {
-      cached = chapter;
+      kept = chapter;
       chapterStats.hit();
       chapter->readers++;
       chapter->used = ++epub->m_itemUse;
@@ -1446,40 +1457,57 @@ EpubParser::ChapterReader::ChapterReader(EpubParser *epub, const std::string &it
   }
   chapterStats.miss();
   length = stream->size();
-  // Kept as it is inflated if it fits, the chapters read least recently giving way; a
-  // chapter half kept (its reading stopped early) is not.
-  size_t need = (length + CHAPTER_BLOCK - 1) / CHAPTER_BLOCK * CHAPTER_BLOCK;
+  // Kept as it is inflated if it fits, the chapters read least recently giving way.
+  size_t need = length;
   if (need > CHAPTER_CACHE_BYTES || length == 0) return;
+  // Nor while it is kept in part and being read already (a spread laid out within the
+  // layout of another): that reading keeps it.
+  for (ChapterText *chapter : epub->m_chapterCache)
+    if (chapter->path == path && !chapter->discard) return;
+  auto oldest = [&](bool streaming) {
+    ChapterText *found = nullptr;
+    for (ChapterText *chapter : epub->m_chapterCache)
+      if (!chapter->readers && (!streaming || chapter->rest) && (!found || chapter->used < found->used)) found = chapter;
+    return found;
+  };
   while (epub->m_chapterBytes + need > CHAPTER_CACHE_BYTES)
   {
-    ChapterText *oldest = nullptr;
-    for (ChapterText *chapter : epub->m_chapterCache)
-      if (!chapter->readers && (!oldest || chapter->used < oldest->used)) oldest = chapter;
-    if (!oldest) return;
-    epub->dropChapter(oldest);
+    ChapterText *chapter = oldest(false);
+    if (!chapter) return;
+    epub->dropChapter(chapter);
     chapterStats.evicted();
   }
-  filling = new ChapterText();
-  filling->path = path;
-  filling->size = length;
-  filling->readers = 1;
-  filling->used = ++epub->m_itemUse;
-  epub->m_chapterCache.push_back(filling);
+  int streams = 0;
+  for (ChapterText *chapter : epub->m_chapterCache) streams += chapter->rest != nullptr;
+  if (streams >= CHAPTER_STREAMS)
+  {
+    ChapterText *chapter = oldest(true);
+    if (!chapter) return;
+    epub->dropChapter(chapter);
+    chapterStats.dropped();
+  }
+  kept = new ChapterText();
+  kept->path = path;
+  kept->size = length;
+  kept->rest = std::move(stream);
+  // Its whole size counts against the budget from now, so a chapter kept in part cannot
+  // grow past it as it is read on.
+  epub->m_chapterBytes += length;
+  kept->readers = 1;
+  kept->used = ++epub->m_itemUse;
+  epub->m_chapterCache.push_back(kept);
   chapterStats.holds(epub->m_chapterBytes, epub->m_chapterCache.size());
 }
 
 EpubParser::ChapterReader::~ChapterReader()
 {
+  if (!kept) return;
   Memory::Busy changing;
-  for (ChapterText *chapter : { cached, filling })
+  kept->readers--;
+  if (!kept->readers && kept->discard)
   {
-    if (!chapter) continue;
-    chapter->readers--;
-    if (!chapter->readers && (chapter->discard || !chapter->complete))
-    {
-      epub->dropChapter(chapter);
-      chapterStats.dropped();
-    }
+    epub->dropChapter(kept);
+    chapterStats.dropped();
   }
 }
 
@@ -1492,47 +1520,63 @@ long EpubParser::ChapterReader::readSome(char *buffer, size_t size)
 {
   if (position >= length) return 0;
   size = std::min(size, length - position);
-  if (cached)
+  if (!kept)
   {
+    size_t n = stream->read(reinterpret_cast<uint8_t *>(buffer), size);
+    if (n == 0) return -1;   // shorter than the zip said: damaged
+    chapterStats.missBytes += n;
+    position += n;
+    return (long)n;
+  }
+  if (position < kept->filled)
+  {
+    size = std::min(size, kept->filled - position);
     size_t done = 0;
     while (done < size)
     {
       size_t block = (position + done) / CHAPTER_BLOCK, at = (position + done) % CHAPTER_BLOCK;
       size_t n = std::min(size - done, CHAPTER_BLOCK - at);
-      memcpy(buffer + done, cached->blocks[block] + at, n);
+      memcpy(buffer + done, kept->blocks[block] + at, n);
       done += n;
     }
     position += done;
     return (long)done;
   }
-  size_t n = stream->read(reinterpret_cast<uint8_t *>(buffer), size);
-  if (n == 0) return -1;   // shorter than the zip said: damaged
+  // Past what is kept: inflated on, where the stream stands. A kept chapter that stopped
+  // being kept (memory ran short) has its stream ahead of what is kept, at this reader's
+  // position, as no other reader shares it.
+  size_t n = kept->rest ? kept->rest->read(reinterpret_cast<uint8_t *>(buffer), size) : 0;
+  if (n == 0)
+  {
+    // Shorter than the zip said: damaged, and not to be read from the cache again.
+    kept->discard = true;
+    return -1;
+  }
   chapterStats.missBytes += n;
-  // Kept as it is inflated, unless memory has run short meanwhile.
-  if (filling && !filling->discard)
+  if (!kept->discard && kept->filled == position)
   {
     Memory::Busy changing;
     size_t done = 0;
     while (done < n)
     {
       size_t block = (position + done) / CHAPTER_BLOCK, at = (position + done) % CHAPTER_BLOCK;
-      if (block == filling->blocks.size())
+      if (block == kept->blocks.size())
       {
-        uint8_t *kept = (uint8_t *)heap_caps_malloc(CHAPTER_BLOCK, MALLOC_CAP_SPIRAM);
-        if (!kept)
+        size_t bytes = blockBytes(kept->size, block);
+        uint8_t *more = (uint8_t *)heap_caps_malloc(bytes, MALLOC_CAP_SPIRAM);
+        if (!more)
         {
-          filling->discard = true;
+          kept->discard = true;
           break;
         }
-        filling->blocks.push_back(kept);
-        epub->m_chapterBytes += CHAPTER_BLOCK;
-        chapterStats.holds(epub->m_chapterBytes, epub->m_chapterCache.size());
+        kept->blocks.push_back(more);
       }
       size_t take = std::min(n - done, CHAPTER_BLOCK - at);
-      memcpy(filling->blocks[block] + at, buffer + done, take);
+      memcpy(kept->blocks[block] + at, buffer + done, take);
       done += take;
     }
-    if (position + n == length) filling->complete = true;
+    kept->filled += done;
+    if (kept->complete()) kept->rest.reset();   // its buffers, no longer needed
   }
   position += n;
   return (long)n;

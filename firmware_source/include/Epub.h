@@ -97,18 +97,24 @@ public:
   std::vector<CachedItem> m_itemCache;
   uint32_t m_itemUse = 0;
   bool releaseCaches() override;
-  // Chapters' text, inflated, kept whole for the next reading of them (a spread laid out
-  // again, or the next, reads its chapter again from its start): in blocks, so no chapter
-  // needs one large allocation, within a fixed budget, the least recently read going first.
-  // A chapter larger than the budget is inflated afresh each time it is read, through a
-  // window of the zip's (ByteSource), never held whole.
+  // Chapters' text, inflated, kept for the next reading of them (a spread laid out again, or
+  // the next, reads its chapter again from its start): in blocks, so no chapter needs one
+  // large allocation, within a fixed budget, the least recently read going first. A reading
+  // that stops early (a spread is laid out once its pages are) leaves the chapter kept as far
+  // as it went, with its inflating stream paused there, so the next reading takes what is
+  // kept and inflates on from there, rather than inflating the chapter again from its start;
+  // only a few chapters keep a stream, as each holds miniz's buffers. A chapter larger than
+  // the budget is inflated afresh each time it is read, never held whole.
   struct ChapterText {
     std::string path;
     size_t size = 0;
+    size_t filled = 0;                  // the bytes kept, from the start
     std::vector<uint8_t *> blocks;
+    std::unique_ptr<ByteSource> rest;   // inflates on from filled, until all is kept
     uint32_t used = 0;
     int readers = 0;
-    bool complete = false, discard = false;
+    bool discard = false;
+    bool complete() const { return filled == size; }
   };
   std::vector<ChapterText *> m_chapterCache;
   size_t m_chapterBytes = 0;
@@ -118,16 +124,15 @@ public:
   public:
     ChapterReader(EpubParser *epub, const std::string &path);
     ~ChapterReader();
-    bool ok() const { return cached || stream; }
+    bool ok() const { return kept || stream; }
     size_t size() const { return length; }
     size_t consumed() const { return position; }   // bytes read so far
     static long read(void *reader, char *buffer, size_t size);
   private:
     long readSome(char *buffer, size_t size);
     EpubParser *epub;
-    ChapterText *cached = nullptr;    // complete, read from its blocks
-    ChapterText *filling = nullptr;   // being kept as it is inflated
-    std::unique_ptr<ByteSource> stream;
+    ChapterText *kept = nullptr;          // read from its blocks, then inflated on and kept
+    std::unique_ptr<ByteSource> stream;   // a chapter not kept
     size_t length = 0, position = 0;
   };
   const std::vector<size_t> &chapterSizes();
