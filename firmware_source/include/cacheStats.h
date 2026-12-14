@@ -39,7 +39,9 @@ namespace CacheStats {
 
 struct Counter {
     const char *name;
-    size_t budget;   // what it may hold, in bytes; 0 when it is bounded otherwise, or not at all
+    // What it may hold, in bytes; 0 when it is bounded otherwise, or not at all. A cache with
+    // a budget reads it here, so it can be changed for measuring (the console's "cache budget").
+    std::atomic<size_t> budget;
     std::atomic<uint32_t> hits{0}, misses{0}, evictions{0}, drops{0};
     std::atomic<uint64_t> missBytes{0};   // the bytes read or made again on a miss, where known
     std::atomic<uint64_t> micros{0};      // time spent, where timed (the card's operations)
@@ -77,6 +79,27 @@ struct Counter {
     }
 };
 
+// The PSRAM the items' and pictures' caches leave free besides their budgets.
+inline std::atomic<size_t> spare{2048 * 1024};
+
+// Set the budget of the cache named name, or of the one whose name's first word it is
+// ("dithered" for "dithered pictures"), or "spare"; whether there was one.
+inline bool setBudget(const std::string &name, size_t bytes)
+{
+    if (name == "spare") {
+        spare = bytes;
+        return true;
+    }
+    for (Counter *c = Counter::head(); c; c = c->next) {
+        std::string n = c->name;
+        if (c->budget && (n == name || n.substr(0, n.find(' ')) == name)) {
+            c->budget = bytes;
+            return true;
+        }
+    }
+    return false;
+}
+
 // Zero every count, and start the peaks from what is held now.
 inline void reset()
 {
@@ -107,7 +130,7 @@ inline void print(FILE *out, const char *prefix)
                  "%s %s hits=%u misses=%u evictions=%u drops=%u missBytes=%llu bytes=%u entries=%u peakBytes=%u peakEntries=%u budget=%u us=%llu\n",
                  prefix, c->name, (unsigned)c->hits, (unsigned)c->misses, (unsigned)c->evictions, (unsigned)c->drops,
                  (unsigned long long)c->missBytes, (unsigned)c->bytes, (unsigned)c->entries, (unsigned)c->peakBytes,
-                 (unsigned)c->peakEntries, (unsigned)c->budget, (unsigned long long)c->micros);
+                 (unsigned)c->peakEntries, (unsigned)c->budget.load(), (unsigned long long)c->micros);
         text += line;
     }
     text += std::string(prefix) + " end\n";

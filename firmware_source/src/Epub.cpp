@@ -1386,8 +1386,7 @@ std::string EpubParser::cache_font(const std::string &item_href, int &fontClass)
 // The cache holds at most this much, and only while PSRAM keeps this much free besides, so a
 // picture or a book's fonts still find room; the least recently used file goes first.
 // Other files read whole (style sheets), now that chapters are read through ChapterReader.
-static const size_t ITEM_CACHE_BYTES = 256 * 1024, ITEM_CACHE_SPARE = 2048 * 1024;
-static CacheStats::Counter itemStats("items", ITEM_CACHE_BYTES);
+static CacheStats::Counter itemStats("items", 256 * 1024);   // its budget
 
 EpubParser::~EpubParser()
 {
@@ -1415,7 +1414,7 @@ bool EpubParser::releaseCaches()
 
 // Chapters' text kept, in blocks of this size, within this budget; and at most this many
 // chapters kept partly, each with its stream paused where its last reading stopped.
-static const size_t CHAPTER_BLOCK = 64 * 1024, CHAPTER_CACHE_BYTES = 1024 * 1024;
+static const size_t CHAPTER_BLOCK = 64 * 1024;
 // A chapter's last block holds only what is left of it, so a short chapter takes its size
 // of the budget rather than a whole block.
 static size_t blockBytes(size_t chapterSize, size_t block)
@@ -1426,7 +1425,7 @@ static const int CHAPTER_STREAMS = 2;
 // Hits are readings of a chapter kept, whole or in part; misses, those of one not kept, and
 // missBytes every byte inflated, for a kept chapter's rest too; drops, chapters let go before
 // all was kept (memory short, or a stream given up), or all at once.
-static CacheStats::Counter chapterStats("chapters", CHAPTER_CACHE_BYTES);
+static CacheStats::Counter chapterStats("chapters", 1024 * 1024);   // its budget
 
 void EpubParser::dropChapter(ChapterText *chapter)
 {
@@ -1463,7 +1462,7 @@ EpubParser::ChapterReader::ChapterReader(EpubParser *epub, const std::string &it
   length = stream->size();
   // Kept as it is inflated if it fits, the chapters read least recently giving way.
   size_t need = length;
-  if (need > CHAPTER_CACHE_BYTES || length == 0) return;
+  if (need > chapterStats.budget || length == 0) return;
   // Nor while it is kept in part and being read already (a spread laid out within the
   // layout of another): that reading keeps it.
   for (ChapterText *chapter : epub->m_chapterCache)
@@ -1474,7 +1473,7 @@ EpubParser::ChapterReader::ChapterReader(EpubParser *epub, const std::string &it
       if (!chapter->readers && (!streaming || chapter->rest) && (!found || chapter->used < found->used)) found = chapter;
     return found;
   };
-  while (epub->m_chapterBytes + need > CHAPTER_CACHE_BYTES)
+  while (epub->m_chapterBytes + need > chapterStats.budget)
   {
     ChapterText *chapter = oldest(false);
     if (!chapter) return;
@@ -1615,12 +1614,13 @@ uint8_t *EpubParser::get_item_contents(const std::string &item_href, size_t *siz
   // Returned to the caller, but freed should keeping a copy of it throw.
   auto unwindContent = Memory::onUnwind([&] { free(content); });
   if (size) *size = length;
-  if (length + 1 <= ITEM_CACHE_BYTES)
+  size_t budget = itemStats.budget, spare = CacheStats::spare;
+  if (length + 1 <= budget)
   {
     size_t held = 0;
     for (auto &item : m_itemCache) held += item.size + 1;
-    while (!m_itemCache.empty() && (held + length + 1 > ITEM_CACHE_BYTES ||
-                                    heap_caps_get_free_size(MALLOC_CAP_SPIRAM) < ITEM_CACHE_SPARE + length + 1))
+    while (!m_itemCache.empty() && (held + length + 1 > budget ||
+                                    heap_caps_get_free_size(MALLOC_CAP_SPIRAM) < spare + length + 1))
     {
       auto oldest = std::min_element(m_itemCache.begin(), m_itemCache.end(),
                                      [](const CachedItem &a, const CachedItem &b) { return a.used < b.used; });
@@ -1629,7 +1629,7 @@ uint8_t *EpubParser::get_item_contents(const std::string &item_href, size_t *siz
       m_itemCache.erase(oldest);
       itemStats.evicted();
     }
-    if (heap_caps_get_free_size(MALLOC_CAP_SPIRAM) >= ITEM_CACHE_SPARE + length + 1)
+    if (heap_caps_get_free_size(MALLOC_CAP_SPIRAM) >= spare + length + 1)
       if (uint8_t *kept = (uint8_t *)heap_caps_malloc(length + 1, MALLOC_CAP_SPIRAM))
       {
         auto unwindKept = Memory::onUnwind([&] { heap_caps_free(kept); });

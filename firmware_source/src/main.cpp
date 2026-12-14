@@ -2385,6 +2385,19 @@ static void cdcReceivedBody(int itf, cdcacm_event_t *event)
                 printf("cache: reset\n");
                 continue;
             }
+            // "cache budget NAME=BYTES...": a cache's budget (chapters, items, dithered) or the
+            // PSRAM those leave free (spare), until the firmware starts again; for measuring.
+            if(strncmp(line, "cache budget", 12) == 0)
+            {
+                std::string out = "cache budget:";
+                char name[32];
+                unsigned long bytes;
+                int used;
+                for(const char *q = line + 12; sscanf(q, " %31[^=]=%lu%n", name, &bytes, &used) == 2; q += used)
+                    out += std::string(" ") + name + (CacheStats::setBudget(name, bytes) ? "=" + std::to_string(bytes) : " unknown");
+                printf("%s\n", out.c_str());
+                continue;
+            }
             if(strncmp(line, "cache forget ", 13) == 0)
             {
                 strlcpy(forgetRequest, line + 13, sizeof forgetRequest);
