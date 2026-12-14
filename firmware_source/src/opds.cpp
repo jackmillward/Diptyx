@@ -27,10 +27,10 @@
 #include <string.h>
 #include <strings.h>
 #include "cJSON.h"
-#include "tinyxml2.h"
+#include "xmlTree.h"
 
-using tinyxml2::XMLDocument;
-using tinyxml2::XMLElement;
+using xml::XMLDocument;
+using xml::XMLElement;
 
 // Elements and attributes are matched by local name, as feeds bind the Atom, OPDS, and
 // Dublin Core namespaces to prefixes of their choosing.
@@ -67,10 +67,10 @@ static std::string text(const XMLElement *element)
 {
     if (!element) return "";
     std::string raw;
-    struct Collector : tinyxml2::XMLVisitor {
+    struct Collector : xml::XMLVisitor {
         std::string &out;
         explicit Collector(std::string &out) : out(out) {}
-        bool Visit(const tinyxml2::XMLText &node) override { out += node.Value(); out += ' '; return true; }
+        bool Visit(const xml::XMLText &node) override { out += node.Value(); out += ' '; return true; }
     } collector(raw);
     element->Accept(&collector);
     std::string out;
@@ -294,7 +294,7 @@ Opds::Feed Opds::parse(const char *xml, size_t length, const std::string &url)
     if (start < length && xml[start] == '{') return parseJson(xml + start, length - start, url);
     Feed feed;
     XMLDocument document;
-    if (document.Parse(xml, length) != tinyxml2::XML_SUCCESS) {
+    if (document.Parse(xml, length) != xml::XML_SUCCESS) {
         feed.error = std::string("The catalog could not be read: ") + document.ErrorStr();
         return feed;
     }
@@ -334,7 +334,7 @@ Opds::Feed Opds::parse(const char *xml, size_t length, const std::string &url)
 std::string Opds::searchTemplate(const char *xml, size_t length, const std::string &url)
 {
     XMLDocument document;
-    if (document.Parse(xml, length) != tinyxml2::XML_SUCCESS || !document.RootElement()) return "";
+    if (document.Parse(xml, length) != xml::XML_SUCCESS || !document.RootElement()) return "";
     std::string found;
     for (auto element : children(document.RootElement(), "Url")) {
         const char *type = element->Attribute("type"), *templ = element->Attribute("template");

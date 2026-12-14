@@ -3,7 +3,7 @@
 #include <unistd.h>
 #include <esp_log.h>
 #include <map>
-#include "tinyxml2.h"
+#include "xmlTree.h"
 #include "ZipFile.h"
 #include "CbzParser.h"
 #include "device.h"
@@ -89,11 +89,11 @@ bool CbzParser::load(Book *activeBook)
     }
     
 
-    tinyxml2::XMLDocument comicInfoDoc;
+    xml::XMLDocument comicInfoDoc;
     auto result = comicInfoDoc.Parse(meta_info);
     // finished with the data as it's been parsed
     free(meta_info);
-    if (result != tinyxml2::XML_SUCCESS)
+    if (result != xml::XML_SUCCESS)
     {
         ESP_LOGE(TAG, "Could not parse META-INF/container.xml");
         return true;

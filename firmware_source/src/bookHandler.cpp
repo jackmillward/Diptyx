@@ -1,3 +1,4 @@
+#include <cstring>
 #include "allocation.h"
 #include "bookHandler.h"
 #include "notificationHandler.h"

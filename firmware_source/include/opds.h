@@ -26,7 +26,7 @@
 #include <vector>
 
 // OPDS 1.2 catalogs: Atom feeds whose entries lead either to other feeds (navigation) or
-// to books, with links to download them (acquisition). Parsing needs only tinyxml2, so it
+// to books, with links to download them (acquisition). Parsing needs only the XML trees (xmlTree.h), so it
 // is tested on the host (tools/opds-check).
 namespace Opds {
     struct Link {

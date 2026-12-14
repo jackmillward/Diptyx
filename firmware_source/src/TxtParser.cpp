@@ -4,7 +4,7 @@
 #include <unistd.h>
 #include <esp_log.h>
 #include <map>
-#include "tinyxml2.h"
+#include "xmlTree.h"
 #include "ZipFile.h"
 #include "TxtParser.h"
 #include "device.h"

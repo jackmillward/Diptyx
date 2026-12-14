@@ -2,7 +2,7 @@
 #include <string>
 #include <list>
 #include <vector>
-#include <tinyxml2.h>
+#include "xmlTree.h"
 #include <string.h>
 #include <renderer.h>
 #include "imageHandler.h"
@@ -27,7 +27,7 @@ struct TableColumns {
     std::vector<int> start, width;
 };
 
-class HtmlParser : public tinyxml2::XMLVisitor
+class HtmlParser : public xml::XMLVisitor
 {
 private:
     std::string base_path;
@@ -38,20 +38,20 @@ private:
     // An element in the body whose style is on styleHierarchy. openElements holds them,
     // innermost last.
     struct OpenElement {
-        const tinyxml2::XMLElement *element;
+        const xml::XMLElement *element;
         bool block, heading, list, table;
     };
     // Each open table's column positions, empty when its columns do not fit a line.
     std::vector<TableColumns> tableColumns;
-    TableColumns measureColumns(const tinyxml2::XMLElement &table, const Style &style);
-    int cellWidth(const tinyxml2::XMLElement &cell, const Style &style);
+    TableColumns measureColumns(const xml::XMLElement &table, const Style &style);
+    int cellWidth(const xml::XMLElement &cell, const Style &style);
     std::vector<OpenElement> openElements;
     std::vector<int> listCounters; // the last number of each open list
-    Style elementStyle(const tinyxml2::XMLElement &element, bool &block, bool floating = false);
+    Style elementStyle(const xml::XMLElement &element, bool &block, bool floating = false);
     // A floated inline element (a drop cap, say) is gathered whole, its text and any image
     // in it, then set as a float when it ends.
     struct FloatCapture {
-        const tinyxml2::XMLElement *element = nullptr;
+        const xml::XMLElement *element = nullptr;
         Style style;             // its style as a float, with its margins
         std::vector<int> text;
         std::string image;       // the path of an image in it
@@ -65,7 +65,7 @@ private:
     FloatCapture floatCapture;
     // A block whose first letter has a style of its own (::first-letter), until its first
     // letter is set.
-    const tinyxml2::XMLElement *firstLetterBlock = nullptr;
+    const xml::XMLElement *firstLetterBlock = nullptr;
     Style firstLetterStyle;
     // Set the first letter of text, with the punctuation before it, in firstLetterStyle,
     // removing them from text.
@@ -87,20 +87,20 @@ private:
     // records nothing and is then undone: if it would break across a page, its one picture
     // shrinks so the block fits, keeping two thirds of its size at least, as a picture alone
     // does; else it begins the next page. One taller than a page breaks as it must.
-    void fitFigure(const tinyxml2::XMLElement &element);
+    void fitFigure(const xml::XMLElement &element);
     // Lay the element out in measuring mode and undo it; returns the pages it moves on, and
     // sets images and imageHeight to the block images it set and the last one's height.
-    int measureFigure(const tinyxml2::XMLElement &element, int imageLimit, int &images, int &imageHeight);
-    int shrinkFigure(const tinyxml2::XMLElement &element, int natural, int low);
+    int measureFigure(const xml::XMLElement &element, int imageLimit, int &images, int &imageHeight);
+    int shrinkFigure(const xml::XMLElement &element, int natural, int low);
     bool measuring = false;
-    const tinyxml2::XMLElement *figure = nullptr;   // the figure whose picture's height is limited
+    const xml::XMLElement *figure = nullptr;   // the figure whose picture's height is limited
     // What laying out an element changes, saved before measuring and put back after.
     struct State {
       int currentPage, pageReturn, currentElementIndex, textNodeIndex, textNodeLength;
       bool nodeLeadingSpace, isNewLine, afterBreak, preStart, precedingWhiteSpace, imagePresentOnPage;
       bool doneParsing, reachedStop, breakPending, rightPageForced, previewStarted, previewFirstLetter;
       int preColumn, rightPageElement, rightPageOffset;
-      const tinyxml2::XMLElement *firstLetterBlock;
+      const xml::XMLElement *firstLetterBlock;
       Style firstLetterStyle;
       FloatCapture floatCapture;
       std::vector<Style> styleHierarchy;
@@ -131,16 +131,15 @@ public:
     bool parseInPlace = false; // the html is the parser's to overwrite, and is parsed without a copy
     int htmlLength;
 
-    bool VisitEnter(const tinyxml2::XMLElement &element, const tinyxml2::XMLAttribute *firstAttribute);
-    bool Visit(const tinyxml2::XMLText &text);
+    bool VisitEnter(const xml::XMLElement &element, const xml::XMLAttribute *firstAttribute);
+    bool Visit(const xml::XMLText &text);
     // Lay out a text node, or a piece of a long one. Returns false once parsing is done.
     bool visitText(std::string_view text);
     // Buffers for text nodes, kept between them so they are rarely allocated.
     std::string textValue;
     std::vector<int> codePoints, decoded, expanded;
-    bool VisitExit(const tinyxml2::XMLElement &element);
+    bool VisitExit(const xml::XMLElement &element);
     void parse();
-    Encoding detectEncoding(const char* html, size_t length);
     Renderer* renderer = nullptr;
     ContentParser* contentParser = nullptr;
     void emptyTextOverflow();
@@ -213,7 +212,7 @@ public:
     int previewLeadingSpace = -1;
     bool nodeLeadingSpace = false;
     // Whether an element starts a block that is parsed whole to be kept together.
-    bool keptTogether(const tinyxml2::XMLElement &element);
+    bool keptTogether(const xml::XMLElement &element);
     // The book whose opening notice shows how far through the chapter layout has got; empty
     // when none does.
     std::string progressTitle;

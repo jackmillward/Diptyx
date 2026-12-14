@@ -10,7 +10,7 @@
 #include "esp_heap_caps.h"
 #include <map>
 #include <strings.h>
-#include "tinyxml2.h"
+#include "xmlTree.h"
 #include "ZipFile.h"
 #include <algorithm>
 #include "Epub.h"
@@ -35,9 +35,9 @@ static std::string decodePercent20(const char* s) {
 // Find the Dublin Core elements with the given local name, ignoring the namespace prefix
 // and case. OEB 1.0 packages nest them in <dc-metadata> and capitalize them, as in
 // <dc:Title>, and some converted books carry a second <metadata> element beside the original.
-static std::vector<tinyxml2::XMLElement *> dublinCore(tinyxml2::XMLElement *package, const char *name)
+static std::vector<xml::XMLElement *> dublinCore(xml::XMLElement *package, const char *name)
 {
-  std::vector<tinyxml2::XMLElement *> found;
+  std::vector<xml::XMLElement *> found;
   for (auto metadata = package->FirstChildElementIgnoreNamespace("metadata"); metadata;
        metadata = metadata->NextSiblingElementIgnoreNamespace("metadata"))
   {
@@ -59,7 +59,7 @@ static std::vector<tinyxml2::XMLElement *> dublinCore(tinyxml2::XMLElement *pack
 // An attribute in the OPF namespace, such as file-as, by its local name. Its prefix is
 // whichever the element or an ancestor binds to the namespace; most books use opf:, but
 // some name it otherwise, such as ns0:. An undeclared opf: prefix is accepted too.
-static const char *opfAttribute(const tinyxml2::XMLElement *element, const char *name)
+static const char *opfAttribute(const xml::XMLElement *element, const char *name)
 {
   static const char *OPF_NAMESPACE = "http://www.idpf.org/2007/opf";
   for (auto attribute = element->FirstAttribute(); attribute; attribute = attribute->Next())
@@ -89,11 +89,11 @@ bool EpubParser::find_content_opf_file(std::string &content_opf_file)
     
   }
   // parse the meta data
-  tinyxml2::XMLDocument meta_data_doc;
+  xml::XMLDocument meta_data_doc;
   auto result = meta_data_doc.Parse(meta_info);
   // finished with the data as it's been parsed
   free(meta_info); meta_info = nullptr;
-  if (result != tinyxml2::XML_SUCCESS)
+  if (result != xml::XML_SUCCESS)
   {
     ESP_LOGE(TAG, "Could not parse META-INF/container.xml");
     return false;
@@ -181,10 +181,10 @@ bool EpubParser::parse_content_opf(std::string &content_opf_file)
   char *contents = (char *)zip.read_file_to_memory(content_opf_file.c_str());
   auto unwindContents = Memory::onUnwind([&] { free(contents); });
   // parse the contents
-  tinyxml2::XMLDocument doc;
+  xml::XMLDocument doc;
   auto result = doc.Parse(contents);
   free(contents); contents = nullptr;
-  if (result != tinyxml2::XML_SUCCESS)
+  if (result != xml::XML_SUCCESS)
   {
     ESP_LOGE(TAG, "Error parsing content.opf - %s", doc.ErrorIDToName(result));
     return false;
@@ -461,11 +461,11 @@ bool EpubParser::parse_toc_ncx_file()
     }
 
     // Parse the TOC contents
-    tinyxml2::XMLDocument doc;
+    xml::XMLDocument doc;
     auto result = doc.Parse(ncx_data);
     free(ncx_data); ncx_data = nullptr;
 
-    if (result != tinyxml2::XML_SUCCESS)
+    if (result != xml::XML_SUCCESS)
     {
         ESP_LOGE(TAG, "Error parsing toc %s", doc.ErrorIDToName(result));
         return false;
@@ -486,9 +486,9 @@ bool EpubParser::parse_toc_ncx_file()
     }
 
     // Recursive function to process navPoints and their children
-    std::function<void(tinyxml2::XMLElement*, int)> processNavPoint;
+    std::function<void(xml::XMLElement*, int)> processNavPoint;
 
-    processNavPoint = [&](tinyxml2::XMLElement *navPoint, int depth)
+    processNavPoint = [&](xml::XMLElement *navPoint, int depth)
     {
         while (navPoint)
         {
@@ -571,11 +571,11 @@ bool EpubParser::parse_nav_file()
     }
 
     // Parse the TOC contents
-    tinyxml2::XMLDocument doc;
+    xml::XMLDocument doc;
     auto result = doc.Parse(nav_data);
     free(nav_data); nav_data = nullptr;
 
-    if (result != tinyxml2::XML_SUCCESS)
+    if (result != xml::XML_SUCCESS)
     {
         ESP_LOGE(TAG, "Error parsing toc %s", doc.ErrorIDToName(result));
         return false;
@@ -602,9 +602,9 @@ bool EpubParser::parse_nav_file()
         m_nav_item.substr(0, m_nav_item.find_last_of('/') + 1);
 
     // Recursive function to process li elements and their nested ol elements
-    std::function<void(tinyxml2::XMLElement*, int)> processListItems;
+    std::function<void(xml::XMLElement*, int)> processListItems;
 
-    processListItems = [&](tinyxml2::XMLElement *li, int depth)
+    processListItems = [&](xml::XMLElement *li, int depth)
     {
         while (li)
         {
@@ -730,8 +730,8 @@ bool EpubParser::content_encrypted()
     auto unwindRights = Memory::onUnwind([&] { free(rights); });
     bool kobo = false;
     if (rights) {
-      tinyxml2::XMLDocument doc;
-      kobo = doc.Parse(rights, length) == tinyxml2::XML_SUCCESS && doc.RootElement() &&
+      xml::XMLDocument doc;
+      kobo = doc.Parse(rights, length) == xml::XML_SUCCESS && doc.RootElement() &&
              strcmp(doc.RootElement()->Name(), "kdrm") == 0;
       free(rights); rights = nullptr;
     }
@@ -754,8 +754,8 @@ bool EpubParser::content_encrypted()
   auto unwindXml = Memory::onUnwind([&] { free(xml); });
   if (!xml) return false;
   bool encrypted = false;
-  tinyxml2::XMLDocument doc;
-  if (doc.Parse(xml, size) == tinyxml2::XML_SUCCESS && doc.RootElement())
+  xml::XMLDocument doc;
+  if (doc.Parse(xml, size) == xml::XML_SUCCESS && doc.RootElement())
     for (auto data = doc.RootElement()->FirstChildElement(); data && !encrypted; data = data->NextSiblingElement())
     {
       auto method = data->FirstChildElementIgnoreNamespace("EncryptionMethod");
@@ -1287,8 +1287,8 @@ bool EpubParser::font_obfuscation(const std::string &path, size_t &length, std::
                     ? (char *)zip.read_file_to_memory("META-INF/encryption.xml", &xmlSize) : nullptr;
     if (xml)
     {
-      tinyxml2::XMLDocument doc;
-      if (doc.Parse(xml, xmlSize) == tinyxml2::XML_SUCCESS && doc.RootElement())
+      xml::XMLDocument doc;
+      if (doc.Parse(xml, xmlSize) == xml::XML_SUCCESS && doc.RootElement())
         for (auto data = doc.RootElement()->FirstChildElement(); data; data = data->NextSiblingElement())
         {
           auto method = data->FirstChildElementIgnoreNamespace("EncryptionMethod");
