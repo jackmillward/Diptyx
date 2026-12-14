@@ -179,8 +179,16 @@ static const struct { const char *fileName; const uint8_t *start, *end; } builti
 // Open a book font: a font on the card, or one of the book's own fonts in the cache, read
 // as glyphs need it, so a font of any size can be used and none takes PSRAM (laying out a
 // book reads only advances, and drawn glyphs are cached); or a built-in font in place.
-static bool openFontPath(OutlineFont &font, const std::string &path)
+// A book's own font, by its path in the book, written out to the card when first opened.
+static const char BOOK_FONT[] = "book:";
+
+bool FontHandler::openFontPath(OutlineFont &font, const std::string &path)
 {
+    if (path.rfind(BOOK_FONT, 0) == 0) {
+        int fontClass;
+        std::string cached = bookFont(path.substr(strlen(BOOK_FONT)), fontClass);
+        return !cached.empty() && font.openStream(cached);
+    }
     if (path.rfind(BUILTIN, 0) != 0) return font.openStream(path);
     for (const auto &builtin : builtinFonts)
         if (path == std::string(BUILTIN) + builtin.fileName) return font.openMemory(builtin.start, builtin.end - builtin.start);
@@ -691,6 +699,41 @@ int FontHandler::runFamily(int fontClass, int named, int bodyClass, int usage)
     return fontClass == NO_CLASS ? BOOK_FAMILY : genericFamily(fontClass);
 }
 
+void FontHandler::offerBookFonts(const void *owner, BookFonts fonts)
+{
+    withdrawBookFonts(owner);
+    bookFontSources.push_back({owner, std::move(fonts)});
+}
+
+void FontHandler::withdrawBookFonts(const void *owner)
+{
+    bookFontSources.erase(std::remove_if(bookFontSources.begin(), bookFontSources.end(),
+                                         [&](const auto &source) { return source.first == owner; }),
+                          bookFontSources.end());
+}
+
+std::string FontHandler::bookFont(const std::string &path, int &fontClass)
+{
+    fontClass = NO_CLASS;
+    return bookFontSources.empty() ? std::string() : bookFontSources.back().second(path, fontClass);
+}
+
+bool FontHandler::familyUsable(int index)
+{
+    if (index < EMBEDDED_FAMILY || index - EMBEDDED_FAMILY >= (int)embeddedFamilies.size()) return familyAt(index) != nullptr;
+    fontFamily &fam = embeddedFamilies[index - EMBEDDED_FAMILY];
+    if (fam.bookFontState == 0) {
+        int fontClass = NO_CLASS;
+        const std::string &path = fam.stylePaths[0];
+        std::string cached = path.rfind(BOOK_FONT, 0) == 0 ? bookFont(path.substr(strlen(BOOK_FONT)), fontClass) : std::string();
+        fam.bookFontState = cached.empty() ? -1 : 1;
+        if (!cached.empty()) fam.fontClass = fontClass;
+        // A font that cannot be had is not used: its text is set as the font-family list
+        // goes on, in the card's fonts.
+    }
+    return fam.bookFontState > 0;
+}
+
 const FontHandler::fontFamily *FontHandler::familyAt(int index) const
 {
     if (index >= 0 && index < (int)families.size()) return &families[index];
@@ -718,15 +761,16 @@ void FontHandler::useBook(const std::string &book)
 }
 
 void FontHandler::addEmbeddedFace(const std::string &book, const std::string &family, bool bold, bool italic,
-                                  const std::string &path, int fontClass)
+                                  const std::string &inBook)
 {
+    std::string path = BOOK_FONT + inBook;
     useBook(book);
     auto known = std::find_if(embeddedFamilies.begin(), embeddedFamilies.end(),
                               [&](const fontFamily &f) { return strcasecmp(f.fontName.c_str(), family.c_str()) == 0; });
     if (known == embeddedFamilies.end()) {
         fontFamily fam;
         fam.name = fam.label = fam.fontName = family;
-        fam.fontClass = fontClass;
+        fam.fontClass = NO_CLASS;
         embeddedFamilies.push_back(fam);
         familyByName.clear();
         known = embeddedFamilies.end() - 1;
@@ -735,8 +779,10 @@ void FontHandler::addEmbeddedFace(const std::string &book, const std::string &fa
     if (known->stylePaths[style] == path) return;
     known->stylePaths[style] = path;
     if (style == 0 || known->stylePaths[0].empty()) known->stylePaths[0] = path;
-    // A face replacing another in this family's slots is opened again when next used.
+    // A face replacing another in this family's slots is opened again when next used, and
+    // a new regular face is asked for anew.
     familyFaces.erase(EMBEDDED_FAMILY + (int)(known - embeddedFamilies.begin()));
+    if (style == 0) known->bookFontState = 0;
     ESP_LOGI(TAG, "The book's font %s: %s%s%s", path.c_str(), family.c_str(), bold ? " bold" : "", italic ? " italic" : "");
 }
 

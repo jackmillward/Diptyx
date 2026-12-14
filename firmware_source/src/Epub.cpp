@@ -780,7 +780,10 @@ bool EpubParser::content_encrypted()
 bool EpubParser::load(Book *activeBook)
 {
   ESP_LOGE(TAG, "loading EPUB: %s", m_path.c_str());
-  Device::getInstance().renderer->fontHandler.useBook(m_path);
+  FontHandler &fonts = Device::getInstance().renderer->fontHandler;
+  fonts.useBook(m_path);
+  // This book's fonts are written out as they are needed, by this parser.
+  fonts.offerBookFonts(this, [this](const std::string &path, int &fontClass) { return cache_font(path, fontClass); });
   Hyphenator::forget(); // the patterns of the books before; this one's load as its text needs them
   ESP_LOGI(TAG, "memory: %u internal, %u PSRAM free, largest block %u",
            (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL), (unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM),
@@ -1388,6 +1391,7 @@ static CacheStats::Counter itemStats("items", ITEM_CACHE_BYTES);
 
 EpubParser::~EpubParser()
 {
+  Device::getInstance().renderer->fontHandler.withdrawBookFonts(this);
   releaseCaches();
 }
 

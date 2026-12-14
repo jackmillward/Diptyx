@@ -324,11 +324,8 @@ void HtmlParser::registerFontFaces()
     const StyleSheet::FontFace &face = styleSheet.fontFaces()[fontFacesRegistered];
     std::string path = resolve_relative_path(face.base, face.url, epub->get_base_path());
     if (path.empty()) continue; // on the web, outside the book
-    // A font that cannot be cached is not used; its text is set in the card's fonts.
-    int fontClass;
-    std::string cached = epub->cache_font(path, fontClass);
-    if (cached.empty()) continue;
-    renderer->fontHandler.addEmbeddedFace(epub->get_path(), face.family, face.bold, face.italic, cached, fontClass);
+    // Written out to the card only when first needed (FontHandler::addEmbeddedFace).
+    renderer->fontHandler.addEmbeddedFace(epub->get_path(), face.family, face.bold, face.italic, path);
   }
 }
 

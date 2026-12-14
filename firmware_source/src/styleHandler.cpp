@@ -212,6 +212,7 @@ static void fontFamilies(const std::string &value, int &fontClass, int &named)
     }
     for (const auto &name : list) {
         int found = fonts.findFamily(name);
+        if (found >= 0 && !fonts.familyUsable(found)) found = -1;
         if (found < 0) found = substitute(fonts, name);
         if (found >= 0) {
             named = found;

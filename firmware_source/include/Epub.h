@@ -5,6 +5,7 @@
 #include <freertos/FreeRTOS.h>
 #include <freertos/task.h>
 #include <memory>
+#include <functional>
 #include "fileParser.h"
 #include "byteSource.h"
 #include "miniCSS.h"
