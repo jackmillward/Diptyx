@@ -1,4 +1,5 @@
 #include "cacheStats.h"
+#include "stdioFix.h"
 #include "profile.h"
 #include "allocation.h"
 #include <map>
@@ -2366,6 +2367,18 @@ static void cdcReceivedBody(int itf, cdcacm_event_t *event)
             {
                 ESP_LOGE(TAG, "crash: aborting, as asked");
                 abort();
+            }
+            // "stdio check": whether a file's buffer stays within its size (StdioFix).
+            if(strcmp(line, "stdio check") == 0)
+            {
+                xTaskCreate([](void *) noexcept {
+                    Memory::guarded("stdioCheck", [] {
+                        bool kept = StdioFix::check("/sdcard/book_data/stdio-check.tmp");
+                        printf("stdio check: %s\n", kept ? "the buffer kept within its size" : "the buffer overran");
+                    });
+                    vTaskDelete(NULL);
+                }, "stdioCheck", 4096, NULL, 5, NULL);
+                continue;
             }
             // "cache stats" prints each cache's counts, "cache reset" zeroes them, and
             // "cache forget PATH" makes the book's next opening its first (the main loop's).

@@ -1,5 +1,5 @@
 # Gather source files
-FILE(GLOB_RECURSE app_sources ${CMAKE_SOURCE_DIR}/src/*.cpp)
+FILE(GLOB_RECURSE app_sources ${CMAKE_SOURCE_DIR}/src/*.cpp ${CMAKE_SOURCE_DIR}/src/*.c)
 
 # Register component and declare dependencies
 idf_component_register(
@@ -7,6 +7,9 @@ idf_component_register(
     INCLUDE_DIRS "." "../include"
     REQUIRES esp_tinyusb esp-dsp esp_adc esp_wifi esp_netif esp_http_server esp_http_client mbedtls bt
 )
+
+# Every fwrite is the one in fwrite.c, for picolibc 1.8.10's issue 1374.
+target_link_libraries(${COMPONENT_LIB} INTERFACE "-Wl,--wrap=fwrite")
 
 # lwIP's hooks include our lwip_hooks.h, which declares the types its DHCP option hook takes
 idf_component_get_property(lwip lwip COMPONENT_LIB)
