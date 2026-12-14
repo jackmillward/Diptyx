@@ -22,7 +22,6 @@
 #include "nvs_flash.h"
 #include "esp_timer.h"
 #include "usbMassStorage.h"
-#include "driver/adc.h"
 #include "tinyusb.h"
 #include "tinyusb_cdc_acm.h"
 #include "tinyusb_console.h"

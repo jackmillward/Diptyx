@@ -6,7 +6,6 @@
 #include <dirent.h>
 #include <string>
 #include <vector>
-#include "driver/adc.h"
 #include <functional>
 #include "device.h"
 #include "esp_timer.h"

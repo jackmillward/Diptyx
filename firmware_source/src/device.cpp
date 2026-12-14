@@ -57,8 +57,9 @@ std::string Device::clockText()
 }
 #include "engravings.h"
 #include <sys/stat.h>
-#include "driver/adc.h"
-#include "esp_adc_cal.h"
+#include "esp_adc/adc_oneshot.h"
+#include "esp_adc/adc_cali.h"
+#include "esp_adc/adc_cali_scheme.h"
 #include "esp_timer.h"
 #include "esp_pm.h"
 #include "esp_littlefs.h"
@@ -66,7 +67,6 @@ std::string Device::clockText()
 static const char *TAG = "DEVICE_SETTINGS";
 
 
-#define DEFAULT_VREF    1100        
 #define NO_OF_SAMPLES   32         
 
 gpio_num_t button_pins[] = {
@@ -74,7 +74,11 @@ gpio_num_t button_pins[] = {
 };
 
 
-static esp_adc_cal_characteristics_t adc2_chars;
+// The battery's divided voltage, on ADC2 channel 2, read one sample at a time, and the
+// calibration of its readings from the chip's eFuse (curve fitting, as ESP-IDF's legacy
+// calibration also used on the ESP32-S3); null if the chip has none.
+static adc_oneshot_unit_handle_t adc2 = nullptr;
+static adc_cali_handle_t adc2Cali = nullptr;
 
 typedef struct {
     float voltage;
@@ -358,36 +362,24 @@ void Device::loadFont()
 
 void Device::initADC()
 {
-    adc2_config_channel_atten(ADC2_CHANNEL_2, ADC_ATTEN_DB_11);
-
-    // Characterize ADC
-    esp_adc_cal_characterize(ADC_UNIT_2,
-                             ADC_ATTEN_DB_11,
-                             ADC_WIDTH_BIT_12,
-                             DEFAULT_VREF,
-                             &adc2_chars);
+    adc_oneshot_unit_init_cfg_t unit = {};
+    unit.unit_id = ADC_UNIT_2;
+    unit.ulp_mode = ADC_ULP_MODE_DISABLE;
+    if (adc_oneshot_new_unit(&unit, &adc2) != ESP_OK) {
+        adc2 = nullptr;
+        return;
+    }
+    adc_oneshot_chan_cfg_t channel = {};
+    channel.atten = ADC_ATTEN_DB_12;
+    channel.bitwidth = ADC_BITWIDTH_12;
+    adc_oneshot_config_channel(adc2, ADC_CHANNEL_2, &channel);
+    adc_cali_curve_fitting_config_t calibration = {};
+    calibration.unit_id = ADC_UNIT_2;
+    calibration.chan = ADC_CHANNEL_2;
+    calibration.atten = ADC_ATTEN_DB_12;
+    calibration.bitwidth = ADC_BITWIDTH_12;
+    if (adc_cali_create_scheme_curve_fitting(&calibration, &adc2Cali) != ESP_OK) adc2Cali = nullptr;
 }
-
-// float Device::getBatteryVoltage()
-// {
-//     int raw = 0;
-//     int sum = 0;
-
-//     // Take multiple samples
-//     for (int i = 0; i < NO_OF_SAMPLES; i++) {
-//         int val;
-//         if (adc2_get_raw(ADC2_CHANNEL_2, ADC_WIDTH_BIT_12, &val) == ESP_OK) {
-//             sum += val;
-//         }
-//     }
-//     raw = sum / NO_OF_SAMPLES;
-
-//     // Convert raw reading to voltage (mV at ADC pin)
-//     uint32_t voltage_mv = esp_adc_cal_raw_to_voltage(raw, &adc2_chars);
-
-//     // Scale up for divider (100k / 100k = ×2)
-//     return (voltage_mv / 1000.0f) * 2.0f;
-// }
 
 float Device::getBatteryVoltage()
 {
@@ -400,14 +392,16 @@ float Device::getBatteryVoltage()
     // Take multiple samples
     for (int i = 0; i < NO_OF_SAMPLES; i++) {
         int val;
-        if (adc2_get_raw(ADC2_CHANNEL_2, ADC_WIDTH_BIT_12, &val) == ESP_OK) {
+        if (adc2 && adc_oneshot_read(adc2, ADC_CHANNEL_2, &val) == ESP_OK) {
             sum += val;
         }
     }
     raw = sum / NO_OF_SAMPLES;
 
-    // Convert raw reading to voltage (mV at ADC pin)
-    uint32_t voltage_mv = esp_adc_cal_raw_to_voltage(raw, &adc2_chars);
+    // Convert raw reading to voltage (mV at ADC pin); uncalibrated, the nominal full scale
+    // at 12 dB, about 3.1 V.
+    int voltage_mv = raw * 3100 / 4095;
+    if (adc2Cali) adc_cali_raw_to_voltage(adc2Cali, raw, &voltage_mv);
 
     // Scale up for divider (100k / 100k = ×2)
     gpio_set_level(B_SENSE_CTRL, 0);
