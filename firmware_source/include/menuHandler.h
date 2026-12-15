@@ -142,6 +142,8 @@ class MenuHandler
         void pollBluetooth();
         uint32_t bluetoothSeen = 0;
         bool passkeyNotice = false;  // a pairing's passkey is shown over the menu
+        // The password last refused for each network, offered again to correct (not saved).
+        std::map<std::string, std::string> refusedPasswords;
         // Whether the keyboard panel is open, and a key of a Bluetooth keyboard typed into it.
         bool typingText() const { return textEntry != nullptr; }
         void textKey(const Bluetooth::KeyEvent &event);

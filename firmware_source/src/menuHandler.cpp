@@ -1233,10 +1233,20 @@ void MenuHandler::joinNetwork(const std::string &ssid, bool open, int channel)
     else
     {
         bool saved = Wifi::knownPassword(ssid, savedPassword);
-        textEntry = std::make_unique<TextEntry>(renderer, leftPageFrameBuffer, rightPageFrameBuffer, "Wi-Fi password",
-                                                saved ? "The saved password for " + ssid + " is below. Choose Done to use it, or edit it first."
-                                                      : "Type the password for " + ssid + ", then choose Done.",
-                                                saved ? savedPassword : "");
+        // A password just refused is offered again to correct, with the left arrow chosen
+        // to move back to the mistake, rather than typed again from the start.
+        auto refused = refusedPasswords.find(ssid);
+        if (refused != refusedPasswords.end()) {
+            textEntry = std::make_unique<TextEntry>(renderer, leftPageFrameBuffer, rightPageFrameBuffer, "Wi-Fi password",
+                                                    "The password typed for " + ssid + " was not accepted. Correct it below, then choose Done.",
+                                                    refused->second);
+            textEntry->startOn(SoftKeyboard::Kind::Back);
+        }
+        else
+            textEntry = std::make_unique<TextEntry>(renderer, leftPageFrameBuffer, rightPageFrameBuffer, "Wi-Fi password",
+                                                    saved ? "The saved password for " + ssid + " is below. Choose Done to use it, or edit it first."
+                                                          : "Type the password for " + ssid + ", then choose Done.",
+                                                    saved ? savedPassword : "");
         textEntryDone = [this, ssid, channel](const std::string &password) { connectTo(ssid, password, channel); };
         textEntry->show();
     }
@@ -2165,6 +2175,8 @@ void MenuHandler::connectTo(const std::string &ssid, const std::string &password
     Device::getInstance().notificationHandler->drawNotification("Connecting to " + ssid);
     Wifi::Result result = Wifi::connect(ssid, password, channel);
     if (result == Wifi::Result::Connected) Wifi::saveNetwork(ssid, password);
+    if (result == Wifi::Result::WrongPassword) refusedPasswords[ssid] = password;
+    else if (result == Wifi::Result::Connected) refusedPasswords.erase(ssid);
     reportConnection(result, ssid);
 }
 
