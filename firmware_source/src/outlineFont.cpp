@@ -294,8 +294,19 @@ void OutlineFont::close()
 
 // Every face's glyphs, rendered (with the bytes of their bitmaps), their advances measured
 // without rendering, and their glyph indexes, looked up in the character map.
-static CacheStats::Counter glyphStats("glyphs"), advanceStats("advances"), indexStats("glyph indexes");
+// Rendered glyphs are kept for every font, the interface's and the fallbacks' (which stay
+// open from book to book) as well as the book's, within one budget: the least recently used
+// glyphs of any font give way to a new one. Counted are the bitmaps and, for each glyph, about
+// what its entry in the font's map and in the order of use take. 1 MB holds the 4,100
+// characters of 紅樓夢 (Gutenberg 24264) in Unifont, about 525 KB, or in a CJK outline font
+// at book size, about twice the bitmaps; a Latin book uses a few hundred glyphs. Without a budget, every CJK book opened added its
+// characters to the fallback's cache for as long as the device ran.
+static CacheStats::Counter glyphStats("glyphs", 1024 * 1024), advanceStats("advances"), indexStats("glyph indexes");
 static size_t glyphBytes, glyphCount;
+static const size_t GLYPH_ENTRY_BYTES = 96;
+static std::list<UsedGlyph> glyphsUsed;   // most recently used first
+
+static size_t glyphsHeld() { return glyphBytes + glyphCount * GLYPH_ENTRY_BYTES; }
 
 // FreeType's cache of CFF subroutines read from streamed fonts (cffload.c), which counts in C.
 extern "C" unsigned long diptyx_cff_subr_counts[6];
@@ -320,6 +331,7 @@ void OutlineFont::clearCache()
     for (auto &entry : cache) {
         if (entry.second.bits) glyphBytes -= (size_t)entry.second.pitch * entry.second.rows;
         free(entry.second.bits);
+        glyphsUsed.erase(entry.second.used);
     }
     glyphCount -= cache.size();
     glyphStats.holds(glyphBytes, glyphCount);
@@ -424,6 +436,33 @@ int OutlineFont::advance(int codepoint)
     return pixels;
 }
 
+// A glyph let go: its bitmap, its place in the order of use, and its entry.
+void OutlineFont::forget(int key)
+{
+    auto found = cache.find(key);
+    if (found == cache.end()) return;
+    Glyph &glyph = found->second;
+    if (glyph.bits) glyphBytes -= (size_t)glyph.pitch * glyph.rows;
+    free(glyph.bits);
+    glyphsUsed.erase(glyph.used);
+    cache.erase(found);
+    glyphStats.holds(glyphBytes, --glyphCount);
+}
+
+// The least recently used glyphs, of whatever font, give way until those kept fit the
+// budget, all but the one just made (keeping, key). Callers use each glyph before asking for
+// the next, so the least recently used are none that a caller still holds.
+void OutlineFont::trim(const OutlineFont *keeping, int key)
+{
+    size_t budget = glyphStats.budget;
+    while (glyphsHeld() > budget && glyphsUsed.size() > 1) {
+        UsedGlyph oldest = glyphsUsed.back();
+        if (oldest.font == keeping && oldest.key == key) break;
+        oldest.font->forget(oldest.key);
+        glyphStats.evicted();
+    }
+}
+
 const OutlineFont::Glyph &OutlineFont::glyph(int codepoint, bool gray)
 {
     gray = gray && face && FT_IS_SCALABLE(face);
@@ -431,11 +470,15 @@ const OutlineFont::Glyph &OutlineFont::glyph(int codepoint, bool gray)
     auto found = cache.find(key);
     if (found != cache.end()) {
         glyphStats.hit();
+        glyphsUsed.splice(glyphsUsed.begin(), glyphsUsed, found->second.used);
         return found->second;
     }
     glyphStats.miss();
     int scaled = face && FT_IS_SCALABLE(face) ? advance(codepoint) : 0;
+    trim(this, key);
     Glyph &glyph = cache[key];
+    glyphsUsed.push_front({this, key});
+    glyph.used = glyphsUsed.begin();
     glyphStats.holds(glyphBytes, ++glyphCount);
     if (!face) return glyph;
     ProfileSpan span(PROFILE_GLYPH);
@@ -449,8 +492,7 @@ const OutlineFont::Glyph &OutlineFont::glyph(int codepoint, bool gray)
     auto failure = [&](FT_Error error) -> const Glyph & {
         ESP_LOGW(TAG, "Glyph U+%04X of %s not loaded: FreeType error %d", codepoint,
                  face->family_name ? face->family_name : "?", error);
-        cache.erase(key);
-        glyphStats.holds(glyphBytes, --glyphCount);
+        forget(key);
         static Glyph failed;
         failed = Glyph();
         failed.advance = scaled;

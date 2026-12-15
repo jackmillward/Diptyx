@@ -22,6 +22,7 @@
 
 #pragma once
 #include <stdint.h>
+#include <list>
 #include <memory>
 #include <string>
 #include <unordered_map>
@@ -34,6 +35,13 @@ struct FT_SizeRec_;
 // pixel size. Glyphs are hinted by the font's own instructions when it has them, and by
 // FreeType's auto-hinter when it does not. A bitmap-only OpenType font (.otb) offers only
 // its strikes' sizes. Rendered glyphs are cached until the size changes.
+class OutlineFont;
+// A rendered glyph's place in the order all fonts' glyphs were last used (OutlineFont::trim).
+struct UsedGlyph {
+    OutlineFont *font;
+    int key;
+};
+
 class OutlineFont {
 public:
     struct Glyph {
@@ -46,6 +54,7 @@ public:
         uint8_t *bits = nullptr;  // rows of pitch bytes, leftmost pixel in the high bit(s)
         uint8_t depth = 1;        // bits a pixel: 1, inked or not, or 2, a level of ink
         bool failed = false;      // FreeType could not load or render it: drawn as nothing, not kept
+        std::list<UsedGlyph>::iterator used;  // its place in the order of use
         bool pixel(int row, int col) const { return level(row, col) != 0; }
         // The pixel's ink, 0 (none) to 3 (black).
         int level(int row, int col) const
@@ -118,6 +127,8 @@ public:
 
 private:
     void clearCache();
+    void forget(int key);
+    static void trim(const OutlineFont *keeping, int key);
     int outlineAdvance(int codepoint);
     void activate();
     FT_FaceRec_ *face = nullptr;
