@@ -685,6 +685,11 @@ void Epd::draftPicture(bool isLeft, const unsigned char *page)
     if (!old || !fresh || !draftMask[isLeft]) return;
     if (!draftPage[isLeft]) draftPage[isLeft] = (unsigned char *)heap_caps_malloc(FRAME_BYTES, MALLOC_CAP_SPIRAM);
     if (draftPage[isLeft]) memcpy(draftPage[isLeft], page, FRAME_BYTES);
+    // The drafted page is now the one the panel is to show: grays owed from an update a press
+    // cut short are finished to it (finishGrays), not to the page that update was drawing,
+    // which put an in-book menu's selection back where it had been two presses before.
+    if (!intended[isLeft]) intended[isLeft] = (unsigned char *)heap_caps_malloc(FRAME_BYTES, MALLOC_CAP_SPIRAM);
+    if (intended[isLeft]) memcpy(intended[isLeft], page, FRAME_BYTES);
     // In dark mode the levels are inverted here, as runGray inverts them.
     if (Device::getInstance().deviceSettings.nightMode) {
         if (!inverted) inverted = (unsigned char *)heap_caps_malloc(FRAME_BYTES, MALLOC_CAP_SPIRAM);
