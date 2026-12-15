@@ -200,6 +200,11 @@ public:
     // index holds, so the library does not hold every opened book's page starts, page
     // counts, and picture sizes (3 MB over 190 books on the device).
     void release(Book *book);
+    // Drop what only a book's own record holds, keeping what the index holds: for a book
+    // just read whole from its record, as the library is listed without an index (after
+    // file transfer), which otherwise kept every book's page starts and counts (2.4 MB over
+    // 677 books on the device).
+    static void summarize(Book *book);
     // The book being read, its record read from its own file before the library is listed,
     // so a start can show its page first; the listing then takes it as the library's entry
     // for its path, rather than the index's, and leaves its position and file alone.

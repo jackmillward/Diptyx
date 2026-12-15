@@ -624,6 +624,7 @@ bool BookHandler::loadIndex()
                 bool got = length > 0 && fread(&json[0], 1, length, f) == (size_t)length;
                 fclose(f);
                 Book *book = got ? Book::fromJSON(json) : nullptr;
+                summarize(book);
                 if (book) books[book->path] = book;
             }
             journaled++;
@@ -706,6 +707,12 @@ void BookHandler::release(Book *book)
 {
     if (!book || book->partial) return;
     saveBook(book);
+    summarize(book);
+}
+
+void BookHandler::summarize(Book *book)
+{
+    if (!book || book->partial) return;
     // Swapped with empty vectors rather than cleared, so their storage is freed.
     decltype(book->chapterPageCounts)().swap(book->chapterPageCounts);
     decltype(book->chapterEstimated)().swap(book->chapterEstimated);
@@ -880,6 +887,7 @@ void BookHandler::loadBooks()
         tRead += r1 - r0;
 
         Book *book = Book::fromJSON(buffer.data());
+        summarize(book);
         tParse += esp_timer_get_time() - r1;
         if (book) {
             indexedBooks[book->path] = book;
