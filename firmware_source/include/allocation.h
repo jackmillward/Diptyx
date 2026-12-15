@@ -37,19 +37,28 @@
 // have no unwind tables, so it would end in std::terminate, and the C library's own locks and
 // allocations would be left behind. Such functions are noexcept and catch at their top,
 // returning their library's error instead (Memory::guarded).
+extern "C" void *memoryAllocate(size_t bytes);
+extern "C" void *memoryReallocate(void *p, size_t bytes);
+
 namespace Memory {
     // Something that frees memory held only to save time, for operator new to call when an
     // allocation fails. Returns whether it freed anything. Called only on the main task,
     // whose caches these are, and never while one of them is being changed (Busy).
     using Releaser = bool (*)();
     void onShortage(Releaser releaser);
-    // Ask every releaser to give way; whether any memory was freed.
+    // Ask every releaser to give way; whether any memory was freed. From another task, the
+    // main task is asked, and this waits (up to two seconds) for it to give way.
     bool release();
+    // The main task's part: serve other tasks' requests, when it is safe to (not Busy). Called
+    // as the main loop wakes, and before each of its allocations; waker wakes the loop.
+    void serveRequests();
+    void setWaker(void (*waker)());
     // malloc and realloc, but should they fail, what is kept only to save time is asked to
     // give way and they try once more, as operator new does: for a decoder's C allocations
     // (stb_image's, a picture's buffers), which otherwise failed while the caches held
     // memory they would have given up. Null if there is still no room.
-    void *allocate(size_t bytes);
+    // With caps, heap_caps_malloc's capabilities (a session's buffers in PSRAM).
+    void *allocate(size_t bytes, uint32_t caps = 0);
     void *reallocate(void *p, size_t bytes);
 
     // Held while a cache's containers are being changed, so a failed allocation in the middle

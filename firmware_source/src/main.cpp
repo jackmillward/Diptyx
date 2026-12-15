@@ -637,6 +637,12 @@ static void recoverFromShortage(const char *what)
 
 void main_task(void *param) {
     Memory::setMainTask();
+    // Other tasks short of memory ask this one to give way, waking its loop.
+    Memory::setWaker(Device::wake);
+    // cJSON's trees (Calibre, the web server, settings, catalogs) are allocated as the rest
+    // are, the caches giving way should they not fit.
+    static cJSON_Hooks hooks = {memoryAllocate, free};
+    cJSON_InitHooks(&hooks);
     memoryCheckpoint("main task");
     esp_sleep_wakeup_cause_t wakeupReason = esp_sleep_get_wakeup_cause();
     bool debugStandbyWake = wakeupReason==ESP_SLEEP_WAKEUP_TIMER && debugStandbyMagic==DEBUG_STANDBY_MAGIC;
@@ -1087,6 +1093,7 @@ void main_task(void *param) {
         if(mayRest) esp_pm_lock_release(loopAwake);
         Device::waitForInput(std::min<int64_t>(wait, untilDue == INT64_MAX ? wait : std::max<int64_t>(due - esp_timer_get_time(), 0)));
         if(mayRest) esp_pm_lock_acquire(loopAwake);
+        Memory::serveRequests();
         // The input task reads the buttons as they change; the next press it queued is
         // latched here, if it has not been already.
         device.deferDraws = true;   // keys typed into a note change it; it is drawn above
@@ -2367,6 +2374,24 @@ static void cdcReceivedBody(int itf, cdcacm_event_t *event)
             {
                 ESP_LOGE(TAG, "crash: aborting, as asked");
                 abort();
+            }
+            // "memory take BYTES": from a task of its own, a block of PSRAM that size, the main
+            // task's caches giving way if need be, then freed: says whether it fit.
+            if(strncmp(line, "memory take ", 12) == 0)
+            {
+                static size_t takeBytes;
+                takeBytes = strtoul(line + 12, nullptr, 10);
+                xTaskCreate([](void *) noexcept {
+                    int64_t began = esp_timer_get_time();
+                    void *block = Memory::allocate(takeBytes, MALLOC_CAP_SPIRAM);
+                    printf("memory take: %u bytes %s in %lld ms; PSRAM %u free, largest %u\n", (unsigned)takeBytes,
+                           block ? "taken" : "refused", (long long)((esp_timer_get_time() - began) / 1000),
+                           (unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM),
+                           (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM));
+                    free(block);
+                    vTaskDelete(NULL);
+                }, "memoryTake", 4096, NULL, 5, NULL);
+                continue;
             }
             // "stdio check": whether a file's buffer stays within its size (StdioFix).
             if(strcmp(line, "stdio check") == 0)

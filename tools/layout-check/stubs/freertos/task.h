@@ -24,6 +24,7 @@
 #pragma once
 #include "freertos/FreeRTOS.h"
 static inline void vTaskDelay(TickType_t) {}
+static inline TickType_t xTaskGetTickCount() { return 0; }
 // One task, the main one.
 typedef void *TaskHandle_t;
 static inline TaskHandle_t xTaskGetCurrentTaskHandle() { return nullptr; }

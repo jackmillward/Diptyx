@@ -636,7 +636,7 @@ static esp_err_t getFile(httpd_req_t *req)
     FILE *file = fopen(path.c_str(), "rb");
     auto unwind_file = Memory::onUnwind([&] { if (file) fclose(file); });
     if (!file) return fail(req, "404 Not Found", "No such file");
-    char *buffer = (char *)heap_caps_malloc(CHUNK, MALLOC_CAP_SPIRAM);
+    char *buffer = (char *)Memory::allocate(CHUNK, MALLOC_CAP_SPIRAM);
     if (!buffer) { Memory::released(file, fclose); return fail(req, "500 Internal Server Error", "Out of memory"); }
     httpd_resp_set_type(req, "application/octet-stream");
     noteActivity("Sending", path);
@@ -674,7 +674,7 @@ static esp_err_t putFile(httpd_req_t *req)
     FILE *file = fopen(partial.c_str(), "wb");
     auto unwind_file = Memory::onUnwind([&] { if (file) fclose(file); });
     if (!file) return fail(req, "500 Internal Server Error", std::string("Cannot create the file: ") + strerror(errno));
-    char *buffer = (char *)heap_caps_malloc(CHUNK, MALLOC_CAP_SPIRAM);
+    char *buffer = (char *)Memory::allocate(CHUNK, MALLOC_CAP_SPIRAM);
     if (!buffer) { Memory::released(file, fclose); remove(partial.c_str()); return fail(req, "500 Internal Server Error", "Out of memory"); }
     size_t remaining = req->content_len;
     bool ok = true;

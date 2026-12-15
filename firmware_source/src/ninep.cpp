@@ -1093,11 +1093,11 @@ uint32_t Ninep::serveSession(const uint8_t *first, uint32_t n, uint32_t gen, uin
 
 void Ninep::start()
 {
-    inBuf = (uint8_t *)heap_caps_malloc(MAX_MSIZE + PACKET, MALLOC_CAP_SPIRAM);
-    outBuf = (uint8_t *)heap_caps_malloc(MAX_MSIZE, MALLOC_CAP_SPIRAM);
+    inBuf = (uint8_t *)Memory::allocate(MAX_MSIZE + PACKET, MALLOC_CAP_SPIRAM);
+    outBuf = (uint8_t *)Memory::allocate(MAX_MSIZE, MALLOC_CAP_SPIRAM);
     jobStart = xSemaphoreCreateBinary();
     jobDone = xSemaphoreCreateBinary();
-    jobBuf = (uint8_t *)heap_caps_malloc(MAX_MSIZE, MALLOC_CAP_SPIRAM);
+    jobBuf = (uint8_t *)Memory::allocate(MAX_MSIZE, MALLOC_CAP_SPIRAM);
     if (!inBuf || !outBuf || !jobStart || !jobDone || !jobBuf) {
         ESP_LOGE(TAG, "no memory for the 9P server");
         return;

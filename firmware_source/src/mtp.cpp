@@ -1471,10 +1471,10 @@ void Mtp::start()
     sentSem = xSemaphoreCreateBinary();
     rxBounce = (uint8_t *)heap_caps_aligned_alloc(4, CHUNK, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL);
     txBounce = (uint8_t *)heap_caps_aligned_alloc(4, CHUNK, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL);
-    rxData = (uint8_t *)heap_caps_malloc(CHUNK, MALLOC_CAP_SPIRAM);
-    dataBuf = (uint8_t *)heap_caps_malloc(CHUNK, MALLOC_CAP_SPIRAM);
-    fileBuf = (uint8_t *)heap_caps_malloc(CHUNK, MALLOC_CAP_SPIRAM);
-    firstBuf = (uint8_t *)heap_caps_malloc(CHUNK, MALLOC_CAP_SPIRAM);
+    rxData = (uint8_t *)Memory::allocate(CHUNK, MALLOC_CAP_SPIRAM);
+    dataBuf = (uint8_t *)Memory::allocate(CHUNK, MALLOC_CAP_SPIRAM);
+    fileBuf = (uint8_t *)Memory::allocate(CHUNK, MALLOC_CAP_SPIRAM);
+    firstBuf = (uint8_t *)Memory::allocate(CHUNK, MALLOC_CAP_SPIRAM);
     eventBounce = (uint8_t *)heap_caps_aligned_alloc(4, 16, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL);
     if (!received || !sentSem || !rxBounce || !txBounce || !rxData || !dataBuf || !fileBuf || !firstBuf || !eventBounce) {
         ESP_LOGE(TAG, "no memory for the MTP server");

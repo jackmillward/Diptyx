@@ -25,6 +25,7 @@
 #include <stdint.h>
 typedef uint32_t TickType_t;
 #define pdMS_TO_TICKS(ms) ((TickType_t)(ms))
+#define pdTICKS_TO_MS(t) ((uint32_t)(t))
 #define portMAX_DELAY ((TickType_t)0xffffffff)
 // Device's button queue holds a spinlock, which the host never takes.
 typedef int portMUX_TYPE;
