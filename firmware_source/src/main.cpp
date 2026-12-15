@@ -1883,7 +1883,15 @@ static void serveRebootNotice()
     if(!rebootNoticeRequested) return;
     rebootNoticeRequested = false;
     Device &device = Device::getInstance();
+    // The last image until the device starts again, perhaps minutes later, as firmware is
+    // installed: it takes the full update owed by the interface's partial ones, as the
+    // splash notices do, rather than leave the menus' ghosts under it all that while.
+    Epd &epd = device.renderer->epd;
+    bool owed = epd.idleRefreshPending;
+    if(owed) epd.idleFullRefresh = true;
     device.notificationHandler->drawNotification(rebootNotices[rebootNotice].text);
+    epd.idleFullRefresh = false;
+    if(owed) epd.idleRefreshPending = false;
     device.renderer->epd.waitForRefresh();
     ESP_LOGI(TAG, "reboot notice: %s", rebootNotices[rebootNotice].name);
     rebootNoticeShown = true;
