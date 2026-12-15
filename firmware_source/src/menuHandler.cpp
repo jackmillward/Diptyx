@@ -1498,10 +1498,21 @@ void MenuHandler::pollBluetooth()
         char text[96];
         snprintf(text, sizeof text, "To pair, type %06u on the keyboard, then press Enter.", (unsigned)passkey);
         Device::getInstance().notificationHandler->drawNotification(text);
+        passkeyNotice = true;
+        bluetoothSeen = Bluetooth::changes();
     }
     if (Bluetooth::changes() == bluetoothSeen) return;
     bluetoothSeen = Bluetooth::changes();
-    if (currentElement != bluetoothMenu || Device::getInstance().state != Device::State::Menu || textEntry || choiceBar) return;
+    if (Device::getInstance().state != Device::State::Menu || textEntry || choiceBar) return;
+    // The passkey's notice gives way once pairing ends, either way, whatever menu it covers:
+    // pairing from the console left it over the library.
+    if (passkeyNotice) {
+        passkeyNotice = false;
+        if (currentElement == bluetoothMenu) layoutBluetoothMenu();
+        drawMenu();
+        return;
+    }
+    if (currentElement != bluetoothMenu) return;
     layoutBluetoothMenu();
     drawMenu();
 }
