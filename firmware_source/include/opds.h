@@ -22,6 +22,7 @@
 
 #pragma once
 #include <stddef.h>
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -60,8 +61,18 @@ namespace Opds {
         std::string error;  // why the feed could not be read, or empty
     };
 
-    // Parse a feed fetched from url; relative links are resolved against it. On failure,
-    // the feed's error says why.
+    // Where a feed is read from, a piece at a time: fills buffer with up to size bytes and
+    // returns how many, 0 at the end, or -1 when reading failed.
+    using Read = std::function<long(char *buffer, size_t size)>;
+    // Read a feed fetched from url as it arrives, never holding it whole: an Atom feed's
+    // entries are made one at a time, as each is read, and an OPDS 2.0 feed's JSON is parsed
+    // as it comes (JsonReader). Relative links are resolved against url. On failure, the
+    // feed's error says why. A feed of more than MAX_ENTRIES entries keeps the first;
+    // summaries are cut to MAX_SUMMARY bytes, as they are only shown.
+    Feed read(const Read &read, const std::string &url);
+    static const size_t MAX_ENTRIES = 2000;
+    static const size_t MAX_SUMMARY = 4096;
+    // The same, from a feed already in memory.
     Feed parse(const char *xml, size_t length, const std::string &url);
     // The search template in an OpenSearch description document, preferring an Atom
     // result type, resolved against url; or empty.

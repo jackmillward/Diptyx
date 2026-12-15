@@ -1722,10 +1722,14 @@ void MenuHandler::openCatalog(const std::string &url, bool forward, int selected
     showProgress(0, -1);
     if (Wifi::join() != Wifi::Result::Connected) message = "Connect to a Wi-Fi network first.";
     else {
-        std::string body;
         Http::Credentials login{library.user, library.password, library.scheme};
         bool loggingIn = !library.user.empty() || !library.password.empty();
-        Http::Response response = Http::getText(url, body, 4 << 20, [this](int64_t received, int64_t length) {
+        // The feed is made as it arrives (Opds::read), so it is never held whole.
+        Opds::Feed received;
+        Http::Response response = Http::getPulled(url, [&](const Http::Read &read, const Http::Response &answered) {
+            received = Opds::read(read, answered.url);
+            return true;
+        }, 30000, [this](int64_t received, int64_t length) {
             showProgress(received, length);
         }, loggingIn ? &login : nullptr);
         if (response.status == 401) {
@@ -1743,7 +1747,7 @@ void MenuHandler::openCatalog(const std::string &url, bool forward, int selected
                 library.scheme = response.scheme;
                 if (!library.adding) keepCatalog(library);
             }
-            feed = Opds::parse(body.data(), body.size(), response.url);
+            feed = std::move(received);
             message = feed.error;
             if (message.empty()) {
                 catalogCache.erase(std::remove_if(catalogCache.begin(), catalogCache.end(),
@@ -1793,7 +1797,8 @@ void MenuHandler::openCatalog(const std::string &url, bool forward, int selected
                     std::string description;
                     Http::Credentials login{library.user, library.password, library.scheme};
                     bool loggingIn = !library.user.empty() || !library.password.empty();
-                    Http::Response response = Http::getText(described, description, 4 << 20, nullptr, loggingIn ? &login : nullptr);
+                    // An OpenSearch description is a few hundred bytes.
+                    Http::Response response = Http::getText(described, description, 64 * 1024, nullptr, loggingIn ? &login : nullptr);
                     if (response.ok()) library.search = Opds::searchTemplate(description.data(), description.size(), response.url);
                 }
                 if (library.search.empty()) {
