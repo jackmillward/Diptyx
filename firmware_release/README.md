@@ -3,6 +3,43 @@ are in [MartijndenHoed/Diptyx](https://github.com/MartijndenHoed/Diptyx/tree/mai
 
 ## Releases
 
+### 1.2.0+keithp5
+
+- `diptyx_firmware_1.2.0+keithp5.bin`: the full image, flashed at 0x0
+- `diptyx_firmware_1.2.0+keithp5_patch.bin`: the app alone, flashed at 0x10000
+
+A release of stability: every book, picture, and catalog is read within fixed memory, so
+no book is too large to open, and running out of memory is survived rather than a crash.
+
+- Memory: chapters, pictures, fonts, catalogs, and Calibre's messages are read as they
+  arrive, never whole; each cache keeps to a fixed budget, freeing its least recently
+  used entries, and gives way when another task needs the memory. Should memory still run
+  out, the chapter ends there, or the picture is left out, and the Diptyx says so.
+- Pictures: JPEGs and PNGs are decoded and resized a row at a time, progressive JPEGs
+  included, at the size they are shown.
+- The card over MTP: while the Diptyx runs, Windows and Linux desktops open its card as a
+  phone's storage (macOS needs an MTP client such as OpenMTP). On USB power it charges
+  without asking; drive mode is in the menu.
+- The card over 9P: on Linux, the `diptyx` package mounts the card at `/media/USER/Diptyx`
+  when the Diptyx is plugged in, with vfat's `umask`, `dmask`, and `fmask` options to share
+  it through a group.
+- The card's health: Device settings' "Check card and library" checks the card's FAT and
+  frees space lost to a cut-short write; it runs by itself after a crash.
+- The manual opens in the book reader, with its settings and bookmarks.
+- Bluetooth: a media remote's track keys turn pages and its volume keys move; bonded
+  devices are reconnected after a restart.
+- Wi-Fi: a password that was refused is offered again to correct, rather than typed anew.
+  A mistyped catalog address says so, rather than that memory ran out.
+- Fonts: a family of several weights is set in its regular weight; synthesized italics
+  keep the space before them; a large font, such as Noto Sans CJK, takes the room it needs
+  from the caches, and after a file transfer the library no longer holds every book's
+  page counts, which left too little for it.
+- A press made as the panels power down is no longer lost.
+
+Coming from 1.2.0+keithp4, the patch keeps your settings, and the library and books are
+kept as they were. On Linux, install this release's host tools for the 9P mount: 9P has moved to the USB
+interface MTP uses, which the older tools do not find.
+
 ### 1.2.0+keithp4
 
 - `diptyx_firmware_1.2.0+keithp4.bin`: the full image, flashed at 0x0
