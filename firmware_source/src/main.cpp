@@ -54,6 +54,9 @@ static bool usbMarkChanged = false;   // USB power came: the status line's plug 
 // Whether the console's "show" drew a notice over the screen, which the status line's
 // redraws must leave alone until the screen is drawn again.
 static bool noticeShown = false;
+// Whether the main loop's last pass took its latched presses: a pass that ended before acting
+// on them leaves them to the next.
+static bool latchesTaken = true;
 // After a crash, the only thing that interrupts a write on a sealed device, the card is
 // checked (cardCheck.h) once the device has been left alone for CARD_CHECK_IDLE_US.
 static bool cardCheckOwed = false;
@@ -930,11 +933,18 @@ void main_task(void *param) {
         // nothing to its left): its latch is cleared below, its iteration over.
         static bool readyOwed = true; // also owed once the main loop starts
         static unsigned readiedPress = 0;
-        readyOwed |= device.finishButtonActions();
-        readyOwed |= device.lastPress != readiedPress;
-        if(device.lastPress != readiedPress) noticeShown = false;   // the press draws the screen
-        Device::getInstance().resetLatchTimeOut(10000);
-        Device::getInstance().clearButtonLatches();
+        // A pass that ended before the buttons were acted on (the panels powering down, USB
+        // power arriving) leaves its latched press to the next pass, which acts on it: cleared
+        // here, it was lost, as a press that came just as the panels powered down after an
+        // idle spell was.
+        if(latchesTaken)
+        {
+            readyOwed |= device.finishButtonActions();
+            readyOwed |= device.lastPress != readiedPress;
+            if(device.lastPress != readiedPress) noticeShown = false;   // the press draws the screen
+            Device::getInstance().resetLatchTimeOut(10000);
+            Device::getInstance().clearButtonLatches();
+        }
         // Draw what the presses and keys acted on left owed, once none waits and the panels
         // show the last update: presses that came while they updated have all been taken,
         // and the screen shows where they ended. The display task wakes the loop as it
@@ -1097,6 +1107,7 @@ void main_task(void *param) {
         // The input task reads the buttons as they change; the next press it queued is
         // latched here, if it has not been already.
         device.deferDraws = true;   // keys typed into a note change it; it is drawn above
+        latchesTaken = false;
         device.latchQueued();
         device.deferDraws = false;
         // Presses made while the actions below run are held back until the latches they
@@ -1687,6 +1698,7 @@ void main_task(void *param) {
         {
         DeferDraws deferring;
         //Now, we check if the buttons are pressed, and act depending on the current state:
+        latchesTaken = true;   // from here on, every latched press is acted on (or taken unanswered)
         // A note being written takes the buttons, its keys, and its saves, unless the device
         // is asking about USB.
         if(device.state==Device::State::Notes)
@@ -1871,8 +1883,9 @@ void main_task(void *param) {
 
 
     }
-    catch (const std::bad_alloc &) { recoverFromShortage("out of memory"); }
-    catch (const std::exception &e) { recoverFromShortage(e.what()); }
+    // A press whose action threw is taken, so it is not tried again and again.
+    catch (const std::bad_alloc &) { latchesTaken = true; recoverFromShortage("out of memory"); }
+    catch (const std::exception &e) { latchesTaken = true; recoverFromShortage(e.what()); }
 
     vTaskDelete(NULL);  
 }
