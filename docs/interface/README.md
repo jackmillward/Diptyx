@@ -1,9 +1,9 @@
 # The Diptyx interface, before and after
 
 These are the Diptyx's two screens as the firmware drew them, side by side, before and
-in this fork's release 1.2.0+keithp4. **Before** is upstream's firmware 1.2.0, with only
+in this fork's release 1.2.0+keithp5. **Before** is upstream's firmware 1.2.0, with only
 the fixes for book metadata and the developer tooling needed to capture its screens, and
-its default book settings, Espy Sans at 12 pixels. **After** is release `v1.2.0+keithp4`, which draws
+its default book settings, Espy Sans at 12 pixels. **After** is release `v1.2.0+keithp5`, which draws
 text antialiased and pictures dithered in the panels' four levels of gray.
 Both were captured on the same device, with the same SD card, by pressing its buttons and
 reading back its
@@ -25,19 +25,6 @@ Stradanus's *Impressio Librorum* fills both pages, with "Loading library…", a 
 and the firmware version in a white band. The library itself loads from an index in about
 4 seconds, rather than 26.
 
-### Charge or connect
-
-<table>
-<tr><th>Before</th><th>After</th></tr>
-<tr><td width="50%"><a href="upstream/usb-question.png"><img src="upstream/usb-question.png" alt="Charge or connect before" width="100%"></a></td><td width="50%"><a href="keithp/usb-question.png"><img src="keithp/usb-question.png" alt="Charge or connect after" width="100%"></a></td></tr>
-</table>
-
-Asked when USB power arrives, and at power on with a cable connected, before the
-library loads, so books can be added without waiting for it. The question was a box on the
-left page, leaving the right page as it was. Now it is set over Stradanus's spectacle
-sellers (*Conspicilla*), with Charge and Connect above the page buttons that choose
-them.
-
 ### Connected to a computer
 
 <table>
@@ -45,11 +32,14 @@ them.
 <tr><td width="50%"><a href="upstream/transfer.png"><img src="upstream/transfer.png" alt="Connected to a computer before" width="100%"></a></td><td width="50%"><a href="keithp/transfer.png"><img src="keithp/transfer.png" alt="Connected to a computer after" width="100%"></a></td></tr>
 </table>
 
-The card is the drive DIPTYX on the computer. Before, file transfer from the USB
-question changed nothing on the screen, so the device looked wedged until the drive was
-ejected; the menu's "Transfer files" showed this box. Now both show the composing room from
-Diderot and d'Alembert's *Encyclopédie*, with the text on the right page, above the USB
-connector.
+The card is the drive DIPTYX on the computer. Before, USB power brought a question,
+charge or connect as a drive, and file transfer from it changed nothing on the screen, so
+the device looked wedged until the drive was ejected; the menu's "Transfer files" showed
+this box. Now USB power charges without asking, and a computer uses the card while the
+device runs, over MTP (Windows, and Linux desktops) or 9P (Linux with the host package).
+Drive mode, for a Mac, a phone, or a tablet, comes from the menu's "Transfer files over
+USB", over the composing room from Diderot and d'Alembert's *Encyclopédie*, with the text on
+the right page, above the USB connector.
 
 ## The library
 
@@ -115,12 +105,11 @@ book uses the same engraving.
 
 A book is no longer indexed before it opens. Each chapter's page count is estimated
 from its size, the reading position's chapter is laid out up to the position, and that
-page is drawn: Periodic Tales, never opened before, shows its first page in 5 seconds.
+page is drawn: Periodic Tales, never opened before, shows its first page in 3 seconds.
 The rest is counted a chapter at a time while the book is read, giving way to each press,
-and page numbers resting on estimates are drawn in italics: here 850 pages, which became
-802 when the count ended, 26 seconds after opening. The opening screen's progress bar,
-counting each chapter's size, appears only when finding the position takes over a
-second.
+and page numbers resting on estimates are drawn in italics until the count ends, 30
+seconds after opening. The opening screen's progress bar, here at 40%, counting each
+chapter's size, appears only when finding the position takes over a second.
 
 ### Opening an indexed book
 
@@ -191,7 +180,9 @@ the book's style sheet does; line height scales the book's line heights, while a
 spacing or indent replaces the book's. The margins are in points, the same at both sides and above and
 below, since they keep text clear of the bezels, which do not change with the font.
 Hyphenation breaks words at the ends of lines by the patterns for the book's language. The
-right page shows a sample in the chosen settings.
+right page is a sample set in the chosen settings, which lists them, and has a drop cap,
+italic, bold, small capitals, a hyphenated word, fractions, superscripts and subscripts,
+quotation marks, and a quotation, so each change shows.
 
 ### Choosing a font
 
@@ -202,8 +193,7 @@ right page shows a sample in the chosen settings.
 
 Book settings' Font opens a list of the card's families grouped by kind (serif, sans
 serif, and others), each name set in its own face, so a font can be judged before it is
-chosen. Before, Active font was a name stepped through with the page buttons, and the
-Example Page showed a font only once it was chosen.
+chosen. Before, the font was a value stepped through by name.
 
 ### Device settings
 
@@ -215,7 +205,9 @@ Example Page showed a font only once it was chosen.
 The menu font and its size are chosen here, from the same pickers as the book's font
 and size. Held buttons repeat, after "Key repeat delay" and then every "Key repeat
 interval"; while repeating through a long list, the display uses a faster partial update
-and skips entries, so scrolling keeps up with the button.
+and skips entries, so scrolling keeps up with the button. "Check card and library" checks
+the card's file system, freeing the space a cut-short write lost, and reads every book's
+details again; it also runs by itself after a crash.
 
 ### Waiting for a cable
 
@@ -336,7 +328,7 @@ The firmware takes a few commands on its USB console for testing: `press NAME` p
 button, `show NAME` draws a notice, and a 38400 bps line coding change dumps the screens as
 they were last sent to the panels. Before is upstream's 1.2.0 with the commit that added
 them, "tools: Drive and inspect the device over the USB console", and the metadata fixes
-and build pin beneath it; after is release `v1.2.0+keithp4`, whose `screen` command lets
+and build pin beneath it; after is release `v1.2.0+keithp5`, whose `screen` command lets
 `tools/ux-tour` choose menu items by name. Upstream's book settings were reset with its own
 "Restore book settings", then its font size set to 12 pixels: at the default 11, for which
 Espy Sans has no strike, it would not open the books.

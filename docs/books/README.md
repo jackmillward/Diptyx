@@ -5,7 +5,7 @@ work on fonts and books' styles. **Before** is upstream's firmware 1.2.0, with o
 fixes for book metadata and the developer tooling needed to capture its screens, which sets
 text in bitmap fonts and reads little of a book's CSS: bold, italic, headings, and
 alignment. **After** is
-release `v1.2.0+keithp4`, which lays books out by their style sheets, with selectors, the
+release `v1.2.0+keithp5`, which lays books out by their style sheets, with selectors, the
 cascade, and the properties a page of text needs, sets them in their own fonts or in fonts
 of the same kinds, and hyphenates words at the ends of lines by the patterns for the book's
 language (Book settings' "Hyphenation", here "Always"), so justified lines are spaced more
@@ -83,9 +83,7 @@ The Cheshire Cat heads a left-hand page, as the first edition places it: the cut
 to the top of the page (`float-reference: page`, from CSS Page Floats), and the book's
 `shape-outside` polygon lets the text run in under the branch, beside Alice, half an em
 clear of the drawing (`shape-margin`). The next cut, the Cat vanishing, floats beside its
-paragraph. Tenniel's engravings are dithered to the panels' four levels of gray. Before,
-each cut was drawn as a negative, its transparent background black, with the text above or
-below it, never beside.
+paragraph. Tenniel's engravings are dithered to the panels' four levels of gray.
 
 ### Pride and Prejudice: Chapter I
 
@@ -97,8 +95,7 @@ below it, never beside.
 Chapter I begins on a right-hand page, as the 1894 edition prints it (`break-before:
 recto`), facing the end of the List of Illustrations; a book's request for a left- or
 right-hand page is honored, a blank page left before it when needed. Thomson's heading
-and the decorated initial float to the left of the opening sentence. Before, the heading
-and the peacock filled a page of their own, and the text began on the next spread.
+and the decorated initial float to the left of the opening sentence.
 
 ### Rashōmon
 
@@ -112,9 +109,7 @@ characters is removed rather than set as a space (CSS Text 3's segment break rul
 lines break between any two characters except where kinsoku forbids: no closing bracket,
 comma, or full stop begins a line, and no opening bracket ends one. Readings stay in
 parentheses, as the transcription gives them. The face is Gothic (sans serif), as
-horizontal Japanese usually is, chosen in Book settings. Before, Japanese came from Unifont,
-the fallback for characters Espy Sans lacks, and every source line ended a line, leaving a
-short line after each.
+horizontal Japanese usually is, chosen in Book settings.
 
 ## The book's own fonts
 
@@ -150,4 +145,4 @@ button, `chapter N` opens a chapter by its place in the book's spine, and a 3840
 coding change dumps the screens as they were last sent to the panels. Before is upstream's
 1.2.0 with the commit that added them, "tools: Drive and inspect the device over the USB
 console", and the metadata fixes and build pin beneath it; after is release
-`v1.2.0+keithp4`.
+`v1.2.0+keithp5`.
