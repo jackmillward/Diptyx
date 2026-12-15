@@ -880,7 +880,7 @@ static void standbyCover(Renderer *renderer, const std::string &message)
 {
     unsigned char *cover = renderer->framebuffer;
     unsigned char *right = standbyRightPage(renderer);
-    renderer->epd.forceRefresh();
+    renderer->epd.fullUpdateNext();
     if (!right) {
         renderer->epd.DisplayPicture(true, cover);
         return;
@@ -925,7 +925,7 @@ void Device::displayOffScreen(std::string message)
         renderer->drawStandbyBand(message, width, height);
         renderer->framebuffer = menuHandler->leftPageFrameBuffer;
 
-        renderer->epd.forceRefresh();
+        renderer->epd.fullUpdateNext();
         renderer->epd.DisplayPictureBoth(menuHandler->leftPageFrameBuffer,menuHandler->rightPageFrameBuffer);
     } 
     else if(Device::getInstance().deviceSettings.standbyScreen==1 && Device::getInstance().state==Device::State::Reading) //Idle screen 2: the cover of the current book
