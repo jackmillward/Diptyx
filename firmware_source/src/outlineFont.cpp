@@ -43,11 +43,14 @@
 static const char *TAG = "outlineFont";
 
 // FreeType's allocations go to PSRAM, keeping faces and the bytecode interpreter out of
-// the scarce internal RAM.
+// the scarce internal RAM. Through Memory, so that when PSRAM is short the open book's
+// cached chapters and pictures give way, as they do for operator new: a large font's
+// tables (Noto Sans CJK JP's regular and bold take about 1 MB) otherwise failed to load
+// while the caches held the room.
 static void *psramAlloc(FT_Memory, long size)
 {
-    void *block = heap_caps_malloc(size, MALLOC_CAP_SPIRAM);
-    return block ? block : malloc(size);
+    void *block = Memory::allocate(size, MALLOC_CAP_SPIRAM);
+    return block ? block : Memory::allocate(size);
 }
 static void psramFree(FT_Memory, void *block)
 {
@@ -56,7 +59,7 @@ static void psramFree(FT_Memory, void *block)
 static void *psramRealloc(FT_Memory, long, long newSize, void *block)
 {
     void *moved = heap_caps_realloc(block, newSize, MALLOC_CAP_SPIRAM);
-    return moved ? moved : realloc(block, newSize);
+    return moved ? moved : Memory::reallocate(block, newSize);
 }
 
 static FT_Library library()
