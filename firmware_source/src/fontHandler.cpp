@@ -738,15 +738,36 @@ static bool specialStyle(const FontHandler::fontFamily &fam)
     return false;
 }
 
-// The scalable regular face of a family has a code point.
-static bool familyHas(FontHandler &fonts, int family, int codepoint)
+// Whether a family's regular face has a character, leaving open only what was open. A
+// search for a character's family may ask dozens of families, as the OS/2 ranges they are
+// chosen by are coarse (one minus sign claims Mathematical Operators), and every face opened
+// for the asking used to stay open until the next book: 89 for Nick Lane's Oxygen, 2.6 MB
+// left wherever free memory was. The book's family and families text is set in are asked
+// through their open faces; any other through one face kept for asking.
+bool FontHandler::familyHas(int family, int codepoint)
 {
-    FontHandler::TextStyle style;
-    style.family = family;
-    bool realBold, realItalic;
-    int scale;
-    OutlineFont &face = fonts.textFace(style, realBold, realItalic, scale);
-    return face.isScalable() && face.hasGlyph(codepoint);
+    auto open = familyFaces.find(family);
+    if (family == bookFamily || (open != familyFaces.end() && open->second.styles[0])) {
+        TextStyle style;
+        style.family = family;
+        bool realBold, realItalic;
+        int scale;
+        OutlineFont &face = textFace(style, realBold, realItalic, scale);
+        return face.isScalable() && face.hasGlyph(codepoint);
+    }
+    if (family != probeFamily) {
+        probe.close();
+        probeFamily = family;
+        const fontFamily *fam = familyAt(family);
+        if (!fam || fam->stylePaths[0].empty() || !openFontPath(probe, fam->stylePaths[0])) probe.close();
+    }
+    return probe.isOpen() && probe.isScalable() && probe.hasGlyph(codepoint);
+}
+
+void FontHandler::forgetProbe()
+{
+    probe.close();
+    probeFamily = -1;
 }
 
 static bool blank(int c)
@@ -763,7 +784,7 @@ int FontHandler::scriptFamily(const std::vector<int> &text, int from, int to, in
         if (uncoverable.count(text[i])) return -1;
     auto covers = [&](int family) {
         for (int i = from; i < to; i++)
-            if (!blank(text[i]) && !familyHas(*this, family, text[i])) return false;
+            if (!blank(text[i]) && !familyHas(family, text[i])) return false;
         return true;
     };
     auto inRange = [&](const fontFamily &fam) {
@@ -797,7 +818,7 @@ int FontHandler::scriptFamily(const std::vector<int> &text, int from, int to, in
         if (blank(text[i]) || uncoverable.count(text[i])) continue;
         bool any = false;
         for (int f = 0; f < (int)families.size() && !any; f++)
-            any = inRange(families[f]) && familyHas(*this, f, text[i]);
+            any = inRange(families[f]) && familyHas(f, text[i]);
         if (!any) {
             uncoverable.insert(text[i]);
             ESP_LOGI(TAG, "No font has U+%04X", text[i]);
@@ -887,7 +908,7 @@ int FontHandler::characterFamily(int c, int fontClass)
             if (pass == 0 && (special || !text || fam.fontClass != fontClass)) continue;
             if (pass == 1 && (special || !text || fam.fontClass == fontClass)) continue;
             if (pass == 2 && text && !special) continue;
-            if (familyHas(*this, i, c)) found = i;
+            if (familyHas(i, c)) found = i;
         }
     if (found < 0) {
         uncoverable.insert(c);
@@ -963,7 +984,7 @@ int FontHandler::langFamily(int language, const std::vector<int> &text, int from
     // Quran's marks in Arabic).
     for (int family : known->second) {
         bool all = true;
-        for (int i = from; i < to && all; i++) all = blank(text[i]) || familyHas(*this, family, text[i]);
+        for (int i = from; i < to && all; i++) all = blank(text[i]) || familyHas(family, text[i]);
         if (all) return family;
     }
     return -1;
@@ -1060,6 +1081,7 @@ void FontHandler::useBook(const std::string &book)
     statusFamily = BOOK_FAMILY;
     if (book == currentBook) return;
     familyFaces.clear();
+    forgetProbe();
     scaledFaces.clear();
     mono.scaled.clear();
     embeddedFamilies.clear();
@@ -1090,6 +1112,7 @@ void FontHandler::addEmbeddedFace(const std::string &book, const std::string &fa
     // A face replacing another in this family's slots is opened again when next used, and
     // a new regular face is asked for anew.
     familyFaces.erase(EMBEDDED_FAMILY + (int)(known - embeddedFamilies.begin()));
+    if (probeFamily == EMBEDDED_FAMILY + (int)(known - embeddedFamilies.begin())) forgetProbe();
     if (style == 0) known->bookFontState = 0;
     ESP_LOGI(TAG, "The book's font %s: %s%s%s", path.c_str(), family.c_str(), bold ? " bold" : "", italic ? " italic" : "");
 }
@@ -1660,6 +1683,7 @@ void FontHandler::loadFont(int family, int pixels) {
     scaledFaces.clear();
     mono.scaled.clear();
     familyFaces.clear();
+    forgetProbe();
     outline.close();
     for (auto &style : outlineStyles) style.reset();
     for (auto &style : mono.styles) style.reset();

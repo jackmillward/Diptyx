@@ -316,6 +316,10 @@ private:
     };
     Faces mono;                           // the card's monospace faces or the built-in ones
     std::map<int, Faces> familyFaces;     // other families text is set in, by index
+    OutlineFont probe;                    // the last family asked for a character, if not open otherwise
+    int probeFamily = -1;
+    bool familyHas(int family, int codepoint);
+    void forgetProbe();
     int bookFamily = -1;                  // the book font's index in families
     std::string currentBook;              // the book familyFaces and the embedded fonts were loaded for
     OutlineFont *setFace(Faces &faces, bool bold, bool italic, bool &realBold, bool &realItalic);
