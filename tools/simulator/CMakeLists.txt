@@ -106,6 +106,8 @@ foreach(line ${INI})
         list(APPEND EMBEDDED "${CMAKE_MATCH_1}")
     endif()
 endforeach()
+# The simulator has no web server, so not the web page's icon, which Debian's source lacks.
+list(REMOVE_ITEM EMBEDDED "src/images/favicon.png")
 set(EMBEDDED_ASM "")
 foreach(file ${EMBEDDED})
     get_filename_component(name "${file}" NAME)
@@ -117,8 +119,17 @@ if(WIN32)
     string(REPLACE ".section .rodata" ".section .rdata,\"dr\"" EMBEDDED_ASM "${EMBEDDED_ASM}")
 else()
     string(APPEND EMBEDDED_ASM "\t.section .note.GNU-stack,\"\",@progbits\n")
+    # Built with -fcf-protection, the program is marked for control-flow protection only if
+    # every object is, this one too: cet.h adds its note.
+    string(PREPEND EMBEDDED_ASM "#if defined(__CET__)\n#include <cet.h>\n#endif\n")
 endif()
 file(CONFIGURE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/embedded.S" CONTENT "${EMBEDDED_ASM}")
+if(NOT WIN32)
+    # Assembled with the C sources' flags (a distribution's -fcf-protection among them), which
+    # CMake gives only C.
+    separate_arguments(EMBEDDED_FLAGS UNIX_COMMAND "${CMAKE_C_FLAGS}")
+    set_source_files_properties("${CMAKE_CURRENT_BINARY_DIR}/embedded.S" PROPERTIES COMPILE_OPTIONS "${EMBEDDED_FLAGS}")
+endif()
 
 # The firmware's interface, books, notes, and settings; the hardware, radio, USB, and the
 # card layer are the host's (host/).
@@ -126,7 +137,7 @@ set(FIRMWARE_SOURCES pageShowcase fileParser byteSource choiceBar orthography Tx
     bookMarkMenuHandler textEntry allocation CbzParser textSetter bookFontCache jsonReader
     softKeyboard ZipFile localTime hyphenator notificationHandler bidi styleHandler translation
     note miniCSS opds UIElements xmlTree reader outlineFont device imageHandler contentParser
-    htmlParser noteEditor renderer fontHandler Epub bookHandler menuHandler buttons)
+    htmlParser noteEditor renderer fontHandler Epub bookHandler menuHandler buttons keyMap)
 list(TRANSFORM FIRMWARE_SOURCES PREPEND "${FW}/src/")
 list(TRANSFORM FIRMWARE_SOURCES APPEND ".cpp")
 set(PNG_ZLIB adler32 crc32 zutil inftrees inffast inflate infback)
@@ -150,14 +161,21 @@ else()
     target_link_libraries(diptyx-simulator PRIVATE PkgConfig::CURL pthread)
     if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
         target_link_libraries(diptyx-simulator PRIVATE PkgConfig::FONTCONFIG)
+        # fontconfig brings the system's FreeType, which it calls; the firmware's own FreeType
+        # and HarfBuzz, linked in, are not exported to take its place.
+        target_link_options(diptyx-simulator PRIVATE "-Wl,--exclude-libs,ALL")
     endif()
 endif()
-# The version shown on the splash and in the menu, from git as the firmware takes it.
-execute_process(COMMAND git -C "${FW}" describe --tags --dirty OUTPUT_VARIABLE SIM_VERSION OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET)
-# As the firmware forms it (its CMakeLists.txt): v1.2.0+keithp5-21-gabc is 1.2.0+keithp5+21.gabc.
-string(REGEX REPLACE "^v" "" SIM_VERSION "${SIM_VERSION}")
-string(REGEX REPLACE "-([0-9]+)-g" "+\\1.g" SIM_VERSION "${SIM_VERSION}")
-string(REPLACE "-dirty" ".dirty" SIM_VERSION "${SIM_VERSION}")
+# The version shown on the splash and in the menu: given (a package's, built without git), or
+# from git as the firmware takes it.
+set(SIM_VERSION "" CACHE STRING "The version shown, if not git's")
+if(NOT SIM_VERSION)
+    execute_process(COMMAND git -C "${FW}" describe --tags --dirty OUTPUT_VARIABLE SIM_VERSION OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET)
+    # As the firmware forms it (its CMakeLists.txt): v1.2.0+keithp5-21-gabc is 1.2.0+keithp5+21.gabc.
+    string(REGEX REPLACE "^v" "" SIM_VERSION "${SIM_VERSION}")
+    string(REGEX REPLACE "-([0-9]+)-g" "+\\1.g" SIM_VERSION "${SIM_VERSION}")
+    string(REPLACE "-dirty" ".dirty" SIM_VERSION "${SIM_VERSION}")
+endif()
 if(NOT SIM_VERSION)
     set(SIM_VERSION "unknown")
 endif()
@@ -200,6 +218,18 @@ endif()
 foreach(call ${WRAPPED})
     target_link_options(diptyx-simulator PRIVATE "-Wl,--wrap=${call}")
 endforeach()
+
+# Installed on Linux, as a package does: the program, its manual and the firmware's other
+# assets in share/diptyx-simulator/assets (where host/paths.cpp looks, beside the program's
+# folder), its man page, and its desktop entry.
+if(NOT WIN32)
+    include(GNUInstallDirs)
+    install(TARGETS diptyx-simulator RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
+    install(FILES "${FW}/data/userManual.epub" "${FW}/data/firmwareVersion.epub"
+            DESTINATION ${CMAKE_INSTALL_DATADIR}/diptyx-simulator/assets)
+    install(FILES diptyx-simulator.1 DESTINATION ${CMAKE_INSTALL_MANDIR}/man1)
+    install(FILES diptyx-simulator.desktop DESTINATION ${CMAKE_INSTALL_DATADIR}/applications)
+endif()
 
 # The Windows installer (windows/installer.nsi): the program and the collections of the
 # font-collections branch, its fonts folder named by COLLECTIONS. ninja installer.
