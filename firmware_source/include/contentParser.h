@@ -213,6 +213,12 @@ public:
     // Make the image the inline picture to set next, at its CSS size in the column and its
     // vertical-align; returns false for one with no size.
     bool setInlinePicture(Image &image, Style &style);
+    // Make an inline block, laid out already, the inline picture to set next: its margin
+    // box's size, its baseline (from its top), and its pixels, if drawn.
+    void setInlineBox(int width, int height, int baseline, std::shared_ptr<std::vector<unsigned char>> pixels,
+                      int sourceX, int sourceY, const Style &style);
+    // The page row of the last line's baseline set since beginBox, or -1.
+    int lastBaselineRow = -1;
     // A floated block laid out into a box of its own (HtmlParser::layoutBoxFloat): the
     // widest line set since widestLine was cleared, from the page's margin; begin laying out
     // a new block formatting context at top, clear of the page's floats; how far down it

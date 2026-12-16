@@ -410,6 +410,93 @@ void HtmlParser::resolveShapeUrl(Style &style)
   value = value.substr(0, url) + "url(" + path + ")" + value.substr(end + 1);
 }
 
+void HtmlParser::setInlineCharacter(const Style &style)
+{
+  bool drawPage = drawingPage();
+  this->styleHierarchy.push_back(style);
+  // A line breaks before and after it as beside an ideograph (breakBetween).
+  std::vector<int> text{0xFFFC};
+  if (contentParser->pictureNeedsNextPage())
+  {
+    // Its line, and what is begun on it, goes on at the next page's top.
+    contentParser->finishPage();
+    contentParser->textOverflowBuffer = text;
+    contentParser->overflowBase = -1;
+    nextPage(1);
+    emptyTextOverflow();
+  }
+  else contentParser->parseTextBlock(text, false, styleHierarchy.back(), drawPage, -1);
+  if(contentParser->textOverflowBuffer.size())
+  {
+    nextPage(contentParser->textOverflowBuffer.size());
+    emptyTextOverflow();
+  }
+  this->styleHierarchy.pop_back();
+}
+
+// An inline block (display: inline-block): measured as a block of its own, at its CSS width
+// or as narrow as its longest line up to the column and its max-width (shrink to fit), its
+// baseline its last line's; drawn ahead, when a page it may be on is drawn; and set in its
+// line as a picture of itself. One too tall for a page is set as inline content, as before.
+bool HtmlParser::layoutInlineBlock(const xml::XMLElement &element)
+{
+  bool asBlock;
+  Style style = elementStyle(element, asBlock, true);
+  int margin = contentParser->pageMargin();
+  const Style parent = styleHierarchy.back();
+  int containerLeft = parent.left, containerRight = parent.right;
+  int column = EPD_HEIGHT - 2 * margin - containerLeft - containerRight;
+  int own = style.ownLeft + style.ownRight;
+  int room = column - own;
+  if (style.maxWidth > 0) room = std::min(room, style.maxWidth);
+  int contentWidth = style.widthSet ? std::min(style.width, room) : room;
+  if (contentWidth < 1) return false;
+  int height, widest, words, baseline;
+  // Too tall for a page: a block at its width, placed as its line's alignment would place it,
+  // its margins its own.
+  auto setAsBlock = [&](int width) {
+    int offset = parent.align == CENTERED ? (column - width - own) / 2 : parent.align == RIGHT_ALIGN ? column - width - own : 0;
+    inlineBlockAsBlock = style;
+    inlineBlockAsBlock.display = DISPLAY_BLOCK;
+    inlineBlockAsBlock.left = containerLeft + std::max(0, offset) + style.ownLeft;
+    inlineBlockAsBlock.right = EPD_HEIGHT - 2 * margin - (containerLeft + std::max(0, offset) + own + width) + style.ownRight;
+    return false;
+  };
+  bool fits = measureBox(element, style, containerLeft, contentWidth, height, widest, words, &baseline);
+  if (!style.widthSet && widest > 0 && widest < contentWidth)
+  {
+    contentWidth = widest;
+    if (fits) fits = measureBox(element, style, containerLeft, contentWidth, height, widest, words, &baseline);
+  }
+  // Measured before a preview's page too: one set as a block there has its text nodes
+  // counted, as counting the pages did, so the preview's start names the same text.
+  if (!fits) return setAsBlock(contentWidth);
+  if (previewElement >= 0 && !previewStarted) return true; // before the preview's page
+  if (doneParsing) return true;
+  int width = contentWidth + own;
+  contentParser->wordCount += words;
+  std::shared_ptr<std::vector<unsigned char>> pixels;
+  int x = margin + containerLeft, y = contentParser->pageTop();
+  if (!measuring && (pageDrawn(currentPage) || pageDrawn(currentPage + 1)))
+  {
+    pixels = std::make_shared<std::vector<unsigned char>>(FRAME_BYTES, 0);
+    unsigned char *framebuffer = renderer->framebuffer;
+    renderer->framebuffer = pixels->data();
+    drawingAhead = true;
+    drawBox(element, x, y, width);
+    drawingAhead = false;
+    renderer->framebuffer = framebuffer;
+  }
+  struct SettingBox {
+    HtmlParser *parser;
+    SettingBox(HtmlParser *p) : parser(p) { parser->settingInlinePicture = true; }
+    ~SettingBox() { parser->settingInlinePicture = false; parser->contentParser->pendingPicture.reset(); }
+  } settingBox{this};
+  contentParser->setInlineBox(width, height, baseline, pixels, x, y, style);
+  setInlineCharacter(style);
+  return true;
+}
+
 void HtmlParser::layoutImage(const std::string &imagePath, Style style)
 {
   if (style.shapeOutside.find("url(") != std::string::npos) resolveShapeUrl(style);
@@ -459,25 +546,7 @@ void HtmlParser::layoutImage(const std::string &imagePath, Style style)
       SettingPicture(HtmlParser *p) : parser(p) { parser->settingInlinePicture = true; }
       ~SettingPicture() { parser->settingInlinePicture = false; parser->contentParser->pendingPicture.reset(); }
     } settingPicture{this};
-    this->styleHierarchy.push_back(style);
-    // A line breaks before and after it as beside an ideograph (breakBetween).
-    std::vector<int> text{0xFFFC};
-    if (contentParser->pictureNeedsNextPage())
-    {
-      // Its line, and what is begun on it, goes on at the next page's top.
-      contentParser->finishPage();
-      contentParser->textOverflowBuffer = text;
-      contentParser->overflowBase = -1;
-      nextPage(1);
-      emptyTextOverflow();
-    }
-    else contentParser->parseTextBlock(text, false, styleHierarchy.back(), drawPage, -1);
-    if(contentParser->textOverflowBuffer.size())
-    {
-      nextPage(contentParser->textOverflowBuffer.size());
-      emptyTextOverflow();
-    }
-    this->styleHierarchy.pop_back();
+    setInlineCharacter(style);
     if(drawingPage()) imagePresentOnPage = true;
     return;
   }
@@ -878,6 +947,9 @@ bool HtmlParser::VisitEnter(const xml::XMLElement &element, const xml::XMLAttrib
     if (&element == boxFloatElement)
     {
       // Laid out in its float's box: a block there, its own margins within the box.
+      style = elementStyle(element, block, true);
+      block = true;
+      style.display = DISPLAY_BLOCK;
       style.floatSide = FLOAT_NONE;
       style.left = boxLeft + style.ownLeft;
       style.right = boxRight + style.ownRight;
@@ -889,6 +961,19 @@ bool HtmlParser::VisitEnter(const xml::XMLElement &element, const xml::XMLAttrib
     else if (!hidden && block && sideFloat(style.floatSide) && !list && !table && !style.initialLetter &&
              !floatCapture.element && layoutBoxFloat(element, style))
       return false;
+    else if (!hidden && style.display == DISPLAY_INLINE_BLOCK && style.floatSide == FLOAT_NONE && !floatCapture.element &&
+             !matches(tag_name, IMAGE_TAGS))
+    {
+      if (layoutInlineBlock(element)) return false;
+      // Too tall for a page: set as a block.
+      if (inlineBlockAsBlock.display == DISPLAY_BLOCK)
+      {
+        style = inlineBlockAsBlock;
+        inlineBlockAsBlock.display = DISPLAY_DEFAULT;
+        block = true;
+        if (!blockifiedInlineBlock) blockifiedInlineBlock = &element;
+      }
+    }
     // A block kept together is measured first, and its picture shrunk or a page begun for it.
     if (!hidden && block && style.keepTogether && style.floatSide == FLOAT_NONE && !measuring &&
         !style.breakBefore && !breakPending && !(previewElement >= 0 && !previewStarted))
@@ -1266,6 +1351,7 @@ void HtmlParser::emptyTextOverflow()
 bool HtmlParser::VisitExit(const xml::XMLElement &element)
 {
     ProfileSpan span(PROFILE_VISIT);
+  if(blockifiedInlineBlock == &element) blockifiedInlineBlock = nullptr;
   if(figure == &element)
   {
     figure = nullptr;
@@ -1340,7 +1426,11 @@ bool HtmlParser::keptTogether(const xml::XMLElement &element)
   startStyle.depth = styleHierarchy.size();
   startStyle.style = style;
   startStyle.block = block;
-  if (style.display == DISPLAY_NONE || !block) return false;
+  if (style.display == DISPLAY_NONE) return false;
+  // An inline block is laid out as a block of its own, so its whole content is needed.
+  if (style.display == DISPLAY_INLINE_BLOCK && !matches(element.Name(), IMAGE_TAGS) && style.floatSide == FLOAT_NONE)
+    return true;
+  if (!block) return false;
   // A floated block is laid out into a box of its own, so its whole content is needed.
   if (sideFloat(style.floatSide) && !style.initialLetter && strcasecmp(element.Name(), "table") != 0 &&
       !matches(element.Name(), LIST_TAGS))
@@ -1364,11 +1454,18 @@ static void countContent(const xml::XMLNode *node, int &pictures, bool &text)
 }
 
 bool HtmlParser::measureBox(const xml::XMLElement &element, const Style &style, int left, int contentWidth,
-                            int &height, int &widest, int &words)
+                            int &height, int &widest, int &words, int *baseline)
 {
   State before = save();
   bool wasMeasuring = measuring;
   measuring = true;
+  // Measured as counting measures it, whether or not a preview has reached its start.
+  int preview = previewElement;
+  previewElement = -1;
+  struct Preview {
+    int &element, saved;
+    ~Preview() { element = saved; }
+  } keepPreview{previewElement, preview};
   int margin = contentParser->pageMargin();
   boxFloatElement = &element;
   boxLeft = left;
@@ -1380,6 +1477,7 @@ bool HtmlParser::measureBox(const xml::XMLElement &element, const Style &style, 
   contentParser->finishBlock(false, LEFT_ALIGN);
   bool fits = currentPage == startPage && !abandoned && !doneParsing;
   height = contentParser->boxBottom() - top;
+  if (baseline) *baseline = contentParser->lastBaselineRow >= 0 ? contentParser->lastBaselineRow - top : height;
   widest = contentParser->widestLine - (left + style.ownLeft);
   words = contentParser->wordCount - startWords;
   boxFloatElement = nullptr;
@@ -1396,7 +1494,6 @@ bool HtmlParser::layoutBoxFloat(const xml::XMLElement &element, const Style &sty
   bool text = false;
   countContent(&element, pictures, text);
   if (!text) return false; // a picture, or nothing: gathered as before
-  if (previewElement >= 0 && !previewStarted) return true; // before the preview's page
   int margin = contentParser->pageMargin();
   // A copy: measuring restores styleHierarchy, which would leave a reference into it dangling.
   const Style parent = styleHierarchy.back();
@@ -1413,6 +1510,8 @@ bool HtmlParser::layoutBoxFloat(const xml::XMLElement &element, const Style &sty
     contentWidth = widest;
     if (!measureBox(element, style, containerLeft, contentWidth, height, widest, words)) return false;
   }
+  // Measured before a preview's page too, so one set in the flow there is set so in both.
+  if (previewElement >= 0 && !previewStarted) return true; // before the preview's page
   if (doneParsing) return true;
   int width = contentWidth + own;
   bool draw = drawingPage();
@@ -1632,7 +1731,7 @@ void HtmlParser::nextPage(int remaining)
     start.paragraph = contentParser->paragraphStart();
     start.usable = remaining >= 0 && remaining <= textNodeLength && contentParser->line.empty() &&
                    contentParser->pageFloats.empty() && !contentParser->hasFloats() && !settingCapturedFloat &&
-                   !settingInlinePicture;
+                   !settingInlinePicture && !blockifiedInlineBlock;
     pageStarts->push_back(start);
   }
   struct PlaceFloats {

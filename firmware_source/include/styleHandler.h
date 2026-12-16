@@ -10,7 +10,9 @@ enum WhiteSpace { WHITE_SPACE_NORMAL, WHITE_SPACE_PRE, WHITE_SPACE_PRE_LINE };
 enum TextTransform { TRANSFORM_NONE, TRANSFORM_UPPERCASE, TRANSFORM_LOWERCASE, TRANSFORM_CAPITALIZE };
 // CSS's hyphens: none, manual (only soft hyphens break words; CSS's initial value), or auto.
 enum Hyphens { HYPHENS_NONE, HYPHENS_MANUAL, HYPHENS_AUTO };
-enum Display { DISPLAY_DEFAULT, DISPLAY_INLINE, DISPLAY_BLOCK, DISPLAY_NONE };
+// inline-block: an atomic inline, laid out as a block of its own and set in its line
+// (HtmlParser::layoutInlineBlock).
+enum Display { DISPLAY_DEFAULT, DISPLAY_INLINE, DISPLAY_BLOCK, DISPLAY_NONE, DISPLAY_INLINE_BLOCK };
 // CSS float, and clear as the sides it clears.
 // float: left and right (inline-start, inline-end), and CSS Page Floats' top and bottom of
 // the page (block-start, block-end) and snap-block, the nearer of the two.

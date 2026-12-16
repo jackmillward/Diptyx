@@ -212,7 +212,16 @@ public:
     bool layoutBoxFloat(const xml::XMLElement &element, const Style &style);
     void drawBox(const xml::XMLElement &element, int x, int y, int width);
     bool measureBox(const xml::XMLElement &element, const Style &style, int left, int contentWidth,
-                    int &height, int &widest, int &words);
+                    int &height, int &widest, int &words, int *baseline = nullptr);
+    bool layoutInlineBlock(const xml::XMLElement &element);
+    // An inline block too tall for a page is set as a block in the flow instead, which pages
+    // may break, at the width and place it would take in its line: this style.
+    Style inlineBlockAsBlock;
+    // The inline block being set so: a page that begins in it has no usable start, as the
+    // layout of a page from its start skips it.
+    const xml::XMLElement *blockifiedInlineBlock = nullptr;
+    // Set the pending inline picture (or block) in the line, in style.
+    void setInlineCharacter(const Style &style);
     void endLayout();
     bool previewStarted = false;
     int currentChapterIndex = 0; //the current chapter

@@ -245,8 +245,39 @@ bool ContentParser::pictureNeedsNextPage() const
     return setAbove && lineTop() + tall > textBottom();
 }
 
+void ContentParser::setInlineBox(int width, int height, int baseline, std::shared_ptr<std::vector<unsigned char>> pixels,
+                                 int sourceX, int sourceY, const Style &style)
+{
+    updateMetrics();
+    auto picture = std::make_shared<InlinePicture>();
+    picture->width = width;
+    picture->height = height;
+    picture->pixels = pixels;
+    picture->sourceX = sourceX;
+    picture->sourceY = sourceY;
+    bool start = false;
+    Character strut = character(' ', style, start);
+    int ascender, descender, lineHeight;
+    renderer->fontHandler.textMetrics(strut.style, ascender, descender, lineHeight);
+    pendingStrutAscent = ascender;
+    pendingStrutDescent = descender;
+    // Its baseline on the line's, or as vertical-align sets it, as a picture's foot is.
+    int below = height - baseline;
+    picture->lineAlign = style.pictureAlign == Style::ALIGN_TOP ? 1 : style.pictureAlign == Style::ALIGN_BOTTOM ? 2 : 0;
+    pendingPictureRise = style.pictureAlign == Style::ALIGN_MIDDLE ? renderer->fontHandler.xHeight(strut.style) / 2 - height / 2 :
+                         style.pictureAlign == Style::ALIGN_TEXT_TOP ? ascender - height :
+                         style.pictureAlign == Style::ALIGN_TEXT_BOTTOM ? descender : style.rise - below;
+    pendingPicture = picture;
+}
+
 void ContentParser::drawInlinePicture(const InlinePicture &picture, int x, int baseline)
 {
+    if (picture.pixels) {
+        renderer->copyRect(picture.pixels->data(), picture.sourceX, picture.sourceY, picture.width, picture.height, x,
+                           EPD_WIDTH - baseline - picture.height);
+        return;
+    }
+    if (picture.path.empty()) return;
     Image image(picture.path, picture.base);
     image.zip = picture.zip;
     if (!image.takeDithered(picture.width, picture.height, false)) {
@@ -348,7 +379,10 @@ void ContentParser::finishLine(bool draw, int align, bool wrapped)
         else if ((c == Bidi::PDF || c == Bidi::PDI) && depth > 0) depth--;
         else if (depth == 0 && (c == Bidi::L || c == Bidi::R || c == Bidi::AL)) lastStrong = c;
     }
-    if (end > 0) widestLine = std::max(widestLine, lineLeft + std::max(0, lineIndent) + width);
+    if (end > 0) {
+        widestLine = std::max(widestLine, lineLeft + std::max(0, lineIndent) + width);
+        lastBaselineRow = (currentLine + 1) * fontHeight + pageSpacing - lineDescent;
+    }
     if(draw && end > 0)
     {
         HeldLine held;
@@ -1403,6 +1437,10 @@ void ContentParser::beginBox(int top)
     paragraphBidi = paragraphLeft = paragraphExplicit = false;
     bidiBefore = bidiAfter = -1;
     widestLine = 0;
+    lastBaselineRow = -1;
+    // A box keeps its own margins at its top, which a page drops (CSS: a new formatting
+    // context's margins do not collapse with its container's).
+    forcedBreak = true;
 }
 
 int ContentParser::boxBottom() const

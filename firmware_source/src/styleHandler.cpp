@@ -325,7 +325,7 @@ void Style::apply(const StyleMap &declarations, bool block)
         } else if (property == "break-inside" || property == "page-break-inside") {
             keepTogether = value == "avoid" || value == "avoid-page";
         } else if (property == "display") {
-            display = value == "none" ? DISPLAY_NONE : value == "inline" || value == "inline-block" ? DISPLAY_INLINE :
+            display = value == "none" ? DISPLAY_NONE : value == "inline" ? DISPLAY_INLINE : value == "inline-block" ? DISPLAY_INLINE_BLOCK :
                       value == "block" || value == "list-item" || value == "table" || value == "table-row" ||
                       value == "table-cell" ? DISPLAY_BLOCK : display;
         } else if (property == "float") {

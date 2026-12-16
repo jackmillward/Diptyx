@@ -43,6 +43,10 @@ struct InlinePicture {
     // vertical-align against the line box, placed once the line is complete: 0 none (the
     // character's rise places it), 1 top, 2 bottom.
     int lineAlign = 0;
+    // An inline block's pixels, drawn ahead into a page's framebuffer at (sourceX, sourceY),
+    // in place of a picture's file; null for a picture, or when nothing it is on is drawn.
+    std::shared_ptr<std::vector<unsigned char>> pixels{};
+    int sourceX = 0, sourceY = 0;
 };
 
 struct TextCharacter {
