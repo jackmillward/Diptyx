@@ -12,6 +12,10 @@ static const char *TAG = "notice";
 NotificationHandler::NotificationHandler(Renderer *renderer)
 {
     this->renderer = renderer;
+    // Made now, with the other frames, rather than when the first engraving is drawn: the
+    // first book opened did, which left a frame for good in the middle of the free memory
+    // the books that follow need whole.
+    artLeft = (unsigned char *)heap_caps_malloc(FRAME_BYTES, MALLOC_CAP_SPIRAM);
 }
 
 // Notices are centered lines above a rule, in the interface font at the menu text size,
