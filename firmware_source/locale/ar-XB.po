@@ -5,9 +5,9 @@
 #
 msgid ""
 msgstr ""
-"Project-Id-Version: Diptyx v1.2.0+keithp5-44-g04cdae21\n"
+"Project-Id-Version: Diptyx v1.2.0+keithp5-64-gea04ac61\n"
 "Report-Msgid-Bugs-To: https://github.com/keith-packard/Diptyx/issues\n"
-"POT-Creation-Date: 2026-12-16 00:18-0800\n"
+"POT-Creation-Date: 2026-12-16 01:28-0800\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -18,12 +18,18 @@ msgstr ""
 "Plural-Forms: nplurals=2; plural=(n != 1);\n"
 "X-Language-Name: ‮Pseudo-RTL‬\n"
 
-#: include/UIElements.h:244 src/UIElements.cpp:578
+#: include/UIElements.h:246 src/UIElements.cpp:578
 #, c-format
 msgid "Books: %s"
 msgstr "‏‮Books: ‬%s"
 
-#: src/Epub.cpp:813
+#. TRANSLATORS: the author of a book that names none, which names its group in the
+#. library sorted by author.
+#: src/Epub.cpp:301 src/Epub.cpp:332
+msgid "unknown author"
+msgstr "‏‮unknown author‬"
+
+#: src/Epub.cpp:815
 msgid "It is protected by DRM, which the reader cannot remove."
 msgstr "‏‮It is protected by DRM, which the reader cannot remove.‬"
 
@@ -50,6 +56,12 @@ msgstr "‏‮Favorite Books‬"
 msgid "Error during parsing"
 msgstr "‏‮Error during parsing‬"
 
+#. TRANSLATORS: the group of books at the top of the card, in the library sorted by
+#. folder.
+#: src/bookHandler.cpp:1637 src/bookHandler.cpp:1649
+msgid "Root"
+msgstr "‏‮Root‬"
+
 #: src/bookMarkMenuHandler.cpp:11
 msgctxt "in-book menu"
 msgid "Add"
@@ -74,6 +86,12 @@ msgstr "‏‮Remove‬"
 msgctxt "in-book menu"
 msgid "Settings"
 msgstr "‏‮Settings‬"
+
+#. TRANSLATORS: a bookmark in the in-book menu's list: the pages of the spread it marks.
+#: src/bookMarkMenuHandler.cpp:173
+#, c-format
+msgid "Page: %s-%s"
+msgstr "‏‮Page: ‬%s‮-‬%s"
 
 #. TRANSLATORS: a book Calibre sends: its number, of how many, and its title.
 #: src/calibre.cpp:539
@@ -154,7 +172,7 @@ msgstr "‏‮Saving the settings to a computer. The Diptyx restarts when done.�
 msgid "Restoring settings from a computer. The Diptyx restarts when done."
 msgstr "‏‮Restoring settings from a computer. The Diptyx restarts when done.‬"
 
-#: src/main.cpp:1454 src/main.cpp:1640
+#: src/main.cpp:1387 src/main.cpp:1573
 msgid "Standby"
 msgstr "‏‮Standby‬"
 
@@ -1426,7 +1444,7 @@ msgstr "‏‮Close‬"
 
 #. TRANSLATORS: the direction of the interface. Translate this as "default:RTL" for a
 #. language written right to left; otherwise leave it as it is. (GTK's convention.)
-#: src/translation.cpp:383
+#: src/translation.cpp:385
 msgid "default:LTR"
 msgstr "default:RTL"
 
