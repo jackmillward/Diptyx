@@ -110,6 +110,11 @@ static const char USAGE[] =
     "                  the device opens it where it was left before opening the chapter\n"
     "  --cache-stats   print each cache's hits, misses, and size after each phase of each book\n"
     "                  (paginate, draw, open), as CACHE lines\n"
+    "  --tlsf SIZE     give the firmware ESP-IDF's heap (TLSF) of SIZE, as the device's PSRAM,\n"
+    "                  so its free space breaks up as the device's does (no sanitizers)\n"
+    "  --tlsf-dump PREFIX  with --serial and --tlsf, write the heap's blocks, with where each\n"
+    "                  in use was allocated, to PREFIX-N.tsv after each book N whose largest\n"
+    "                  free block fell by 64K or more, and PREFIX-end.tsv after the last\n"
     "  --serial        read the books one after another in this process, as the device opens\n"
     "                  them, and print the heap still allocated after each, to find growth\n"
     "                  that outlives a book\n"
@@ -140,6 +145,8 @@ struct Options {
     bool drawAll = false;
     bool checkStarts = false;
     bool serial = false;
+    size_t tlsf = 0;
+    std::string tlsfDump;
     bool metadata = false;
     bool cacheStats = false;
     int read = -1;             // --read TURNS: read as the device does (see readLikeDevice)
@@ -652,7 +659,7 @@ int main(int argc, char **argv)
         {"psram", required_argument, nullptr, 'm'}, {"timeout", required_argument, nullptr, 't'},
         {"work", required_argument, nullptr, 'w'}, {"logs", required_argument, nullptr, 'l'},
         {"draw", no_argument, nullptr, 'd'}, {"read", required_argument, nullptr, 'R'}, {"margins", required_argument, nullptr, 'G'},
-        {"paragraph-spacing", required_argument, nullptr, 'Q'}, {"paragraph-indent", required_argument, nullptr, 'N'}, {"bold", no_argument, nullptr, 'D'}, {"back", required_argument, nullptr, 'b'}, {"read-open", required_argument, nullptr, 'P'}, {"cache-stats", no_argument, nullptr, 'K'}, {"budget", required_argument, nullptr, 'B'}, {"check-starts", no_argument, nullptr, 'C'}, {"serial", no_argument, nullptr, 'S'}, {"metadata", no_argument, nullptr, 'M'},
+        {"paragraph-spacing", required_argument, nullptr, 'Q'}, {"paragraph-indent", required_argument, nullptr, 'N'}, {"bold", no_argument, nullptr, 'D'}, {"back", required_argument, nullptr, 'b'}, {"read-open", required_argument, nullptr, 'P'}, {"cache-stats", no_argument, nullptr, 'K'}, {"budget", required_argument, nullptr, 'B'}, {"check-starts", no_argument, nullptr, 'C'}, {"serial", no_argument, nullptr, 'S'}, {"tlsf", required_argument, nullptr, 'T'}, {"tlsf-dump", required_argument, nullptr, 'U'}, {"metadata", no_argument, nullptr, 'M'},
         {"hyphenation", required_argument, nullptr, 'H'}, {"hyphens", required_argument, nullptr, 'Y'}, {"chapters", required_argument, nullptr, 'X'},
         {"hyphenate", no_argument, nullptr, 'W'}, {"lang", required_argument, nullptr, 'L'}, {"render", required_argument, nullptr, 'r'}, {"open", required_argument, nullptr, 'O'}, {"png", required_argument, nullptr, 'o'},
         {"inject", required_argument, nullptr, 'I'},
@@ -693,6 +700,8 @@ int main(int argc, char **argv)
         }
         case 'C': opt.checkStarts = true; break;
         case 'S': opt.serial = true; break;
+        case 'T': opt.tlsf = parseSize(optarg); break;
+        case 'U': opt.tlsfDump = optarg; break;
         case 'M': opt.metadata = true; break;
         case 'I': opt.inject = atoi(optarg); break;
         case 'H': opt.hyphenationDir = optarg; break;
@@ -755,6 +764,10 @@ int main(int argc, char **argv)
     fprintf(stderr, "layout-check: work in %s\n", opt.work.c_str());
 
     hostCountHeap();
+    if (opt.tlsf && !hostTlsfStart(opt.tlsf)) {
+        fprintf(stderr, "layout-check: --tlsf needs a build with ESP-IDF's heap and no sanitizers\n");
+        return 2;
+    }
     startFirmware();
     fflush(nullptr);
 
@@ -798,16 +811,31 @@ int main(int argc, char **argv)
         host.dataDir = opt.work + "/data-0";
         makeDir(host.dataDir);
         long before = host.allocated;
-        fprintf(out, "book\tpages\theld KB\tgrew KB\tpath\n");
+        size_t lastLargest = 0;
+        fprintf(out, opt.tlsf ? "book\tpages\theld KB\tgrew KB\tfree KB\tlargest KB\tfailed\tpath\n"
+                              : "book\tpages\theld KB\tgrew KB\tpath\n");
         for (size_t i = 0; i < books.size(); i++) {
             memset(&result, 0, sizeof(result));
             result.drawing = -1;
             host.result = &result;
+            hostTlsfBook(i + 1);
             readBook(books[i], i + 1, books.size());
-            fprintf(out, "%zu\t%d\t%ld\t%ld\t%s\n", i + 1, result.pages, host.allocated / 1024,
-                    (host.allocated - before) / 1024, books[i].c_str());
+            if (opt.tlsf) {
+                size_t free, largest;
+                long failed;
+                hostTlsfInfo(free, largest, failed);
+                fprintf(out, "%zu\t%d\t%ld\t%ld\t%zu\t%zu\t%ld\t%s\n", i + 1, result.pages, host.allocated / 1024,
+                        (host.allocated - before) / 1024, free / 1024, largest / 1024, failed, books[i].c_str());
+                if (!opt.tlsfDump.empty() && lastLargest && largest + 64 * 1024 <= lastLargest)
+                    hostTlsfDump((opt.tlsfDump + "-" + std::to_string(i + 1) + ".tsv").c_str());
+                lastLargest = largest;
+            } else
+                fprintf(out, "%zu\t%d\t%ld\t%ld\t%s\n", i + 1, result.pages, host.allocated / 1024,
+                        (host.allocated - before) / 1024, books[i].c_str());
+            fflush(out);
             before = host.allocated;
         }
+        if (!opt.tlsfDump.empty()) hostTlsfDump((opt.tlsfDump + "-end.tsv").c_str());
         return 0;
     }
 

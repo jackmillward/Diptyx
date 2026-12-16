@@ -168,11 +168,24 @@ set(PNG_ZLIB adler32 crc32 zutil inftrees inffast inflate infback)
 list(TRANSFORM PNG_ZLIB PREPEND "${FW}/lib/png/PNGdec/src/")
 list(TRANSFORM PNG_ZLIB APPEND ".c")
 
+# ESP-IDF's own heap allocator (TLSF, BSD-3-Clause), for --tlsf: from the ESP-IDF PlatformIO
+# installs, or IDF_PATH; left out under the sanitizers, which replace malloc themselves.
+set(IDF_HEAP "$ENV{HOME}/.platformio/packages/framework-espidf/components/heap" CACHE PATH "ESP-IDF's heap component")
+if(NOT SANITIZE AND EXISTS "${IDF_HEAP}/tlsf/tlsf.c")
+    set(TLSF_SOURCES "${IDF_HEAP}/tlsf/tlsf.c" "${CMAKE_CURRENT_SOURCE_DIR}/../heap/tlsfHeap.cpp")
+endif()
+
 add_executable(layout-check main.cpp host.cpp "${CMAKE_CURRENT_BINARY_DIR}/embedded.S"
     ${FIRMWARE_SOURCES} ${EXTRACTED} ${XML_SOURCES}
     "${FW}/lib/miniz-2.2.0/miniz_custom.c" "${FW}/lib/JPEGDEC-master/src/JPEGDEC.cpp"
     "${FW}/lib/png/PNGdec/src/PNGdec.cpp" ${PNG_ZLIB} "${FW}/lib/tjpgd3/src/tjpgd.c"
-    "${FW}/lib/stb_image/src/stb_image.c")
+    "${FW}/lib/stb_image/src/stb_image.c" ${TLSF_SOURCES})
+if(TLSF_SOURCES)
+    target_compile_definitions(layout-check PRIVATE HAVE_TLSF)
+    target_include_directories(layout-check PRIVATE "${IDF_HEAP}/tlsf" "${IDF_HEAP}/tlsf/include"
+        "${CMAKE_CURRENT_SOURCE_DIR}/../heap")
+    target_link_libraries(layout-check PRIVATE ${CMAKE_DL_LIBS})
+endif()
 target_link_libraries(layout-check PRIVATE diptyx-freetype ${HARFBUZZ} host-settings)
 target_compile_options(layout-check PRIVATE "$<$<COMPILE_LANGUAGE:CXX>:-include;${INCLUDE_COPY}/ZipFile.h>")
 add_dependencies(layout-check firmware-headers)

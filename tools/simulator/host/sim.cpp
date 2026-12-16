@@ -41,6 +41,9 @@
 //              shot FILE.png, type TEXT and key NAME (as the device's console's, into an
 //              open note or text box), quit
 #include "paths.h"
+#ifdef HAVE_TLSF
+#include "tlsfHeap.h"
+#endif
 #include "systemFonts.h"
 #include "sim.h"
 
@@ -203,6 +206,20 @@ static void run(const std::string &command)
                 return;
             }
         fprintf(stderr, "no such button: %s\n", command.c_str() + 6);
+#ifdef HAVE_TLSF
+    } else if (command.rfind("mark ", 0) == 0) {
+        tlsfHeapMark(atoi(command.c_str() + 5));
+    } else if (command == "heap") {
+        size_t free, largest;
+        long failed;
+        tlsfHeapInfo(free, largest, failed);
+        printf("heap: free %zu K, largest %zu K, failed %ld\n", free / 1024, largest / 1024, failed);
+        fflush(stdout);
+    } else if (command.rfind("heap dump ", 0) == 0) {
+        tlsfHeapDump(command.c_str() + 10);
+        printf("heap dumped %s\n", command.c_str() + 10);
+        fflush(stdout);
+#endif
     } else if (command.rfind("shot ", 0) == 0) {
         if (!Sim::savePng(command.substr(5))) fprintf(stderr, "could not write %s\n", command.c_str() + 5);
         else printf("shot %s\n", command.c_str() + 5);
@@ -403,6 +420,7 @@ int main(int argc, char **argv)
 #endif
     Sim::arguments = argv;
     bool headless = false;
+    bool systemFonts = true; // the computer's fonts too, as if on the card
     double scale = 1.0;
     for (int i = 1; i < argc; i++) {
         std::string a = argv[i];
@@ -411,15 +429,25 @@ int main(int argc, char **argv)
         else if (a == "--assets" && i + 1 < argc) Paths::assets = argv[++i];
         else if (a == "--scale" && i + 1 < argc) scale = atof(argv[++i]);
         else if (a == "--headless") headless = true;
+        else if (a == "--no-system-fonts") systemFonts = false;
+#ifdef HAVE_TLSF
+        else if (a == "--tlsf" && i + 1 < argc) {
+            char *end = nullptr;
+            double size = strtod(argv[++i], &end);
+            if (end && (*end == 'M' || *end == 'm')) size *= 1024 * 1024;
+            else if (end && (*end == 'K' || *end == 'k')) size *= 1024;
+            if (!tlsfHeapStart((size_t)size)) { fprintf(stderr, "no TLSF heap\n"); return 2; }
+        }
+#endif
         else if (a == "-v") Sim::verbose = true;
         else if (a == "--soft-keyboard") Sim::softKeyboard = true;
         else {
-            fprintf(stderr, "usage: %s [--card DIR] [--state DIR] [--assets DIR] [--scale N] [--soft-keyboard] [--headless] [-v]\n", argv[0]);
+            fprintf(stderr, "usage: %s [--card DIR] [--state DIR] [--assets DIR] [--scale N] [--soft-keyboard] [--headless] [--no-system-fonts] [-v]\n", argv[0]);
             return 2;
         }
     }
     Paths::useDefaults();
-    SystemFonts::scan();
+    if (systemFonts) SystemFonts::scan();
     if (Sim::verbose)
         fprintf(stderr, "card: %s\nsettings: %s\nassets: %s\ncollections: %s\n", Paths::card.c_str(), Paths::state.c_str(),
                 Paths::assets.c_str(), Paths::collections.empty() ? "none" : Paths::collections.c_str());

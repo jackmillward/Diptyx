@@ -151,6 +151,17 @@ add_executable(diptyx-simulator ${HOST_SOURCES} "${CMAKE_CURRENT_BINARY_DIR}/emb
     "${FW}/lib/png/PNGdec/src/PNGdec.cpp" ${PNG_ZLIB} "${FW}/lib/tjpgd3/src/tjpgd.c"
     "${FW}/lib/stb_image/src/stb_image.c")
 target_link_libraries(diptyx-simulator PRIVATE sim-freetype sim-harfbuzz sim-settings)
+# --tlsf: ESP-IDF's heap allocator (TLSF, BSD-3-Clause), from its PlatformIO install, so the
+# simulator's free memory breaks up as the device's does. Not under the sanitizers, which
+# replace malloc themselves, nor on Windows.
+set(IDF_HEAP "$ENV{HOME}/.platformio/packages/framework-espidf/components/heap" CACHE PATH "ESP-IDF's heap component")
+if(NOT WIN32 AND NOT SANITIZE AND EXISTS "${IDF_HEAP}/tlsf/tlsf.c")
+    target_sources(diptyx-simulator PRIVATE "${IDF_HEAP}/tlsf/tlsf.c" "${CMAKE_CURRENT_SOURCE_DIR}/../heap/tlsfHeap.cpp")
+    target_compile_definitions(diptyx-simulator PRIVATE HAVE_TLSF)
+    target_include_directories(diptyx-simulator PRIVATE "${IDF_HEAP}/tlsf" "${IDF_HEAP}/tlsf/include"
+        "${CMAKE_CURRENT_SOURCE_DIR}/../heap")
+    target_link_libraries(diptyx-simulator PRIVATE ${CMAKE_DL_LIBS})
+endif()
 if(WIN32)
     # Everything but SDL3 linked in, so SDL3.dll is the only file beside the program.
     target_link_libraries(diptyx-simulator PRIVATE winhttp ws2_32 iphlpapi -static)
