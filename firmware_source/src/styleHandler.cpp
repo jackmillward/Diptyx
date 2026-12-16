@@ -85,6 +85,7 @@ Style::Style(const Style *parent)
     listStyle = parent->listStyle;
     left = parent->left;
     right = parent->right;
+    letterSpacing = parent->letterSpacing;
     contextLeft = parent->contextLeft;
     contextRight = parent->contextRight;
     rise = parent->rise;
@@ -355,6 +356,16 @@ void Style::apply(const StyleMap &declarations, bool block)
             double v = strtod(value.c_str(), &end);
             if (end && *end == '%') v /= 100;
             if (end != value.c_str()) shapeThreshold = (int)lround(std::clamp(v, 0.0, 1.0) * 255);
+        } else if (property == "letter-spacing") {
+            // Kept in 64ths of a pixel: a book's 0.045em is less than a pixel, and rounding
+            // each character's to one would spread its text half as wide again.
+            char *end = nullptr;
+            double amount = strtod(value.c_str(), &end);
+            std::string unit = end ? std::string(end) : "";
+            if (value == "normal") letterSpacing = 0;
+            else if (end != value.c_str() && (unit == "em" || unit == "rem")) letterSpacing = (int)lround(amount * pixels * 64);
+            else if (end != value.c_str() && (unit == "px" || amount == 0)) letterSpacing = (int)lround(amount * 64);
+            else if (cssLength(value, pixels, pixels, length)) letterSpacing = length * 64;
         } else if (property == "float-offset") {
             floatOffset = value;
         } else if (property == "float-defer") {

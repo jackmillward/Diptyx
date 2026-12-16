@@ -47,11 +47,12 @@ int TextSetter::measure(const TextCharacter &c) const
 
 int TextSetter::draw(int x, int baseline, const TextCharacter &c, bool mirrored, bool color) const
 {
-    if (c.advance >= 0) return c.advance;
-    if (c.shaped) return renderer->drawShapedGlyphs(x, baseline + c.rise, *c.shaped, c.style, color);
+    // Each character's letter-spacing follows it.
+    if (c.advance >= 0) return c.advance + c.spacing;
+    if (c.shaped) return renderer->drawShapedGlyphs(x, baseline + c.rise, *c.shaped, c.style, color) + c.spacing;
     if (c.shapedPart) return 0;
     int index = mirrored ? (int)hb_unicode_mirroring(hb_unicode_funcs_get_default(), c.index) : c.index;
-    return renderer->drawTextCharacter(x, baseline + c.rise, index, c.style, color);
+    return renderer->drawTextCharacter(x, baseline + c.rise, index, c.style, color) + c.spacing;
 }
 
 void TextSetter::chooseFace(TextCharacter &c, const TextContext &context) const

@@ -164,6 +164,14 @@ ContentParser::Character ContentParser::character(int index, const Style &style,
     c.style.italic = style.italic;
     c.style.family = family;
     c.rise = style.rise;
+    // Letter-spacing in whole pixels, a fraction carried from character to character within a
+    // word (begun afresh at each, so a page laid out from its start sets it alike).
+    if (style.letterSpacing == 0 || wordStart) spacingCarry = 0;
+    if (style.letterSpacing != 0) {
+        int total = spacingCarry + style.letterSpacing;
+        c.spacing = total / 64;
+        spacingCarry = total - c.spacing * 64;
+    }
     if (style.lineHeightPixels == 0) c.lineHeight = spacingRounded(style.lineHeightFactor, style.pixels);
     else c.lineHeight = style.lineHeightPixels;
     bool space = index == ' ' || index == 0x00A0;
@@ -313,6 +321,8 @@ void ContentParser::finishLine(bool draw, int align, bool wrapped)
     int width = lineBufferWidth;
     size_t end = line.size();
     while (end > 0 && line[end - 1].index == ' ') width -= characterWidth(line[--end]);
+    // No letter-spacing ends a line (CSS Text).
+    if (end > 0) width -= line[end - 1].spacing;
     // Pictures aligned to the line box's top or bottom: the line grows below its other
     // content to hold the tallest at its top, and above it for the tallest at its foot.
     if (lineTopTall > lineAscent + lineDescent) lineDescent = lineTopTall - lineAscent;

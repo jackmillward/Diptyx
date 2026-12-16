@@ -44,6 +44,7 @@ public:
     int left = 0;        // the block's distance from the page's text margins
     int right = 0;
     int rise = 0;        // the baseline's height above the line's (vertical-align)
+    int letterSpacing = 0; // CSS letter-spacing in 64ths of a pixel, added after each character (inherited)
     // vertical-align's keywords for an inline picture: baseline, middle, text-top,
     // text-bottom, and top and bottom (of the line box).
     enum { ALIGN_BASELINE, ALIGN_MIDDLE, ALIGN_TEXT_TOP, ALIGN_TEXT_BOTTOM, ALIGN_TOP, ALIGN_BOTTOM };

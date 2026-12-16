@@ -314,6 +314,8 @@ public:
     // The page being laid out, within its chapter, and the chapter's last page, -1 until it is
     // counted; and whether a page float was deferred from the last (float-defer: last).
     int pageIndex = 0, lastPage = -1;
+    // The part of a pixel of letter-spacing carried to the next character, within a word.
+    mutable int spacingCarry = 0;
     bool usedLast = false;
     bool pageFloatSideFits(const Style &style) const {
         if (style.breakSide) usedSide = true;

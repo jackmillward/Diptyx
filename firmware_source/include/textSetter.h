@@ -52,6 +52,7 @@ struct TextCharacter {
     int advance = -1;     // for a tab, the space it leaves; otherwise -1, for the glyph's
     int width = -1;       // the glyph's advance, measured when the character is made
     int lineHeight = -1;  // its CSS line-height in pixels, or -1 for its font's own
+    int spacing = 0;      // CSS letter-spacing, in pixels after it
     // A shaped word's glyphs, in visual order, on its first character, whose width is the
     // word's (TextSetter::shapeWord); its other characters are shapedPart, taking no room.
     std::shared_ptr<const std::vector<OutlineFont::Shaped>> shaped;
@@ -90,7 +91,10 @@ public:
     // ignorable characters take no room, and the rest are measured.
     void finish(TextCharacter &c) const;
     int measure(const TextCharacter &c) const;
-    int width(const TextCharacter &c) const { return c.advance >= 0 ? c.advance : c.width >= 0 ? c.width : measure(c); }
+    int width(const TextCharacter &c) const {
+        if (c.shapedPart) return 0;
+        return (c.advance >= 0 ? c.advance : c.width >= 0 ? c.width : measure(c)) + c.spacing;
+    }
     // Shape the parts of the word text[from, to), whose first character is first and the rest
     // rest, in scripts that need it (Arabic, the Indic scripts, and every other script not set
     // a character at a time): each run of one script and bidirectional level is shaped in its
