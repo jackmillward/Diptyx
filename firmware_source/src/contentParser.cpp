@@ -681,7 +681,9 @@ void ContentParser::parseImage(Image& image, Style& style,bool draw)
     }
     applySpace();
     // A block image is set below the floats, as a block that makes its own layout is.
+    int aboveFloats = lineTop();
     if (!image.cover) clearFloats(CLEAR_BOTH);
+    bool belowFloats = lineTop() > aboveFloats;
     ESP_LOGI(TAG, "Image height: %d",image.imageHeight);
     ESP_LOGI(TAG, "Image width: %d",image.imageWidth);
     imageSize(image, style);
@@ -695,19 +697,9 @@ void ContentParser::parseImage(Image& image, Style& style,bool draw)
     int y= (currentLine*fontHeight)+pageSpacing;
     // A cover fills its page, margins and all: this one if nothing is on it yet, or the next.
     if (image.cover && style.width >= EPD_HEIGHT && currentLine == 0) y = 0;
-    // An image that would reach the status line shrinks to fit the rest of the page if it
-    // keeps two thirds of its size, so a figure after a chapter's heading stays with it
-    // rather than leaving the heading alone on its page; CSS has no property for this, but
-    // a reader's pages are small. Otherwise it goes to the next page, unless it begins
-    // this one, where imageSize has already made it fit.
+    // An image that would reach the status line goes to the next page whole, as CSS places
+    // it, unless it begins this one, where imageSize has already made it fit.
     int bottom = EPD_WIDTH - renderer->statusHeight();
-    if (!image.cover && currentLine > 0 && y + style.height > bottom) {
-        int room = bottom - y;
-        if (room * 3 >= style.height * 2) {
-            style.width = std::max(1, (int)((int64_t)style.width * room / style.height));
-            style.height = room;
-        }
-    }
 
     int w = style.width;
     int h = style.height;
@@ -716,7 +708,8 @@ void ContentParser::parseImage(Image& image, Style& style,bool draw)
     ESP_LOGI(TAG, "Final image height: %d",h);
     ESP_LOGI(TAG, "Final image width: %d",w);
 
-    bool overflows = !image.cover && currentLine > 0 && y + h > bottom;
+    // Below lines, or below floats (a page float that took the page's top), it can move on.
+    bool overflows = !image.cover && (currentLine > 0 || belowFloats) && y + h > bottom;
     if (image.cover && y != 0) overflows = true;
     currentLine += h/fontHeight+1;
     if(overflows)
@@ -776,6 +769,13 @@ void ContentParser::parseOverflowedImage(Style style,bool draw)
     }
     int x = imageLeft(style, w);
 
+    // Below the page floats that took the new page's top, as on the page it left; should they
+    // leave it too little room, it goes on to the next page.
+    if (!image.cover) {
+        int aboveFloats = lineTop();
+        clearFloats(CLEAR_BOTH);
+        if (lineTop() > aboveFloats && lineTop() + h > textBottom()) return;
+    }
     int y= image.cover && w >= EPD_HEIGHT ? 0 : (currentLine*fontHeight)+pageSpacing;
     currentLine += h/fontHeight+1;
     if(draw)
@@ -1325,15 +1325,8 @@ void ContentParser::parseFloatImage(Image &image, Style &style, bool draw)
     bool fits = w > 0 && h > 0 && placeFloat(right, outerW(), outerH(), containerLeft, containerRight, top, x, y);
     bool empty = currentLine == 0 && line.empty() && floats.empty();
     if (!fits && !empty && w > 0 && h > 0) {
-        // As a block image does, it shrinks to fit the rest of the page if it keeps two
-        // thirds of its size.
-        int room = textBottom() - top - style.marginTop - style.marginBottom;
-        if (room * 3 >= h * 2) {
-            w = std::max(1, (int)((int64_t)w * room / h));
-            h = room;
-            fits = placeFloat(right, outerW(), outerH(), containerLeft, containerRight, top, x, y);
-        }
-        if (!fits) {
+        // As a block image does, it goes to the next page whole.
+        {
             image.imageWidth = w; // the size the next page places it at
             image.imageHeight = h;
             style.width = w;

@@ -430,7 +430,9 @@ void HtmlParser::layoutImage(const std::string &imagePath, Style style)
 
   if(drawPage && !contentParser->imageOverflowBuffer) imagePresentOnPage=true;
 
-  if(contentParser->imageOverflowBuffer) //If the image overflows to the next page, we don't draw it yet, but push it to the next page
+  // An image that overflows goes to the next page whole, and on again should the page floats
+  // waiting for that page leave it too little room (each page takes at least one of them).
+  while (contentParser->imageOverflowBuffer && !doneParsing)
   {
       contentParser->finishBlock(drawPage, styleHierarchy.back().align);
       contentParser->finishPage();
@@ -1332,14 +1334,7 @@ void HtmlParser::fitFigure(const xml::XMLElement &element)
   };
   if (contentParser->pageHasContent())
   {
-    // Below other text: its picture may keep two thirds of its size here, else the figure
-    // begins the next page.
-    if (onePicture)
-    {
-      int fitting = shrinkFigure(element, natural, (natural * 2 + 2) / 3);
-      if (doneParsing) return;
-      if (fitting) { shrink(fitting); return; }
-    }
+    // Below other text: the figure begins the next page, whole, as CSS places it.
     ESP_LOGI(TAG, "figure on page %d: moved to the next page, whole", currentPage + currentChapterStartPageIndex + 1);
     breakPage();
     if (measureFigure(element, 0, images, height) == 0 || doneParsing) return;
