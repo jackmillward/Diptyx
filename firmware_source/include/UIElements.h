@@ -122,6 +122,11 @@ class MenuElement : public UIElement {
     // The spreads the menu's items take, laid out as renderElement lays them.
     int spreadsNeeded();
     int columnEnd(int first, const MenuMetrics &m);
+    // A line under the title at the text size, or none: a letter range's first and last
+    // entries ("Allan – Christie"), too long for the title's size. It makes the title band a
+    // line taller on both pages.
+    std::string subtitle;
+    int titleBand(const MenuMetrics &m) const;
     UIElementType getType() const override { return UIElementType::Menu; }
     bool leads() const override { return true; }
 

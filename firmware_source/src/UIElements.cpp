@@ -91,9 +91,14 @@ static int openMarkWidth(Renderer *renderer, const MenuMetrics &m)
 // the items continue there, in the same rows as on the left.
 // The end of a column of items beginning at first: items fill a page between the title and
 // the bottom, leaving a row above for ⌃ and one below for ⌄ and, but in the main menu, ↩.
+int MenuElement::titleBand(const MenuMetrics &m) const
+{
+    return m.titleHeight + (subtitle.empty() ? 0 : m.line);
+}
+
 int MenuElement::columnEnd(int first, const MenuMetrics &m)
 {
-    int top = EPD_WIDTH - m.titleHeight - m.line;
+    int top = EPD_WIDTH - titleBand(m) - m.line;
     int bottom = elementName != "Diptyx E-reader" ? m.titleHeight : m.line;
     int used = 0, end = first;
     while (end < (int)children.size() && (end == first || used + children[end]->getElementHeight() + 1 <= top - bottom)) {
@@ -136,6 +141,11 @@ void MenuElement::renderElement(unsigned char *rightPage)
     int titlePixels = renderer->uiTextWidth(name, true, m.titlePixels) <= titleWidth ? m.titlePixels : m.pixels;
     std::string title = fitText(renderer, name, true, titlePixels, titleWidth);
     renderer->drawUiText((EPD_HEIGHT - renderer->uiTextWidth(title, true, titlePixels)) / 2, titleBaseline, title, titlePixels, true);
+    if (!subtitle.empty()) {
+        std::string line = fitText(renderer, subtitle, false, m.pixels, titleWidth);
+        renderer->drawUiText((EPD_HEIGHT - renderer->uiTextWidth(line, false, m.pixels)) / 2,
+                             EPD_WIDTH - m.titleHeight - m.ascent, line, m.pixels, false);
+    }
 
     if(selectedChildIndex<0) selectedChildIndex=0;
     if(children.size()==0) {
@@ -153,7 +163,7 @@ void MenuElement::renderElement(unsigned char *rightPage)
     // Items fill pages between the title and the bottom, in one column or two, each page
     // leaving a row above for ⌃ and one below for ⌄ and ↩. Find the page holding the
     // selected item.
-    int top = EPD_WIDTH - m.titleHeight - m.line;
+    int top = EPD_WIDTH - titleBand(m) - m.line;
     int bottom = back ? m.titleHeight : m.line;
     int columns = rightPage ? 2 : 1;
     auto fill = [&](int first) { return columnEnd(first, m); };

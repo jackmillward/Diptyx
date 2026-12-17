@@ -2452,13 +2452,10 @@ void MenuHandler::layoutLibraryMenu()
                       folders.end());
     }
     auto guide = [&](const LetterRange &range) { return names[range.first] + " – " + names[range.end - 1]; };
-    // As few ranges as let each range's list fit one spread, so no list needs a second, but no
-    // more than the library's one spread holds: an entry of a range, an author or a book, takes
-    // two lines, as a range does, so stand-ins of two lines measure both.
+    // As many ranges as the library's one spread holds, filling both its pages, so each is as
+    // short as can be, but of at least two entries: a range takes two lines (its label and its
+    // guide words), so stand-ins of two lines measure them.
     auto standIn = [&]() { return std::make_shared<LetterGroupElement>(renderer, "M", "M"); };
-    auto fit = std::make_shared<LetterGroupElement>(renderer, "M", "");
-    while (fit->children.size() < keys.size() && fit->spreadsNeeded() <= 1) fit->children.push_back(standIn());
-    int perRange = std::max<int>(1, fit->children.size() - (fit->spreadsNeeded() > 1));
     std::vector<LetterRange> ranges;
     int most = 2;
     libraryMenu->children.resize(2);
@@ -2468,7 +2465,7 @@ void MenuHandler::layoutLibraryMenu()
         most++;
     }
     most = std::max(2, most - 3); // the stand-ins that fit, the last having overflowed
-    int groups = std::min(most, std::max(2, (int)((keys.size() + perRange - 1) / perRange)));
+    int groups = std::min(most, std::max(2, (int)keys.size() / 2));
     ranges = letterRanges(keys, groups);
     libraryMenu->children.resize(2);
     for (const auto &f : apart) libraryMenu->addChild(f);
@@ -2479,9 +2476,11 @@ void MenuHandler::layoutLibraryMenu()
             auto group = std::make_shared<FolderElement>(renderer, &folder);
             group->initChildren();
             group->elementDescription = guide(range);
+            group->subtitle = guide(range);  // under its title when open
             libraryMenu->addChild(group);
         } else {
             auto group = std::make_shared<LetterGroupElement>(renderer, range.label, guide(range));
+            group->subtitle = guide(range);
             group->inset = ENGRAVING_LIBRARY_INSET;
             for (int i = range.first; i < range.end; i++) group->addChild(folders[i]);
             libraryMenu->addChild(group);
