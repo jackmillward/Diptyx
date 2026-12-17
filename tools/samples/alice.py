@@ -27,9 +27,15 @@ and colophon, which say what we changed. Their certification of the book's acces
 and their catalog record (onix.xml), are of their edition, so they are left out.
 
     alice.py INPUT.epub OUTPUT.epub
+    alice.py INPUT-DIR OUTPUT.epub
+
+INPUT.epub must be our edition, checked by its SHA-256. INPUT-DIR is the same edition
+unpacked (as Debian's source package carries it, the EPUB being a zip of its source); it is
+not checked, and its files are read in name order after the mimetype.
 """
 
 import hashlib
+import os
 import re
 import sys
 import uuid
@@ -72,29 +78,42 @@ def colophon(text):
                         ours + '<p class="nth-last-child-2">Standard Ebooks’ edition was released on')
 
 
+def entries(path):
+    """The input's files as (name, bytes), the mimetype first."""
+    if os.path.isdir(path):
+        names = sorted(os.path.relpath(os.path.join(top, f), path).replace(os.sep, "/")
+                       for top, _, files in os.walk(path) for f in files)
+        names.sort(key=lambda name: name != "mimetype")
+        for name in names:
+            yield name, open(os.path.join(path, name), "rb").read()
+        return
+    data = open(path, "rb").read()
+    digest = hashlib.sha256(data).hexdigest()
+    if digest != INPUT_SHA256:
+        sys.exit(f"{path}: SHA-256 {digest}, not our edition's {INPUT_SHA256}")
+    source = zipfile.ZipFile(path)
+    for info in source.infolist():
+        if not info.filename.endswith("/"):
+            yield info.filename, source.read(info.filename)
+
+
 def main():
     if len(sys.argv) != 3:
         sys.exit(__doc__)
-    data = open(sys.argv[1], "rb").read()
-    digest = hashlib.sha256(data).hexdigest()
-    if digest != INPUT_SHA256:
-        sys.exit(f"{sys.argv[1]}: SHA-256 {digest}, not our edition's {INPUT_SHA256}")
-    source = zipfile.ZipFile(sys.argv[1])
     with zipfile.ZipFile(sys.argv[2], "w") as out:
-        for info in source.infolist():
-            if info.filename.endswith("/") or info.filename == "epub/onix.xml":
+        for name, body in entries(sys.argv[1]):
+            if name == "epub/onix.xml":
                 continue
-            body = source.read(info.filename)
-            if info.filename == "epub/content.opf":
+            if name == "epub/content.opf":
                 body = opf(body.decode()).encode()
-            elif info.filename == "epub/toc.ncx":
+            elif name == "epub/toc.ncx":
                 body = body.replace(SE_URL.encode(), IDENTIFIER.encode())
-            elif info.filename == "epub/text/colophon.xhtml":
+            elif name == "epub/text/colophon.xhtml":
                 body = colophon(body.decode()).encode()
-            entry = zipfile.ZipInfo(info.filename, FIXED_DATE)
+            entry = zipfile.ZipInfo(name, FIXED_DATE)
             entry.external_attr = 0o644 << 16
             # The mimetype first and stored, as EPUB requires; the rest compressed.
-            entry.compress_type = zipfile.ZIP_STORED if info.filename == "mimetype" else zipfile.ZIP_DEFLATED
+            entry.compress_type = zipfile.ZIP_STORED if name == "mimetype" else zipfile.ZIP_DEFLATED
             out.writestr(entry, body)
 
 
