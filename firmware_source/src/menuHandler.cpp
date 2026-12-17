@@ -2407,6 +2407,79 @@ void MenuHandler::layoutLibraryMenu()
         folderElement->initChildren();
         libraryMenu->addChild(folderElement);
     }
+    if (libraryMenu->spreadsNeeded() <= 1) return;
+
+    // A library too long for one spread is shown as letter ranges ("A–C", "Sa–Sm") of about
+    // equal size, as many as one spread holds, each with its first and last entries beneath
+    // it as guide words: ranges of authors or folders, or, sorted by title, of the books
+    // themselves, in place of the title view's fixed first letters. Books that could not be
+    // read keep their own folder, first.
+    std::vector<std::shared_ptr<UIElement>> folders(libraryMenu->children.begin() + 2, libraryMenu->children.end());
+    libraryMenu->children.resize(2);
+    bool byTitle = Device::getInstance().deviceSettings.bookSortingMethod == BookSortingMethod::Alphabetical;
+    std::vector<std::shared_ptr<UIElement>> apart; // the unreadable books' folder
+    std::vector<std::string> keys, names;
+    std::vector<Book*> books;
+    if (byTitle) {
+        for (size_t i = 0; i < sortedFolders.size(); i++) {
+            if (sortedFolders[i].sortName == "\x01") apart.push_back(folders[i]);
+            else books.insert(books.end(), sortedFolders[i].bookList.begin(), sortedFolders[i].bookList.end());
+        }
+        books = sortedByTitle(books);
+        for (Book *book : books) {
+            keys.push_back(sortTitle(book));
+            names.push_back(book->title);
+        }
+    } else {
+        for (size_t i = 0; i < sortedFolders.size(); i++) {
+            if (sortedFolders[i].sortName == "\x01") {
+                apart.push_back(folders[i]);
+                continue;
+            }
+            // Guide words as the list sorts: an author's sort name ("Christie, Agatha").
+            keys.push_back(sortedFolders[i].sortName.empty() ? folders[i]->shownName() : sortedFolders[i].sortName);
+            names.push_back(keys.back());
+        }
+        folders.erase(std::remove_if(folders.begin(), folders.end(),
+                                     [&](const std::shared_ptr<UIElement> &f) { return std::find(apart.begin(), apart.end(), f) != apart.end(); }),
+                      folders.end());
+    }
+    auto guide = [&](const LetterRange &range) { return names[range.first] + " – " + names[range.end - 1]; };
+    // As few ranges as let each range's list fit one spread, so no list needs a second, but no
+    // more than the library's one spread holds: an entry of a range, an author or a book, takes
+    // two lines, as a range does, so stand-ins of two lines measure both.
+    auto standIn = [&]() { return std::make_shared<LetterGroupElement>(renderer, "M", "M"); };
+    auto fit = std::make_shared<LetterGroupElement>(renderer, "M", "");
+    while (fit->children.size() < keys.size() && fit->spreadsNeeded() <= 1) fit->children.push_back(standIn());
+    int perRange = std::max<int>(1, fit->children.size() - (fit->spreadsNeeded() > 1));
+    std::vector<LetterRange> ranges;
+    int most = 2;
+    libraryMenu->children.resize(2);
+    for (const auto &f : apart) libraryMenu->children.push_back(f);
+    while (libraryMenu->spreadsNeeded() <= 1) {
+        libraryMenu->children.push_back(standIn());
+        most++;
+    }
+    most = std::max(2, most - 3); // the stand-ins that fit, the last having overflowed
+    int groups = std::min(most, std::max(2, (int)((keys.size() + perRange - 1) / perRange)));
+    ranges = letterRanges(keys, groups);
+    libraryMenu->children.resize(2);
+    for (const auto &f : apart) libraryMenu->addChild(f);
+    for (const LetterRange &range : ranges) {
+        if (byTitle) {
+            Folder folder(range.label);
+            folder.bookList.assign(books.begin() + range.first, books.begin() + range.end);
+            auto group = std::make_shared<FolderElement>(renderer, &folder);
+            group->initChildren();
+            group->elementDescription = guide(range);
+            libraryMenu->addChild(group);
+        } else {
+            auto group = std::make_shared<LetterGroupElement>(renderer, range.label, guide(range));
+            group->inset = ENGRAVING_LIBRARY_INSET;
+            for (int i = range.first; i < range.end; i++) group->addChild(folders[i]);
+            libraryMenu->addChild(group);
+        }
+    }
 }
 
 void MenuHandler::SetBookElementActive(Book* book)
@@ -2414,31 +2487,27 @@ void MenuHandler::SetBookElementActive(Book* book)
     if (book == nullptr)
         return;
 
-    // Skip the first element, which contains Favorites
-    for (size_t i = 1; i < libraryMenu->children.size(); i++)
-    {
-        if (libraryMenu->children[i]->getType() != UIElementType::Folder)
-            continue;
-
-        auto folderElement = std::static_pointer_cast<FolderElement>(
-            libraryMenu->children[i]);
-
-        for (size_t j = 0; j < folderElement->children.size(); j++)
-        {
-            if (folderElement->children[j]->getType() != UIElementType::Book)
-                continue;
-
-            auto bookElement = std::static_pointer_cast<BookElement>(
-                folderElement->children[j]);
-
-            if (bookElement->book == book)
-            {
-                currentElement = folderElement;
-                folderElement->selectedChildIndex = j;
-                return;
+    // The book's folder, found through the letter ranges a long library is shown in, each
+    // level's entry selected on the way, so going back retraces the path. Favorite Books,
+    // which holds the same books again, is passed over.
+    std::function<bool(const std::shared_ptr<MenuElement> &)> find = [&](const std::shared_ptr<MenuElement> &menu) {
+        for (size_t i = 0; i < menu->children.size(); i++) {
+            const auto &child = menu->children[i];
+            if (child == favoriteBooksFolder) continue;
+            if (child->getType() == UIElementType::Book && std::static_pointer_cast<BookElement>(child)->book == book) {
+                currentElement = menu;
+                menu->selectedChildIndex = i;
+                return true;
+            }
+            if ((child->getType() == UIElementType::Folder || child->getType() == UIElementType::Menu) &&
+                find(std::static_pointer_cast<MenuElement>(child))) {
+                menu->selectedChildIndex = i;
+                return true;
             }
         }
-    }
+        return false;
+    };
+    find(libraryMenu);
 }
 
 

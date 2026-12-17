@@ -1,4 +1,5 @@
 #include <cmath>
+#include <cwctype>
 #include "UIElements.h"
 #include "device.h"
 #include "engravings.h"
@@ -88,6 +89,29 @@ static int openMarkWidth(Renderer *renderer, const MenuMetrics &m)
 
 // The menu is drawn into the renderer's framebuffer, the left page. Given the right page,
 // the items continue there, in the same rows as on the left.
+// The end of a column of items beginning at first: items fill a page between the title and
+// the bottom, leaving a row above for ⌃ and one below for ⌄ and, but in the main menu, ↩.
+int MenuElement::columnEnd(int first, const MenuMetrics &m)
+{
+    int top = EPD_WIDTH - m.titleHeight - m.line;
+    int bottom = elementName != "Diptyx E-reader" ? m.titleHeight : m.line;
+    int used = 0, end = first;
+    while (end < (int)children.size() && (end == first || used + children[end]->getElementHeight() + 1 <= top - bottom)) {
+        used += children[end]->getElementHeight() + 1;
+        end++;
+    }
+    return end;
+}
+
+int MenuElement::spreadsNeeded()
+{
+    MenuMetrics m = menuMetrics(renderer);
+    int spreads = 0;
+    for (int first = 0; first < (int)children.size(); spreads++)
+        for (int c = 0; c < 2; c++) first = columnEnd(first, m);
+    return spreads;
+}
+
 void MenuElement::renderElement(unsigned char *rightPage)
 {
     unsigned char *leftPage = renderer->framebuffer;
@@ -132,14 +156,7 @@ void MenuElement::renderElement(unsigned char *rightPage)
     int top = EPD_WIDTH - m.titleHeight - m.line;
     int bottom = back ? m.titleHeight : m.line;
     int columns = rightPage ? 2 : 1;
-    auto fill = [&](int first) {
-        int used = 0, end = first;
-        while (end < (int)children.size() && (end == first || used + children[end]->getElementHeight() + 1 <= top - bottom)) {
-            used += children[end]->getElementHeight() + 1;
-            end++;
-        }
-        return end;
-    };
+    auto fill = [&](int first) { return columnEnd(first, m); };
     std::vector<int> breaks; // where each column of the page starts, then where the page ends
     int start = 0, spread = 0;
     pageStarts.clear();
@@ -522,7 +539,7 @@ void DropdownElement::ReadValue()
 }
 
 // Returns a book's title as it sorts: as the book gives it, else without a leading article.
-static const char *sortTitle(const Book *book)
+const char *sortTitle(const Book *book)
 {
     if (!book->sortTitle.empty()) return book->sortTitle.c_str();
     const char *t = book->title.c_str();
@@ -541,6 +558,89 @@ static const char *withoutArticle(const char *t)
         if (strncasecmp(t, article, n) == 0 && t[n]) return t + n;
     }
     return t;
+}
+
+// A key as code points, in capitals, for comparing letters whatever their case.
+static std::u32string foldedKey(const std::string &key)
+{
+    std::u32string out;
+    for (size_t i = 0; i < key.size();) {
+        unsigned char c = key[i];
+        int length = c < 0x80 ? 1 : c < 0xE0 ? 2 : c < 0xF0 ? 3 : 4;
+        char32_t code = length == 1 ? c : c & (0x7F >> length);
+        for (int k = 1; k < length && i + k < key.size(); k++) code = code << 6 | (key[i + k] & 0x3F);
+        i += length;
+        out.push_back(towupper(code));
+    }
+    return out;
+}
+
+// The first count letters of a folded key as a label shows them: the first a capital, the
+// rest small ("Sa").
+static std::string labelPrefix(const std::u32string &key, size_t count)
+{
+    std::string out;
+    for (size_t i = 0; i < std::min(count, key.size()); i++) {
+        char32_t c = i == 0 ? key[i] : towlower(key[i]);
+        if (c < 0x80) out += (char)c;
+        else if (c < 0x800) { out += (char)(0xC0 | c >> 6); out += (char)(0x80 | (c & 0x3F)); }
+        else if (c < 0x10000) { out += (char)(0xE0 | c >> 12); out += (char)(0x80 | (c >> 6 & 0x3F)); out += (char)(0x80 | (c & 0x3F)); }
+        else { out += (char)(0xF0 | c >> 18); out += (char)(0x80 | (c >> 12 & 0x3F)); out += (char)(0x80 | (c >> 6 & 0x3F)); out += (char)(0x80 | (c & 0x3F)); }
+    }
+    return out.empty() ? "#" : out;
+}
+
+// A library too long for one spread is shown as ranges of about equal size, as a dictionary's
+// guide words divide it: each cut falls where the keys' first letters change, if such a place
+// is within three quarters of a range of where an even cut would fall, else where their first two letters
+// change, then three, else at the even cut; and each range is labeled by the shortest
+// prefixes of its first and last keys that tell them from the keys beyond it.
+std::vector<LetterRange> letterRanges(const std::vector<std::string> &keys, int groups)
+{
+    int n = keys.size();
+    std::vector<std::u32string> folded;
+    folded.reserve(n);
+    for (const std::string &key : keys) folded.push_back(foldedKey(key));
+    auto differs = [&](int b, size_t letters) {
+        return folded[b - 1].substr(0, letters) != folded[b].substr(0, letters);
+    };
+    std::vector<LetterRange> ranges;
+    for (int start = 0, g = 0; start < n; g++) {
+        int left = std::max(1, groups - g), end = n;
+        if (left > 1) {
+            int size = std::max(1, (n - start + left / 2) / left);
+            int even = std::min(n - 1, start + size);
+            end = -1;
+            for (size_t letters = 1; letters <= 3 && end < 0; letters++)
+                for (int d = 0; d <= size * 3 / 4 && end < 0; d++)
+                    for (int b : {even - d, even + d})
+                        if (b > start && b < n && differs(b, letters)) {
+                            end = b;
+                            break;
+                        }
+            if (end < 0) end = std::max(start + 1, even);
+        }
+        LetterRange range;
+        range.first = start;
+        range.end = end;
+        ranges.push_back(range);
+        start = end;
+    }
+    auto common = [&](int a, int b) {
+        size_t k = 0;
+        while (k < folded[a].size() && k < folded[b].size() && folded[a][k] == folded[b][k]) k++;
+        return k;
+    };
+    for (LetterRange &range : ranges) {
+        // At most three letters, so a cut inside a long shared prefix (a family's surname)
+        // is labeled by its start rather than the whole of it.
+        size_t firstLetters = range.first == 0 ? 1 : std::min<size_t>(3, common(range.first - 1, range.first) + 1);
+        size_t lastLetters = range.end == n ? 1 : std::min<size_t>(3, common(range.end - 1, range.end) + 1);
+        std::string first = labelPrefix(folded[range.first], firstLetters);
+        std::string last = labelPrefix(folded[range.end - 1], lastLetters);
+        range.label = first == last ? first : first + "–" + last;
+    }
+    return ranges;
 }
 
 // Books sort by title; but unless the library is sorted by title, a series' books sort

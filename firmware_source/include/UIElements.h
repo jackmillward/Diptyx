@@ -119,6 +119,9 @@ class MenuElement : public UIElement {
     void renderElement(unsigned char *rightPage = nullptr);
     void renderIcon(int y,bool Highlight) override;
     int textLines() const override;
+    // The spreads the menu's items take, laid out as renderElement lays them.
+    int spreadsNeeded();
+    int columnEnd(int first, const MenuMetrics &m);
     UIElementType getType() const override { return UIElementType::Menu; }
     bool leads() const override { return true; }
 
@@ -234,6 +237,27 @@ public:
 // Returns the books in title order, ignoring case. Each sorts by the title the book gives
 // for sorting, or else by its title without a leading "The", "A", or "An".
 std::vector<Book*> sortedByTitle(std::vector<Book*> books);
+// The title a book sorts by: the book's own sort title, else its title without a leading
+// article.
+const char *sortTitle(const Book *book);
+
+// A run of a sorted list, [first, end), and its label: the shortest prefixes of its first and
+// last keys that tell them from the keys either side ("A–C", "Sa–Sm", "D").
+struct LetterRange {
+    int first = 0, end = 0;
+    std::string label;
+};
+// Cuts a list sorted by keys into at most groups runs of about equal size, each cut where the
+// keys' first letters change if one is near, else their first two, then three.
+std::vector<LetterRange> letterRanges(const std::vector<std::string> &keys, int groups);
+
+// A range of the library's list when it is too long for one spread, named by its letters,
+// which are data, not looked up.
+class LetterGroupElement : public MenuElement {
+public:
+    using MenuElement::MenuElement;
+    bool translated() const override { return false; }
+};
 
 class FolderElement : public MenuElement {
 public:
