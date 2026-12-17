@@ -80,6 +80,7 @@ Style::Style(const Style *parent)
     whiteSpace = parent->whiteSpace;
     textAlign = parent->textAlign;
     direction = parent->direction;
+    paragraphDirection = parent->paragraphDirection;
     align = parent->align;
     indent = parent->indent;
     listStyle = parent->listStyle;

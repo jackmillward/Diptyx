@@ -213,6 +213,9 @@ Style HtmlParser::elementStyle(const xml::XMLElement &element, bool &block, bool
   if (const char *dir = element.Attribute("dir")) style.direction = htmlDirection(dir, style.direction);
   // A float is a block, with its margins, whatever its element.
   style.apply(declarations, block || floating);
+  // A block's direction is its paragraphs'; an inline element's (a <span dir="rtl"> opening
+  // a paragraph, as Lane's Lexicon heads each entry) is only its own text's.
+  if (block || floating) style.paragraphDirection = style.direction;
   // The element's language, for hyphenation, which its descendants inherit.
   const char *lang = element.Attribute("xml:lang");
   if (!lang) lang = element.Attribute("lang");
@@ -822,6 +825,7 @@ bool HtmlParser::VisitEnter(const xml::XMLElement &element, const xml::XMLAttrib
         break;
       }
     this->styleHierarchy.back().apply(styleSheet.computed(element), false);
+    this->styleHierarchy.back().paragraphDirection = this->styleHierarchy.back().direction;
     this->styleHierarchy.back().bodyClass = this->styleHierarchy.back().fontClass;
     // The chapter's language, for hyphenation: the body's, else the html element's, else the
     // book's (Style::bookLanguage). Without, a chapter marked as another language than its

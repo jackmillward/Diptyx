@@ -41,6 +41,10 @@ public:
     int textAlign = START_ALIGN;
     int align = LEFT_ALIGN;
     int direction = DIRECTION_LTR; // CSS direction, or HTML's dir
+    // The direction of the block the text is in, which sets its paragraphs' base direction
+    // (CSS Writing Modes: a block container's direction, an inline's only its own run's):
+    // inherited, and set only by blocks.
+    int paragraphDirection = DIRECTION_LTR;
     int indent = 0;      // the first line's indent (text-indent), which may be negative
     int listStyle = LIST_DISC;
     int left = 0;        // the block's distance from the page's text margins

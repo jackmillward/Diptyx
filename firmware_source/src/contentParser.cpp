@@ -79,7 +79,7 @@ void ContentParser::startLine(const Style &style, bool firstLine)
 {
     if (lineStarted) return;
     lineStarted = true;
-    lineDirection = style.direction;
+    lineDirection = style.paragraphDirection;
     applySpace();
     blockLeft = style.left;
     blockRight = style.right;
