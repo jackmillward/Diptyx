@@ -3,6 +3,44 @@ are in [MartijndenHoed/Diptyx](https://github.com/MartijndenHoed/Diptyx/tree/mai
 
 ## Releases
 
+### 1.2.0+keithp6
+
+- `diptyx_firmware_1.2.0+keithp6.bin`: the full image, flashed at 0x0
+- `diptyx_firmware_1.2.0+keithp6_patch.bin`: the app alone, flashed at 0x10000
+
+A release of the world's scripts, page layout, and a library of any size:
+
+- Scripts: Arabic, Persian, Urdu, Hebrew, the Indic scripts, Thai, and the others that need
+  shaping are set with HarfBuzz, joined and ordered as they are written; right-to-left and
+  mixed text follows the Unicode bidirectional algorithm and the book's `dir` and
+  `direction`; Thai, Lao, Khmer, and Burmese break between words. Each character is set in
+  a font that has it, chosen by the text's language and script from the card's fonts
+  before Unifont, and font collections (`.ttc`) are read. Install the fonts page's
+  collections again for the Noto fonts that cover them.
+- The interface in other languages: translations are read from the card (gettext `.po`
+  files); drafts in German, Spanish, French, and Japanese await review, and a right-to-left
+  interface mirrors the menus.
+- Page layout: pictures float to a page's head or foot as books ask (CSS Page Floats),
+  float beside text in circles, ellipses, and insets, and sit in their lines; a picture that
+  does not fit moves to the next page whole. Chapters begin on the next page, either side,
+  unless the book asks for a side (Book settings' "Chapters begin" keeps the old way).
+  Letter spacing and inline blocks are read.
+- A large library is shown as letter ranges ("A–C", "Sa–Sm") filling a spread, each with its
+  first and last entries, by title, author, or folder.
+- Memory: a long session of books in many scripts no longer leaves the memory in pieces,
+  which made a few books fall short of memory with plenty free.
+- Bluetooth: page-turn remotes made for phones, which act as a finger on a touch screen,
+  turn pages with their arrows and press Center with their main button.
+- The screens clear as soon as the Diptyx starts, before the card is read, to show that it
+  is starting.
+- A text or comic book no longer keeps the Diptyx busy as long as it is open, which kept it
+  from sleeping between presses.
+- If the Diptyx stops responding, hold both page buttons for about ten seconds: it restarts,
+  keeping your books and settings (see Troubleshooting in the manual).
+
+Coming from 1.2.0+keithp5, the patch keeps your settings. Each book is paginated again in
+the background when first opened, as the layout has changed.
+
 ### 1.2.0+keithp5
 
 - `diptyx_firmware_1.2.0+keithp5.bin`: the full image, flashed at 0x0
