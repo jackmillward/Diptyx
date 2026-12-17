@@ -37,7 +37,16 @@ void *tlsfHeapTake(size_t size, size_t align);
 bool tlsfHeapOwns(const void *p);
 size_t tlsfHeapUsable(void *p);
 void tlsfHeapRelease(void *p);
+// Mark the blocks allocated from now on (heap dumps show each block's mark), and start
+// counting tlsfHeapStats afresh.
 void tlsfHeapMark(int mark);
+struct TlsfHeapStats {
+    long taken = 0, released = 0;   // allocations and frees
+    size_t bytesTaken = 0;          // bytes allocated
+    size_t peakInUse = 0;           // the most in use at once
+    size_t lowLargest = ~size_t(0); // the smallest largest free block seen (sampled)
+};
+TlsfHeapStats tlsfHeapStats();
 void tlsfHeapInfo(size_t &free, size_t &largest, long &failures);
 // Each block, used or free, in address order: offset, size, used or free, and for one in use
 // its mark and call stack as module+offset, for addr2line.

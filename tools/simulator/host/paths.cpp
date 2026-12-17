@@ -184,16 +184,22 @@ std::string sharedFolder(const char *path)
     return hostStat(shared.c_str(), &st) == 0 && S_ISDIR(st.st_mode) ? shared : "";
 }
 
+long cardLookups = 0;
+
 std::string mapWrite(const char *path)
 {
     if (!path) return "";
-    if (const char *rest = onCard(path)) return card + rest;
+    if (const char *rest = onCard(path)) {
+        cardLookups++;
+        return card + rest;
+    }
     return map(path);
 }
 
 std::string map(const char *path)
 {
     if (!path) return "";
+    if (onCard(path)) cardLookups++;
     if (const char *rest = onCard(path); rest && *rest && !collections.empty()) {
         std::string own = card + rest, shared = collections + rest;
         struct stat st;

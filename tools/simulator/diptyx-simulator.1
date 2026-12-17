@@ -109,7 +109,10 @@ no window: commands are read from standard input, one a line:
 .BR back ,
 .BI "open " path
 (a book, by its path on the card),
-.BI "sleep " ms ,
+.BI "sleep " ms
+(the main loop waits too),
+.B idle
+(the open book's pages counted to the end, as the main loop counts them between presses),
 .BI "shot " file.png ,
 .BI "type " text
 and

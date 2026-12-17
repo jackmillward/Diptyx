@@ -40,6 +40,14 @@ static tlsf_t tlsf = nullptr;
 static char *start = nullptr, *end = nullptr;
 static int mark = 0;
 static long failures = 0;
+// Since the last mark: allocations and frees, bytes allocated, the most in use, and the
+// smallest largest free block seen, sampled (a walk of the pool) every SAMPLE allocations
+// and whenever use reaches a new peak, as the moment an allocation fails is rarely the
+// moment the heap is looked at.
+static const long SAMPLE = 512;
+static size_t inUse = 0, sampledPeak = 0;
+static TlsfHeapStats stats;
+static size_t largestFree();
 static std::recursive_mutex lock;
 static thread_local bool recording = false; // what recording allocates is glibc's
 
@@ -114,7 +122,41 @@ bool tlsfHeapStart(size_t bytes)
 bool tlsfHeapActive() { return tlsf != nullptr; }
 bool tlsfHeapOwns(const void *p) { return p >= (const void *)start && p < (const void *)end; }
 size_t tlsfHeapUsable(void *p) { return tlsf_block_size(p); }
-void tlsfHeapMark(int m) { mark = m; }
+void tlsfHeapMark(int m)
+{
+    std::lock_guard<std::recursive_mutex> guard(lock);
+    mark = m;
+    stats = TlsfHeapStats{};
+    stats.peakInUse = sampledPeak = inUse;
+    stats.lowLargest = tlsf ? largestFree() : 0;
+}
+
+TlsfHeapStats tlsfHeapStats()
+{
+    std::lock_guard<std::recursive_mutex> guard(lock);
+    return stats;
+}
+
+static void account(void *p, bool taken)
+{
+    size_t size = tlsf_block_size(p);
+    if (taken) {
+        inUse += size;
+        stats.taken++;
+        stats.bytesTaken += size;
+        if (inUse > stats.peakInUse) stats.peakInUse = inUse;
+        // A new peak is sampled once it passes the last peak sampled by 64 KB, as use rises
+        // an allocation at a time while a book loads.
+        if (inUse >= sampledPeak + 65536 || stats.taken % SAMPLE == 0) {
+            if (inUse > sampledPeak) sampledPeak = inUse;
+            size_t largest = largestFree();
+            if (largest < stats.lowLargest) stats.lowLargest = largest;
+        }
+    } else {
+        inUse -= size;
+        stats.released++;
+    }
+}
 
 void *tlsfHeapTake(size_t size, size_t align)
 {
@@ -123,7 +165,10 @@ void *tlsfHeapTake(size_t size, size_t align)
     // The device's blocks are aligned to 4 bytes (TLSF configured for a 32-bit chip); the
     // computer's C library expects 16, as max_align_t is.
     void *p = tlsf_memalign(tlsf, align > 16 ? align : 16, size ? size : 1);
-    if (p) remember(p, size);
+    if (p) {
+        remember(p, size);
+        account(p, true);
+    }
     else if (failures++ < 3) {
         // The first failures, where they were asked for, and the heap as it stood then
         // (to the file $TLSF_FAIL_DUMP names), as nothing on the device says.
@@ -144,7 +189,19 @@ void tlsfHeapRelease(void *p)
         o->ptr = TOMB;
         count--;
     }
+    account(p, false);
     tlsf_free(tlsf, p);
+}
+
+static size_t largestFree()
+{
+    size_t largest = 0;
+    tlsf_walk_pool(tlsf_get_pool(tlsf), [](void *, size_t size, int used, void *user) {
+        size_t *l = (size_t *)user;
+        if (!used && size > *l) *l = size;
+        return true;
+    }, &largest);
+    return largest;
 }
 
 void tlsfHeapInfo(size_t &free, size_t &largest, long &failed)

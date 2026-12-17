@@ -30,6 +30,9 @@ extern std::string card, state, assets, collections;
 std::string map(const char *path);
 // A firmware path's host path to write or remove: always the card's own.
 std::string mapWrite(const char *path);
+// Card paths looked up (opened, statted, listed, as each costs the device a search of the
+// folder on the card), for the "heap" command's count of a book's lookups.
+extern long cardLookups;
 // The installed collections' folder standing for a card folder, or "" if none.
 std::string sharedFolder(const char *path);
 // Fill in the card and settings folders not given, by the system's conventions, and make them.

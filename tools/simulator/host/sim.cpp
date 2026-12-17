@@ -97,18 +97,19 @@ void restart()
 }
 
 // A page's frame as the screen dump reads it (host/diptyx/console.py): x from the right of
-// the panel's byte rows, y down them, a bit in each plane: low and high, four grays.
+// the panel's byte rows, y down them, a bit in each plane: low and high, four grays. Drawn
+// into the page kept, as a copy made for each update came from the emulated heap (--tlsf),
+// which the device's panels take nothing from.
 void showPage(bool left, const unsigned char *frame)
 {
     static const uint8_t GRAYS[2][2] = {{255, 170}, {85, 0}};
-    std::vector<uint8_t> page(480 * 648);
+    std::lock_guard<std::mutex> guard(pagesLock);
+    std::vector<uint8_t> &page = pages[left];
     for (int y = 0; y < 648; y++)
         for (int x = 0; x < 480; x++) {
             int at = y / 8 + (479 - x) * (648 / 8), bit = 1 << (7 - y % 8);
             page[y * 480 + x] = GRAYS[(frame[at] & bit) != 0][(frame[at + PLANE_BYTES] & bit) != 0];
         }
-    std::lock_guard<std::mutex> guard(pagesLock);
-    pages[left] = std::move(page);
     shownUpdates++;
 }
 
@@ -209,11 +210,16 @@ static void run(const std::string &command)
 #ifdef HAVE_TLSF
     } else if (command.rfind("mark ", 0) == 0) {
         tlsfHeapMark(atoi(command.c_str() + 5));
+        Paths::cardLookups = 0;
     } else if (command == "heap") {
         size_t free, largest;
         long failed;
         tlsfHeapInfo(free, largest, failed);
-        printf("heap: free %zu K, largest %zu K, failed %ld\n", free / 1024, largest / 1024, failed);
+        TlsfHeapStats s = tlsfHeapStats();
+        printf("heap: free %zu K, largest %zu K, failed %ld; since mark: peak in use %zu K, lowest largest %zu K, "
+               "%ld allocations, %ld frees, %zu K allocated, %ld card lookups\n",
+               free / 1024, largest / 1024, failed, s.peakInUse / 1024, s.lowLargest / 1024, s.taken, s.released,
+               s.bytesTaken / 1024, Paths::cardLookups);
         fflush(stdout);
     } else if (command.rfind("heap dump ", 0) == 0) {
         tlsfHeapDump(command.c_str() + 10);
@@ -270,7 +276,13 @@ static void run(const std::string &command)
         // Escape, as a keyboard's: from a book to its menu, otherwise up a level.
         device.queueButton(device.backButton(), true);
     } else if (command.rfind("sleep ", 0) == 0) {
+        // The main loop waits too, so the book's pages are not counted meanwhile.
         usleep(atoi(command.c_str() + 6) * 1000);
+    } else if (command == "idle") {
+        // The open book's pages counted to the end, as the main loop counts them while
+        // nothing is pressed.
+        while (device.state == Device::State::Reading && device.reader->book && device.reader->paginateInBackground())
+            ;
     } else if (command == "quit") {
         quitting = true;
     } else if (!command.empty()) {
