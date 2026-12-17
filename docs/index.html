@@ -90,13 +90,20 @@
     <h2>If the Diptyx is not found</h2>
     <p>
       Upstream's firmware cannot be restarted into the bootloader from here, and neither can a
-      device that does not start. Put it into flash mode by hand: turn it off and leave it for
-      20 seconds, then hold the joystick's center down while plugging in the USB cable. Then
-      choose "Connect and install" and pick the "USB JTAG/serial debug unit".
+      device that does not start. Put it into flash mode by hand: with the USB cable plugged in,
+      hold the joystick's center down, hold both page buttons down for about ten seconds, let
+      go of the page buttons, and then of the center. Then choose "Connect and install" and pick
+      the "USB JTAG/serial debug unit".
     </p>
     <p>
-      After an install from flash mode, unplug the cable, wait 20 seconds, and start the Diptyx
-      with its power button.
+      After an install from flash mode, hold both page buttons down for about ten seconds,
+      without the center, to start the Diptyx.
+    </p>
+    <p>
+      Holding both page buttons for about ten seconds is the Diptyx's reset: whatever it is
+      doing, it restarts when they are let go, keeping its books and settings. The screens do
+      not change while they are held; a shorter press does nothing. Use it whenever the Diptyx stops
+      responding; with a USB cable connected it cannot be turned off, as the cable powers it.
     </p>
   </section>
 

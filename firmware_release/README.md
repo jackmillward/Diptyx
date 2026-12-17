@@ -198,7 +198,9 @@ Coming from upstream's firmware:
   The device finds new fonts when it starts. The YAFF files can be deleted.
 
 ## Manual flashing instructions:
-To enter flash mode on your device, make sure it is fully turned off for at least 20 seconds. Then, press and hold the center joystick whilst connecting the device with a USB type-C cable to your pc. 
+To enter flash mode on your device, connect it to your computer with a USB type-C cable, hold the joystick's center down, hold both page buttons down for about ten seconds, let go of the page buttons, and then of the center. The computer then sees a "USB JTAG/serial debug unit". After flashing, hold both page buttons down for about ten seconds, without the center, to start the device.
+
+Holding both page buttons for about ten seconds is the device's reset: whatever it is doing, it restarts when they are let go, keeping its books and settings. The screens do not change while they are held; a shorter press does nothing. Use it whenever the device stops responding; with a USB cable connected it cannot be turned off, as the cable powers it.
 
 From there, you can flash the firmware binary with your preferred ESP32 flasher (such as https://www.espboards.dev/tools/program/), in a browser that supports WebSerial (Chrome, Edge)
 
