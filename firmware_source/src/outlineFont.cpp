@@ -138,6 +138,7 @@ bool OutlineFont::openFile(const std::string &path)
     std::string file = faceFile(path, index);
     if (FT_New_Face(library(), file.c_str(), index, &face) == 0) {
         size = face->size;
+        codes.reserve();
         return true;
     }
     ESP_LOGE(TAG, "Could not open %s", path.c_str());
@@ -154,6 +155,7 @@ bool OutlineFont::openMemory(const uint8_t *data, size_t size)
         this->data = data;
         dataSize = size;
         this->size = face->size;
+        codes.reserve();
         return true;
     }
     ESP_LOGE(TAG, "Could not open an embedded font");
@@ -260,6 +262,7 @@ bool OutlineFont::openStream(const std::string &path)
     size = face->size;
     stream = std::shared_ptr<void>(source, [](void *p) { delete static_cast<StreamSource *>(p); });
     streamPath = path;
+    codes.reserve();
     return true;
 }
 
@@ -283,6 +286,7 @@ bool OutlineFont::openShared(const OutlineFont &source)
     streamPath = source.streamPath;
     data = source.data;
     dataSize = source.dataSize;
+    codes.reserve();
     return true;
 }
 
@@ -320,7 +324,7 @@ void OutlineFont::close()
     face = nullptr;
     size = nullptr;
     ownSize = false;
-    indexes.clear();
+    codes.release();
     stream.reset();
     streamPath.clear();
     data = nullptr;
@@ -372,7 +376,8 @@ void OutlineFont::clearCache()
     glyphCount -= cache.size();
     glyphStats.holds(glyphBytes, glyphCount);
     cache.clear();
-    advances.clear();
+    // The glyph indexes stay right at any size; the advances do not.
+    codes.forEach([](CodeInfo &c) { c.known &= ~ADVANCE_KNOWN; });
 }
 
 bool OutlineFont::setPixelSize(int size)
@@ -405,18 +410,22 @@ bool OutlineFont::setPixelSize(int size)
     return true;
 }
 
-// A code point's glyph index, kept for the face's life, as text asks for the same characters
-// again and again and the character map is searched afresh each time.
+// A code point's glyph index, kept while the face is open (in codes, which a code point
+// sharing its slot replaces), as text asks for the same characters again and again and the
+// character map is searched afresh each time.
 uint32_t OutlineFont::glyphIndex(int codepoint)
 {
-    auto found = indexes.find(codepoint);
-    if (found != indexes.end()) {
+    CodeInfo *known = codes.find((uint32_t)codepoint);
+    if (known && (known->known & INDEX_KNOWN)) {
         indexStats.hit();
-        return found->second;
+        return known->index;
     }
     indexStats.miss();
     uint32_t index = face ? FT_Get_Char_Index(face, codepoint) : 0;
-    indexes[codepoint] = index;
+    if (CodeInfo *slot = codes.claim((uint32_t)codepoint)) {
+        slot->index = index;
+        slot->known |= INDEX_KNOWN;
+    }
     return index;
 }
 
@@ -465,14 +474,18 @@ int OutlineFont::advance(int codepoint)
     if (!face) return 0;
     // A bitmap strike's advance comes with its glyph.
     if (!FT_IS_SCALABLE(face)) return glyph(codepoint).advance;
-    auto known = advances.find(codepoint);
-    if (known != advances.end()) {
+    CodeInfo *known = codes.find((uint32_t)codepoint);
+    if (known && (known->known & ADVANCE_KNOWN)) {
         advanceStats.hit();
-        return known->second;
+        return known->advance;
     }
     advanceStats.miss();
     int pixels = outlineAdvance(codepoint);
-    advances[codepoint] = pixels;
+    // outlineAdvance looked the glyph index up, so the slot is this code point's now.
+    if (CodeInfo *slot = codes.claim((uint32_t)codepoint)) {
+        slot->advance = (int16_t)pixels;
+        slot->known |= ADVANCE_KNOWN;
+    }
     return pixels;
 }
 
@@ -684,34 +697,92 @@ static_assert(sizeof(int) == sizeof(hb_codepoint_t), "text is shaped from its co
 // Shaped words, kept: each page is laid out more than once (counted, drawn, its neighbor
 // prerendered), and running text repeats its words, so most shaping was done before. Keyed
 // by the HarfBuzz font (its serial), its size, the script, direction, and language, and the
-// text; the least recently used goes first, within the budget, and all give way when memory
-// runs short.
+// text.
+//
+// They are kept in one block, allocated when the first word is kept and freed whole when the
+// book changes (FontHandler::useBook) or memory runs short: an index of slots, then two
+// halves holding the words one after another, each a header, its key, and its glyphs. Words
+// fill one half; when it is full, the other is emptied and filled, and the index is made
+// again from the half kept, so the words shaped most recently stay. A map with a list in
+// order of use allocated several small blocks for every word, 7,700 of them for an Urdu
+// book, which stayed in the middle of the heap, holding the space around them apart, until
+// another book's words displaced them one by one.
 static const size_t SHAPED_BUDGET = 512 * 1024;
 static CacheStats::Counter shapedStats("shaped words", SHAPED_BUDGET);
 namespace {
-struct ShapedWord;
-using ShapedMap = std::unordered_map<std::string, ShapedWord>;
-// The words in order of use, most recent first, each as its entry in the map (whose nodes
-// stay put), so the key is kept once.
-std::list<ShapedMap::iterator> shapedUsed;
-struct ShapedWord {
-    std::vector<OutlineFont::Shaped> glyphs;
-    std::list<ShapedMap::iterator>::iterator used;
-    size_t bytes;
+struct ShapedHeader {
+    uint32_t hash, keyBytes, count;
 };
-ShapedMap shapedWords;
-size_t shapedBytes = 0;
-bool releaseShaped()
+const size_t SHAPED_SLOTS = 4096; // a power of two; at most three quarters are used
+const size_t SHAPED_HALF = (SHAPED_BUDGET - SHAPED_SLOTS * sizeof(uint32_t)) / 2;
+uint8_t *shapedBlock = nullptr;   // the index, then the two halves
+uint32_t *shapedIndex = nullptr;  // each slot a word's offset from shapedWords plus 1, or 0
+uint8_t *shapedWords = nullptr;
+int shapedHalf = 0;               // the half being filled
+size_t shapedUsed[2] = {0, 0};    // bytes used in each half
+size_t shapedCount[2] = {0, 0};   // words in each half
+
+size_t shapedRecordBytes(uint32_t keyBytes, uint32_t count)
 {
-    if (shapedUsed.empty()) return false;
+    return sizeof(ShapedHeader) + ((keyBytes + 3) & ~3u) + count * sizeof(OutlineFont::Shaped);
+}
+
+uint32_t shapedHash(const std::string &key)
+{
+    uint32_t h = 2166136261u; // FNV-1a
+    for (unsigned char c : key) h = (h ^ c) * 16777619u;
+    return h;
+}
+
+// Whether the half being filled has room for a word of bytes: each half holds at most three
+// eighths of the index's slots, so the index stays at most three quarters full.
+bool shapedRoom(size_t bytes)
+{
+    return shapedUsed[shapedHalf] + bytes <= SHAPED_HALF && shapedCount[shapedHalf] < SHAPED_SLOTS * 3 / 8;
+}
+
+void shapedAdd(uint32_t offset)
+{
+    const ShapedHeader *h = reinterpret_cast<const ShapedHeader *>(shapedWords + offset);
+    size_t i = h->hash & (SHAPED_SLOTS - 1);
+    while (shapedIndex[i]) i = (i + 1) & (SHAPED_SLOTS - 1);
+    shapedIndex[i] = offset + 1;
+}
+
+// Empty the half not being filled and fill it from now on, keeping the other's words.
+void shapedSwitch()
+{
+    int keep = shapedHalf;
+    shapedHalf ^= 1;
+    shapedUsed[shapedHalf] = shapedCount[shapedHalf] = 0;
+    memset(shapedIndex, 0, SHAPED_SLOTS * sizeof(uint32_t));
+    size_t base = keep * SHAPED_HALF;
+    for (size_t at = 0; at < shapedUsed[keep];) {
+        const ShapedHeader *h = reinterpret_cast<const ShapedHeader *>(shapedWords + base + at);
+        shapedAdd(base + at);
+        at += shapedRecordBytes(h->keyBytes, h->count);
+    }
+    shapedStats.evicted();
+}
+
+bool releaseShapedWords()
+{
+    if (!shapedBlock) return false;
     shapedStats.dropped();
-    std::list<ShapedMap::iterator>().swap(shapedUsed);
-    ShapedMap().swap(shapedWords);
-    shapedBytes = 0;
+    free(shapedBlock);
+    shapedBlock = shapedWords = nullptr;
+    shapedIndex = nullptr;
+    shapedHalf = 0;
+    shapedUsed[0] = shapedUsed[1] = shapedCount[0] = shapedCount[1] = 0;
     shapedStats.holds(0, 0);
     return true;
 }
 } // namespace
+
+void OutlineFont::releaseShaped()
+{
+    releaseShapedWords();
+}
 
 bool OutlineFont::shape(const std::vector<int> &text, int contextFrom, int contextTo, int from, int to, uint32_t script,
                         bool rightToLeft, const char *language, std::vector<Shaped> &glyphs)
@@ -722,7 +793,7 @@ bool OutlineFont::shape(const std::vector<int> &text, int contextFrom, int conte
     if (!font) return false;
     static bool registered = false;
     if (!registered) {
-        Memory::onShortage(releaseShaped);
+        Memory::onShortage(releaseShapedWords);
         registered = true;
     }
     std::string key;
@@ -733,12 +804,28 @@ bool OutlineFont::shape(const std::vector<int> &text, int contextFrom, int conte
     key.append(language ? language : "");
     key.push_back('\0');
     key.append(reinterpret_cast<const char *>(text.data() + contextFrom), (contextTo - contextFrom) * sizeof(int));
-    auto found = shapedWords.find(key);
-    if (found != shapedWords.end()) {
-        shapedStats.hit();
-        shapedUsed.splice(shapedUsed.begin(), shapedUsed, found->second.used);
-        glyphs = found->second.glyphs;
-        return true;
+    uint32_t hash = shapedHash(key);
+    if (shapedIndex) {
+        for (size_t i = hash & (SHAPED_SLOTS - 1); shapedIndex[i]; i = (i + 1) & (SHAPED_SLOTS - 1)) {
+            const uint8_t *at = shapedWords + shapedIndex[i] - 1;
+            const ShapedHeader *h = reinterpret_cast<const ShapedHeader *>(at);
+            const uint8_t *keyAt = at + sizeof(ShapedHeader);
+            if (h->hash != hash || h->keyBytes != key.size() || memcmp(keyAt, key.data(), key.size()) != 0) continue;
+            shapedStats.hit();
+            const Shaped *kept = reinterpret_cast<const Shaped *>(keyAt + ((h->keyBytes + 3) & ~3u));
+            glyphs.assign(kept, kept + h->count);
+            // A word found in the half to be emptied next is copied into the half being
+            // filled, so the words in use stay as the halves turn over.
+            size_t offset = shapedIndex[i] - 1, bytes = shapedRecordBytes(h->keyBytes, h->count);
+            if (offset / SHAPED_HALF != (size_t)shapedHalf && shapedRoom(bytes)) {
+                size_t moved = shapedHalf * SHAPED_HALF + shapedUsed[shapedHalf];
+                memcpy(shapedWords + moved, at, bytes);
+                shapedIndex[i] = moved + 1;
+                shapedUsed[shapedHalf] += bytes;
+                shapedCount[shapedHalf]++;
+            }
+            return true;
+        }
     }
     shapedStats.miss();
     // One buffer serves every run, as only the main task lays out text.
@@ -759,23 +846,27 @@ bool OutlineFont::shape(const std::vector<int> &text, int contextFrom, int conte
     for (unsigned i = 0; i < count; i++)
         glyphs.push_back({info[i].codepoint, info[i].cluster, position[i].x_advance, position[i].x_offset,
                           position[i].y_offset});
-    // Kept: the key and the glyphs, with their nodes' overhead.
-    size_t bytes = key.size() + count * sizeof(Shaped) + 80;
-    if (bytes <= SHAPED_BUDGET / 16) {
-        Memory::Busy busy;
-        while (shapedBytes + bytes > SHAPED_BUDGET && !shapedUsed.empty()) {
-            auto oldest = shapedUsed.back();
-            shapedBytes -= oldest->second.bytes;
-            shapedUsed.pop_back();
-            shapedWords.erase(oldest);
-            shapedStats.evicted();
-        }
-        auto made = shapedWords.emplace(std::move(key), ShapedWord{glyphs, {}, bytes}).first;
-        shapedUsed.push_front(made);
-        made->second.used = shapedUsed.begin();
-        shapedBytes += bytes;
-        shapedStats.holds(shapedBytes, shapedUsed.size());
+    // Kept, unless a word so long it would crowd out others, or there is no room for the block.
+    size_t bytes = shapedRecordBytes(key.size(), count);
+    if (bytes > SHAPED_HALF / 16) return true;
+    if (!shapedBlock) {
+        shapedBlock = static_cast<uint8_t *>(malloc(SHAPED_BUDGET));
+        if (!shapedBlock) return true;
+        shapedIndex = reinterpret_cast<uint32_t *>(shapedBlock);
+        shapedWords = shapedBlock + SHAPED_SLOTS * sizeof(uint32_t);
+        memset(shapedIndex, 0, SHAPED_SLOTS * sizeof(uint32_t));
     }
+    if (!shapedRoom(bytes)) shapedSwitch();
+    size_t offset = shapedHalf * SHAPED_HALF + shapedUsed[shapedHalf];
+    uint8_t *at = shapedWords + offset;
+    ShapedHeader header{hash, (uint32_t)key.size(), count};
+    memcpy(at, &header, sizeof header);
+    memcpy(at + sizeof header, key.data(), key.size());
+    memcpy(at + sizeof header + ((key.size() + 3) & ~3u), glyphs.data(), count * sizeof(Shaped));
+    shapedAdd(offset);
+    shapedUsed[shapedHalf] += bytes;
+    shapedCount[shapedHalf]++;
+    shapedStats.holds(shapedUsed[0] + shapedUsed[1], shapedCount[0] + shapedCount[1]);
     return true;
 }
 

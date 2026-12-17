@@ -28,6 +28,8 @@
 #include <unordered_map>
 #include <vector>
 
+#include "fixedCache.h"
+
 struct FT_FaceRec_;
 struct FT_SizeRec_;
 struct hb_font_t;
@@ -122,6 +124,9 @@ public:
     // within a budget, and reused.
     bool shape(const std::vector<int> &text, int contextFrom, int contextTo, int from, int to, uint32_t script,
                bool rightToLeft, const char *language, std::vector<Shaped> &glyphs);
+    // Forget every shaped word kept, freeing their block: when the book changes, as the
+    // words are of its faces.
+    static void releaseShaped();
     // This returns a code point's advance in pixels, as glyph() would give it, but for an
     // outline font without loading the glyph: laying out text needs only advances.
     int advance(int codepoint);
@@ -183,7 +188,16 @@ private:
     int hbPixels = 0;
     uint32_t hbSerial = 0;         // a number no other HarfBuzz font made has had, for the shaped-word cache
     std::unordered_map<int, Glyph> cache;
-    std::unordered_map<int, int16_t> advances;   // of code points not yet rendered
-    std::unordered_map<int, uint32_t> indexes;   // glyph indexes, 0 where the font has none
+    // Each code point's glyph index (0 where the font has none) and, for code points not yet
+    // rendered, its advance, kept in a fixed table while the face is open. The table is
+    // allocated as the face opens, beside its other allocations: made at its first lookup,
+    // a face kept open (the interface's, the book font) left it wherever the heap had room.
+    struct CodeInfo {
+        uint32_t index;
+        int16_t advance;
+        uint8_t known; // INDEX_KNOWN, ADVANCE_KNOWN
+    };
+    static const uint8_t INDEX_KNOWN = 1, ADVANCE_KNOWN = 2;
+    FixedCache<CodeInfo, 9> codes;
     uint32_t glyphIndex(int codepoint);
 };

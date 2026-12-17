@@ -68,12 +68,10 @@ void TextSetter::chooseFace(TextCharacter &c, const TextContext &context) const
     uint64_t key = (uint64_t)index | (uint64_t)((c.style.family + 8) & 0x3FF) << 21 |
                    (uint64_t)((context.namedFamily + 8) & 0x3FF) << 31 | (uint64_t)((context.orthography + 1) & 0xFF) << 41 |
                    (uint64_t)(context.fontClass & 7) << 49;
-    auto known = fonts.faceChoices.find(key);
-    if (known != fonts.faceChoices.end()) {
-        if (known->second != c.style.family) c.style.family = known->second;
+    if (const int *known = fonts.faceChoices.find(key)) {
+        if (*known != c.style.family) c.style.family = *known;
         return;
     }
-    if (fonts.faceChoices.size() >= FontHandler::CHARACTER_FAMILIES) fonts.faceChoices.clear();
     int chosen = c.style.family;
     FontHandler::TextStyle candidate = c.style;
     auto has = [&](int family) {
@@ -93,7 +91,7 @@ void TextSetter::chooseFace(TextCharacter &c, const TextContext &context) const
         else if (has(FontHandler::ICON_FAMILY)) chosen = FontHandler::ICON_FAMILY;
         else if ((family = fonts.characterFamily(index, context.fontClass)) >= 0) chosen = family;
     }
-    fonts.faceChoices.emplace(key, chosen);
+    fonts.faceChoices.put(key, chosen);
     c.style.family = chosen;
 }
 

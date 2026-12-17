@@ -815,7 +815,7 @@ int FontHandler::scriptFamily(const std::vector<int> &text, int from, int to, in
     for (int i = from; i < to && bit < 0; i++) bit = scriptRangeBit(text[i]);
     if (bit < 0) return -1;
     for (int i = from; i < to; i++)
-        if (uncoverable.count(text[i])) return -1;
+        if (uncoverable.find(text[i])) return -1;
     auto covers = [&](int family) {
         for (int i = from; i < to; i++)
             if (!blank(text[i]) && !familyHas(family, text[i])) return false;
@@ -849,12 +849,12 @@ int FontHandler::scriptFamily(const std::vector<int> &text, int from, int to, in
     // but the code points no family of the range has are, so a word holding one is not
     // searched for again.
     for (int i = from; i < to; i++) {
-        if (blank(text[i]) || uncoverable.count(text[i])) continue;
+        if (blank(text[i]) || uncoverable.find(text[i])) continue;
         bool any = false;
         for (int f = 0; f < (int)families.size() && !any; f++)
             any = inRange(families[f]) && familyHas(f, text[i]);
         if (!any) {
-            uncoverable.insert(text[i]);
+            uncoverable.put(text[i], true);
             ESP_LOGI(TAG, "No font has U+%04X", text[i]);
         }
     }
@@ -924,12 +924,10 @@ static int characterRangeBit(int c)
 int FontHandler::characterFamily(int c, int fontClass)
 {
     int bit = characterRangeBit(c);
-    if (bit < 0 || uncoverable.count(c)) return -1;
-    // Kept for the character and class, in a table of bounded size: emptied when full.
-    uint64_t key = (uint64_t)c << 3 | fontClass;
-    auto known = characterFamilies.find(key);
-    if (known != characterFamilies.end()) return known->second;
-    if (characterFamilies.size() >= CHARACTER_FAMILIES) characterFamilies.clear();
+    if (bit < 0 || uncoverable.find(c)) return -1;
+    // Kept for the character and class, in a fixed table.
+    uint64_t key = (uint64_t)c << 3 | (fontClass & 7);
+    if (const int *known = characterFamilies.find(key)) return *known;
     // The families of the block in a fixed order: text faces of the class, then any text
     // face, then any, styles for some text alone (Kufi, Rashi, Nastaliq) last; the first that
     // has the character.
@@ -945,10 +943,10 @@ int FontHandler::characterFamily(int c, int fontClass)
             if (familyHas(i, c)) found = i;
         }
     if (found < 0) {
-        uncoverable.insert(c);
+        uncoverable.put(c, true);
         ESP_LOGI(TAG, "No font has U+%04X", c);
     }
-    characterFamilies.emplace(key, found);
+    characterFamilies.put(key, found);
     return found;
 }
 
@@ -1121,6 +1119,11 @@ void FontHandler::useBook(const std::string &book)
     mono.scaled.clear();
     embeddedFamilies.clear();
     familyByName.clear();
+    // The choices name the last book's own families by number, which this book reuses.
+    faceChoices.clear();
+    // The last book's shaped words are of faces just closed, never to be asked for again;
+    // left to give way one by one to this book's, they held the middle of the heap apart.
+    OutlineFont::releaseShaped();
     BookFontCache::closeFiles();
     currentBook = book;
 }
@@ -1306,7 +1309,15 @@ bool FontHandler::checkCharExist(int index, bool bold, bool italic)
 }
 
 
+void FontHandler::reserveCaches()
+{
+    characterFamilies.reserve();
+    faceChoices.reserve();
+    uncoverable.reserve();
+}
+
 void FontHandler::indexFonts() {
+    reserveCaches();
     forgetTextFace();
     families.clear();
     scriptFamilies.clear();

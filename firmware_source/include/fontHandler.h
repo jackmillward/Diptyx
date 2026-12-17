@@ -187,15 +187,18 @@ public:
     std::unordered_map<int, std::vector<int>> scriptFamilies;
     std::unordered_map<int, int> partialFamilies;
     std::unordered_map<int, std::vector<int>> langFamilies;
-    // characterFamily's choices, by character and class; emptied when it holds this many.
-    static const size_t CHARACTER_FAMILIES = 4096;
-    std::unordered_map<uint64_t, int> characterFamilies;
-    // TextSetter::chooseFace's choices, by character, style family, and context; emptied when
-    // it holds CHARACTER_FAMILIES.
-    std::unordered_map<uint64_t, int> faceChoices;
+    // characterFamily's choices, by character and class. They depend only on the card's
+    // families, so they are kept from book to book.
+    FixedCache<int, 12> characterFamilies;
+    // TextSetter::chooseFace's choices, by character, style family, and context. A book's own
+    // families are numbered anew for each book, so they are forgotten when the book changes.
+    FixedCache<int, 12> faceChoices;
     // Code points no family with their range has, found as a search fails, so text holding
     // one is not searched for again: each search opens the range's faces on the card.
-    std::unordered_set<int> uncoverable;
+    FixedCache<bool, 8> uncoverable;
+    // Allocate the tables kept as long as the firmware runs, at startup, so they lie at the
+    // bottom of the heap rather than wherever it had room when a book first needed them.
+    void reserveCaches();
     // A book's own fonts (@font-face), read from the book font cache while it is read, are
     // families numbered from EMBEDDED_FAMILY, which the font menu does not list.
     static const int EMBEDDED_FAMILY = 10000;
