@@ -304,6 +304,9 @@ public:
         ZipFile *zip;
         Style style;
         int defer = 0;
+        // Held by the book's float-defer rather than for want of room: the floats after it
+        // need not wait behind it.
+        bool byDefer = false;
         // A floated block's box (HtmlParser::layoutBoxFloat): its size, side, and column, and
         // where it was drawn ahead in pixels, a page's framebuffer, when it lands on a page
         // that is drawn.
@@ -321,4 +324,13 @@ public:
     std::vector<PageFloat> pageFloats;
     // Set the page floats waiting, at the top of the page just begun.
     void placePageFloats(bool draw);
+    // Whether a float waits for a later page for want of room: the floats after it in the
+    // book then wait behind it, as no float may be set above one before it (CSS 2.1's fifth
+    // float rule), which across pages keeps them in order.
+    bool earlierWaiting() const
+    {
+        for (const PageFloat &f : pageFloats)
+            if (!f.byDefer) return true;
+        return false;
+    }
 };

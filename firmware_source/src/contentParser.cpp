@@ -1197,10 +1197,16 @@ void ContentParser::placePageFloats(bool draw)
             pageFloats.push_back(pending);
             continue;
         }
+        // Once one waits on for want of room, those after it wait behind it, in order.
+        if (earlierWaiting()) {
+            pageFloats.push_back(pending);
+            continue;
+        }
         if (pending.box) {
             // A floated block drawn ahead: its box taken here, its pixels copied in.
             int x, y;
             if (!placeBox(pending.boxRight, pending.boxWidth, pending.boxHeight, pending.containerLeft, pending.containerRight, x, y)) {
+                pending.byDefer = false;
                 pageFloats.push_back(pending);
                 continue;
             }
@@ -1219,6 +1225,7 @@ void ContentParser::placePageFloats(bool draw)
         // One too tall to share a page with the floats before it waits again.
         if (imageOverflowBuffer == &image) {
             imageOverflowBuffer = nullptr;
+            pending.byDefer = false;
             pageFloats.push_back(pending);
         }
     }
@@ -1323,6 +1330,7 @@ void ContentParser::parseBlockFloat(Image &image, Style &style, bool draw, const
         // Waiting with the page floats takes it to the next page; it waits the rest out there.
         PageFloat later{image.path(), image.base(), image.zip, given, defer - 1};
         later.style.floatDefer = 0;
+        later.byDefer = true;
         pageFloats.push_back(later);
         image.imageWidth = image.imageHeight = 0;
         return;
@@ -1890,6 +1898,12 @@ ContentParser::FloatResult ContentParser::parseFloatText(const std::vector<int> 
 void ContentParser::parseFloatImage(Image &image, Style &style, bool draw)
 {
     Style given = style; // as it came, for a float that waits for the next page
+    if (earlierWaiting()) {
+        // A float before it waits for a later page: it waits behind it.
+        pageFloats.push_back({image.path(), image.base(), image.zip, given});
+        image.imageWidth = image.imageHeight = 0;
+        return;
+    }
     if (!sideFloat(style.floatSide)) {
         parseBlockFloat(image, style, draw, given);
         return;
@@ -1922,7 +1936,10 @@ void ContentParser::parseFloatImage(Image &image, Style &style, bool draw)
     auto outerW = [&] { return boxW() + style.ownLeft + style.ownRight; };
     auto outerH = [&] { return h + style.marginTop + style.marginBottom; };
     bool fits = w > 0 && h > 0 && placeFloat(right, outerW(), outerH(), containerLeft, containerRight, top, x, y);
-    bool empty = currentLine == 0 && line.empty() && floats.empty();
+    // Empty of text and floats, page floats at its top and foot included: on a page holding
+    // only a page float, one that does not fit below it waits for the next page rather than
+    // being set over the page's foot.
+    bool empty = currentLine == 0 && line.empty() && floats.empty() && !topFloats && !footReserved;
     if (!fits && !empty && w > 0 && h > 0) {
         // It goes to the top of the next page, whole, and the text after it goes on filling
         // this one, as CSS pushes a float that does not fit to the next page, where it waits

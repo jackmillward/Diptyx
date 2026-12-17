@@ -1524,10 +1524,11 @@ bool HtmlParser::layoutBoxFloat(const xml::XMLElement &element, const Style &sty
   int x, y;
   bool right = style.floatSide == FLOAT_RIGHT;
   contentParser->wordCount += words;
-  if (!contentParser->placeBox(right, width, height, containerLeft, containerRight, x, y))
+  if (contentParser->earlierWaiting() ||
+      !contentParser->placeBox(right, width, height, containerLeft, containerRight, x, y))
   {
-    // No room left on this page: it waits for the next page's top with the page floats,
-    // while the text goes on filling this one. Its elements may be gone by then, so for a
+    // No room left on this page, or a float before it waits for a later one: it waits for
+    // the next page's top with the page floats, while the text goes on filling this one. Its elements may be gone by then, so for a
     // page that is drawn it is drawn now, ahead, where it will be.
     ContentParser::PageFloat later{"", "", nullptr, style};
     later.box = true;
