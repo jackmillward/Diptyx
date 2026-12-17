@@ -103,6 +103,13 @@ void TextSetter::finish(TextCharacter &c) const
     // Default_Ignorable_Code_Point: joiners, zero-width spaces, directional marks, variation
     // selectors, a stray byte order mark) are never drawn, and take no room.
     if (c.index == 0x00AD || defaultIgnorable(c.index)) c.advance = 0;
+    // Nothing to measure where the room is set: none for those, and a tab's is its advance,
+    // set by what made it. Measuring them asked a font that has no glyph for them, so the
+    // fallback font, opening Unifont from the card for nothing.
+    if (c.advance == 0 || c.index == '\t') {
+        c.width = 0;
+        return;
+    }
     c.width = measure(c);
 }
 
