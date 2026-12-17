@@ -170,8 +170,10 @@ static char showRequest[24];
 // The console's "set NAME=VALUE", for the main loop
 static char setRequest[96];
 static volatile bool setRequested = false;
-// "select NAME": the shown menu's selection moved to the item of that name
-static char selectRequest[96];
+// "select NAME": the shown menu's selection moved to the item of that name, which may be a
+// long title in a script of three bytes a letter (164 bytes for a Kannada encyclopedia's,
+// which 96 cut short mid-letter, so it was not found)
+static char selectRequest[256];
 static volatile bool selectRequested = false;
 static volatile bool showRequested = false;
 // A chapter the host asked to open in the book being read ("chapter N", by its place in
