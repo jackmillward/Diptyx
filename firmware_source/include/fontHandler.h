@@ -138,6 +138,9 @@ public:
     // ranges (OS/2) name its block, in a fixed order (text faces of the class first), that
     // has it. -1 if none.
     int characterFamily(int c, int fontClass);
+    // This sets style's family to the card's scalable family that has a character its face
+    // lacks, and returns whether there is one (the search before the fallback fonts).
+    bool searchedStyle(int index, TextStyle &style);
     // A family for text in a language (Orthography) that the style's face cannot set: one
     // with all the language's letters and the run's, chosen once for the language and class
     // in a fixed order (the language's own style, as Nastaliq is Urdu's, then text faces of

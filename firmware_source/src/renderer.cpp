@@ -690,6 +690,9 @@ int Renderer::drawTextCharacter(int x, int baseline, int index, const FontHandle
     if (index == 0x2003) return style.pixels > 0 ? style.pixels : fontHandler.currentFont.pixels; // an em space
     if (!fontHandler.hasTextGlyph(index, style))
     {
+        // In the card's scalable family that has it, as it was measured (FontHandler::textWidth).
+        FontHandler::TextStyle found = style;
+        if (fontHandler.searchedStyle(index, found)) return drawTextCharacter(x, baseline, index, found, color);
         // Unifont's 16-pixel cell has its baseline 2 rows above its bottom.
         int scale = fontHandler.fallbackScale(style.pixels);
         const OutlineFont::Glyph &glyph = fontHandler.fallbackGlyph(index);

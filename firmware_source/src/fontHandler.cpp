@@ -1166,8 +1166,32 @@ int FontHandler::textWidth(int index, const TextStyle &style)
     bool realBold, realItalic;
     int drawScale;
     OutlineFont &face = textFace(style, realBold, realItalic, drawScale);
-    if (!face.hasGlyph(index)) return (fallbackWidth(index) + style.bold) * fallbackScale(style.pixels);
+    if (!face.hasGlyph(index)) {
+        TextStyle found = style;
+        if (searchedStyle(index, found)) return textWidth(index, found);
+        return (fallbackWidth(index) + style.bold) * fallbackScale(style.pixels);
+    }
     return (face.advance(index) + (style.bold && !realBold)) * drawScale;
+}
+
+// A character the style's face lacks is looked for in the card's scalable families
+// (characterFamily) before Unifont, by everything that measures or draws text, so a glyph
+// is found in one order however the text is set: the style's face, the card's scalable
+// families, then the fallback fonts. The text setter chooses faces this way too
+// (TextSetter::chooseFace), and also by the text's language and the book's own fonts; what
+// it has not chosen for (a table's columns measured ahead, a tab, a character measured
+// before its word is shaped) found Unifont first, and opened it from the card. Controls,
+// which no font draws, are not looked for.
+bool FontHandler::searchedStyle(int index, TextStyle &style)
+{
+    if (uniFontEnabled || style.family == ICON_FAMILY || index < 0x20 || (index >= 0x7F && index < 0xA0)) return false;
+    int fontClass = OutlineFont::SANS_SERIF;
+    if (style.family == MONO_FAMILY) fontClass = OutlineFont::MONOSPACE;
+    else if (const fontFamily *fam = familyAt(style.family == BOOK_FAMILY ? bookFamily : style.family)) fontClass = fam->fontClass;
+    int family = characterFamily(index, fontClass);
+    if (family < 0 || family == style.family) return false;
+    style.family = family;
+    return true;
 }
 
 void FontHandler::textMetrics(const TextStyle &style, int &ascender, int &descender, int &lineHeight)
