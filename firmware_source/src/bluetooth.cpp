@@ -34,6 +34,7 @@
 #include "esp_heap_caps.h"
 #include "esp_log.h"
 #include "esp_random.h"
+#include "esp_timer.h"
 #include "nvs.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
@@ -409,8 +410,109 @@ void Bluetooth::maintain()
 // Whether each notification is logged as it came (the console's "bt raw on").
 static bool logRaw = false;
 
+// A remote that reports itself as a touch screen (a tip switch and X and Y, as page-turn
+// remotes made for phones do: their arrows are swipes, their center a tap) is followed a
+// touch at a time, from the tip going down to its coming up, and each touch handed on as a
+// gesture: a swipe once it has moved SWIPE_UNITS of its coordinates (about a fifth of a
+// remote's; one seen gives 0 to 1000), along the way it moved most, else a tap. A tap is
+// handed on TAP_WAIT_US after it ends, unless another tap comes first (a double tap, which
+// stands for nothing), and a tap within TAP_AFTER_KEY_US of a consumer key, or followed by
+// one before it is handed on, is part of that key's button: such remotes send a key and a
+// tap together for some buttons (a camera button's Volume Up and a tap).
+static const int SWIPE_UNITS = 200;
+static const int64_t TAP_WAIT_US = 250000, TAP_AFTER_KEY_US = 300000;
+static struct {
+    bool touching = false, swiped = false;
+    int x0 = 0, y0 = 0, x = 0, y = 0;
+} touch;
+static int64_t lastConsumerKeyAt = 0;
+static esp_timer_handle_t tapTimer = nullptr;
+static std::atomic<bool> tapPending{false};
+
+static void gesture(uint16_t which)
+{
+    ESP_LOGI(TAG, "gesture %u", (unsigned)which);
+    lastKeyAt = esp_timer_get_time();
+    if (!eventHandler) return;
+    eventHandler(Bluetooth::KeyEvent{Bluetooth::GESTURE_PAGE, which, 0, true});
+    eventHandler(Bluetooth::KeyEvent{Bluetooth::GESTURE_PAGE, which, 0, false});
+}
+
+static void cancelTap()
+{
+    if (tapPending.exchange(false) && tapTimer) esp_timer_stop(tapTimer);
+}
+
+// Where a field holds usage, listed or in its range: its index among the field's values, or -1.
+static int fieldIndex(const Field &f, uint16_t usage)
+{
+    for (size_t n = 0; n < f.usages.size(); n++)
+        if (f.usages[n] == usage) return n;
+    if (f.usages.empty() && usage >= f.usageMin && usage <= f.usageMax) return usage - f.usageMin;
+    return -1;
+}
+
+// A report of a touch, followed as above; false for any other report.
+static bool touchReport(Peer &p, uint8_t id, const uint8_t *data, size_t length)
+{
+    const Field *tip = nullptr, *fx = nullptr, *fy = nullptr;
+    int tipAt = 0;
+    for (const Field &f : p.fields) {
+        if (f.reportId != id) continue;
+        int n;
+        if (f.page == 0x0D && f.size == 1 && (n = fieldIndex(f, 0x42)) >= 0 && n < f.count) { tip = &f; tipAt = n; }
+        else if (f.page == 0x01 && fieldIndex(f, 0x30) == 0) fx = &f;
+        else if (f.page == 0x01 && fieldIndex(f, 0x31) == 0) fy = &f;
+    }
+    if (!tip || !fx || !fy) return false;
+    bool down = bits(data, length, tip->offset + tipAt, 1);
+    int x = bits(data, length, fx->offset, fx->size), y = bits(data, length, fy->offset, fy->size);
+    if (down) {
+        if (!touch.touching) {
+            // The link is sped up as the touch begins, so the rest of it comes at once.
+            if (linkSlow) setLinkPace(false);
+            touch.touching = true;
+            touch.swiped = false;
+            touch.x0 = x;
+            touch.y0 = y;
+        }
+        touch.x = x;
+        touch.y = y;
+        // A swipe is handed on as soon as it has gone far enough, not when it ends: a
+        // remote's swipe takes a quarter of a second or more.
+        int dx = touch.x - touch.x0, dy = touch.y - touch.y0;
+        if (!touch.swiped && std::max(abs(dx), abs(dy)) >= SWIPE_UNITS) {
+            touch.swiped = true;
+            cancelTap();
+            if (abs(dx) >= abs(dy)) gesture(dx < 0 ? Bluetooth::SWIPE_LEFT : Bluetooth::SWIPE_RIGHT);
+            else gesture(dy < 0 ? Bluetooth::SWIPE_UP : Bluetooth::SWIPE_DOWN);
+        }
+        return true;
+    }
+    if (!touch.touching) return true;
+    touch.touching = false;
+    if (touch.swiped) return true;
+    if (esp_timer_get_time() - lastConsumerKeyAt < TAP_AFTER_KEY_US) return true;
+    if (tapPending) {
+        cancelTap();  // a double tap
+        return true;
+    }
+    if (!tapTimer) {
+        esp_timer_create_args_t args = {};
+        args.callback = [](void *) {
+            if (tapPending.exchange(false)) gesture(Bluetooth::TAP);
+        };
+        args.name = "btTap";
+        if (esp_timer_create(&args, &tapTimer) != ESP_OK) return true;
+    }
+    tapPending = true;
+    esp_timer_start_once(tapTimer, TAP_WAIT_US);
+    return true;
+}
+
 static void inputReport(Peer &p, uint8_t id, const uint8_t *data, size_t length)
 {
+    if (touchReport(p, id, data, length)) return;
     Held now;
     now.id = id;
     auto hold = [&now](uint16_t page, uint16_t usage) {
@@ -470,6 +572,10 @@ static void inputReport(Peer &p, uint8_t id, const uint8_t *data, size_t length)
         if (std::find(previous.usages, previous.usages + previous.count, u) != previous.usages + previous.count) continue;
         lastKeyAt = esp_timer_get_time();
         if (linkSlow) setLinkPace(false);
+        if ((u >> 16) == 0x0C) {
+            lastConsumerKeyAt = lastKeyAt;
+            cancelTap();
+        }
         if (!modifier(u)) ESP_LOGI(TAG, "key down %02x:%04x, report %u, modifiers %02x", (unsigned)(u >> 16), (unsigned)(u & 0xFFFF),
                                    (unsigned)id, (unsigned)modifiers);
         Bluetooth::KeyEvent event = {(uint16_t)(u >> 16), (uint16_t)u, modifiers, true};

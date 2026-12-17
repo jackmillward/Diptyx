@@ -67,6 +67,12 @@ bool Bluetooth::keyFor(const KeyEvent &event, Key &key)
         {0x070028, Key::Middle}, {0x070058, Key::Middle}, {0x070029, Key::Back}, {0x070035, Key::Back}, {0x0C0223, Key::Back}, {0x0C0224, Key::Back},
         {0x07004B, Key::PageUp}, {0x07004E, Key::PageDown}, {0x07002A, Key::PageLeft}, {0x07002C, Key::PageRight},
         {0x0C00E9, Key::PageLeft}, {0x0C00EA, Key::PageRight}, {0x0C00B6, Key::PageLeft}, {0x0C00B5, Key::PageRight},
+        // A touch-screen remote's gestures, as a finger on a phone turns pages: a swipe to
+        // the left brings the next page, to the right the last, a swipe down moves up (the
+        // list follows the finger), and a tap is Center.
+        {(uint32_t)GESTURE_PAGE << 16 | SWIPE_LEFT, Key::PageRight}, {(uint32_t)GESTURE_PAGE << 16 | SWIPE_RIGHT, Key::PageLeft},
+        {(uint32_t)GESTURE_PAGE << 16 | SWIPE_UP, Key::Down}, {(uint32_t)GESTURE_PAGE << 16 | SWIPE_DOWN, Key::Up},
+        {(uint32_t)GESTURE_PAGE << 16 | TAP, Key::Middle},
     };
     for (const auto &k : keys)
         if (k.usage == usage) { key = k.key; return true; }
