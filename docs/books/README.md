@@ -1,119 +1,141 @@
-# Books on the Diptyx, before and after
+# Books on the Diptyx
 
-These are pages of books as the Diptyx's two screens showed them, before and after the
-work on fonts and books' styles. **Before** is upstream's firmware 1.2.0, with only the
-fixes for book metadata and the developer tooling needed to capture its screens, which sets
-text in bitmap fonts and reads little of a book's CSS: bold, italic, headings, and
-alignment. **After** is
-release `v1.2.0+keithp5`, which lays books out by their style sheets, with selectors, the
-cascade, and the properties a page of text needs, sets them in their own fonts or in fonts
-of the same kinds, and hyphenates words at the ends of lines by the patterns for the book's
-language (Book settings' "Hyphenation", here "Always"), so justified lines are spaced more
-evenly, and draws text antialiased and pictures dithered in the panels' four levels of gray.
+These are pages of books as release `v1.2.0+keithp6` lays them out: by their style sheets,
+with selectors, the cascade, and the properties a page of text needs; in their own fonts or
+fonts of the same kinds; in any script, shaped and ordered as it is written; hyphenated at
+the ends of lines by the patterns for the book's language; and drawn antialiased, with
+pictures dithered, in the panels' four levels of gray.
 
-Before, the books are set in 1.2.0's default book font, Espy Sans, at 12 pixels (the
-default 11 has no Espy Sans strike), with its other default book settings. After, they are
-set in Bitstream Vera Serif at 9 points, built into the firmware, and line height,
-paragraph spacing, and paragraph indent are "As book", the defaults, so lines,
-paragraphs, and indents are as the book's style sheet sets them, and
-"Use my font for" is "Body", the default, under which body text is in the
-reader's font and the rest is in a font of the kind the book asks for (serif, sans serif,
-or monospace). The books are *Eloquent JavaScript* (Marijn Haverbeke, CC BY-NC 3.0),
-*Moby Dick* from Standard Ebooks, *Alice's Adventures in Wonderland* with Tenniel's cuts
-placed as the first edition (Macmillan, 1866) places them, the 1894 George Allen *Pride and
-Prejudice* illustrated by Hugh Thomson, from Project Gutenberg, and Akutagawa's 羅生門
-(*Rashōmon*), also from Project Gutenberg, set in Noto Sans CJK JP, as Vera Serif has no
-Japanese. Each scene opens a chapter through the firmware's `chapter` command, as the
-firmwares paginate differently. Select a spread to see it at full size.
+The books are set in Bitstream Vera Serif at 9 points, built into the firmware, with Book
+settings' defaults: line height, paragraph spacing, and paragraph indent "As book", so the
+book's style sheet sets them; "Use my font for" "Body", under which body text is in the
+reader's font and the rest in a font of the kind the book asks for (serif, sans serif, or
+monospace); and Hyphenation "Always". Text in a script Vera Serif lacks is set in a font of
+the card's found for that script and the text's language. Each scene opens a chapter through
+the firmware's `chapter` command. Select a spread to see it at full size.
 
-## Code and verse
+## Pages laid out by their style sheets
 
 ### Eloquent JavaScript: a table in code
 
 <table>
-<tr><th>Before</th><th>After</th></tr>
-<tr><td width="50%"><a href="upstream/values.png"><img src="upstream/values.png" alt="Eloquent JavaScript: a table in code, before" width="100%"></a></td><td width="50%"><a href="keithp/values.png"><img src="keithp/values.png" alt="Eloquent JavaScript: a table in code, after" width="100%"></a></td></tr>
+<tr><td width="100%"><a href="keithp/values.png"><img src="keithp/values.png" alt="Eloquent JavaScript: a table in code" width="100%"></a></td></tr>
 </table>
 
-The epigraph is a block quotation, indented 3 em and set at 85%, where before it was
-body text. The chapter heading is bold, at the book's 130%, in serif, the kind of the
-book's Cinzel. Code is set in Vera Sans Mono and keeps its line breaks and spaces, so the
-table of bits lines up in columns; before, its lines ran together into one. The chapter's
-picture is a progressive JPEG, of which JPEGDEC draws only the first scan, at an eighth
-of its size, so before it was a few coarse blocks stretched across the page; stb_image now
-decodes it whole, and it is drawn at the 75% of the column the book's CSS allows, centered.
-Images are resized by a Lanczos filter and dithered, both in linear light, the dithering in
-rows of alternating direction.
+*Eloquent JavaScript* (Marijn Haverbeke, CC BY-NC 3.0). The epigraph is a block
+quotation, indented 3 em and set at 85%. The chapter heading is bold, at the book's 130%,
+in serif, the kind of the book's Cinzel. Code is set in Vera Sans Mono and keeps its line
+breaks and spaces, so the table of bits lines up in columns. The chapter's picture, a
+progressive JPEG, is drawn at the 75% of the column the book's CSS allows, centered,
+resized by a Lanczos filter and dithered, both in linear light.
 
-### Moby Dick: Midnight, Forecastle
-
-<table>
-<tr><th>Before</th><th>After</th></tr>
-<tr><td width="50%"><a href="upstream/forecastle.png"><img src="upstream/forecastle.png" alt="Moby Dick: Midnight, Forecastle, before" width="100%"></a></td><td width="50%"><a href="keithp/forecastle.png"><img src="keithp/forecastle.png" alt="Moby Dick: Midnight, Forecastle, after" width="100%"></a></td></tr>
-</table>
-
-Speakers' names are centered small capitals and stage directions centered italics,
-as the book's classes ask; before, the names were bold body text and the directions plain
-paragraphs. Songs are set like the hymn.
-
-## Structure
-
-### Moby Dick: Etymology
-
-<table>
-<tr><th>Before</th><th>After</th></tr>
-<tr><td width="50%"><a href="upstream/etymology.png"><img src="upstream/etymology.png" alt="Moby Dick: Etymology, before" width="100%"></a></td><td width="50%"><a href="keithp/etymology.png"><img src="keithp/etymology.png" alt="Moby Dick: Etymology, after" width="100%"></a></td></tr>
-</table>
-
-The table of the whale's names lines up in two columns, with the languages in italics.
-Before, each cell was its own paragraph, alternating flush left and right. Citations are
-italic and set flush right, and quotations are indented. Small capitals, from
-`font-variant`, are capitals at four fifths of the size.
-
-## Pictures, pages, and Japanese
+## Pictures and pages
 
 ### Alice: the Cheshire Cat
 
 <table>
-<tr><th>Before</th><th>After</th></tr>
-<tr><td width="50%"><a href="upstream/cheshire.png"><img src="upstream/cheshire.png" alt="Alice: the Cheshire Cat, before" width="100%"></a></td><td width="50%"><a href="keithp/cheshire.png"><img src="keithp/cheshire.png" alt="Alice: the Cheshire Cat, after" width="100%"></a></td></tr>
+<tr><td width="100%"><a href="keithp/cheshire.png"><img src="keithp/cheshire.png" alt="Alice: the Cheshire Cat" width="100%"></a></td></tr>
 </table>
 
-The Cheshire Cat heads a left-hand page, as the first edition places it: the cut floats
-to the top of the page (`float-reference: page`, from CSS Page Floats), and the book's
-`shape-outside` polygon lets the text run in under the branch, beside Alice, half an em
-clear of the drawing (`shape-margin`). The next cut, the Cat vanishing, floats beside its
-paragraph. Tenniel's engravings are dithered to the panels' four levels of gray.
+*Alice's Adventures in Wonderland* with Tenniel's cuts placed as the first edition
+(Macmillan, 1866) places them. The Cheshire Cat heads a page: the cut, too tall for the
+page its passage begins on, floats to the top of the next (`float-reference: page`, from
+CSS Page Floats), and the book's `shape-outside` polygon lets the text run in under the
+branch, beside Alice, half an em clear of the drawing (`shape-margin`).
 
 ### Pride and Prejudice: Chapter I
 
 <table>
-<tr><th>Before</th><th>After</th></tr>
-<tr><td width="50%"><a href="upstream/pride.png"><img src="upstream/pride.png" alt="Pride and Prejudice: Chapter I, before" width="100%"></a></td><td width="50%"><a href="keithp/pride.png"><img src="keithp/pride.png" alt="Pride and Prejudice: Chapter I, after" width="100%"></a></td></tr>
+<tr><td width="100%"><a href="keithp/pride.png"><img src="keithp/pride.png" alt="Pride and Prejudice: Chapter I" width="100%"></a></td></tr>
 </table>
 
-Chapter I begins on a right-hand page, as the 1894 edition prints it (`break-before:
-recto`), facing the end of the List of Illustrations; a book's request for a left- or
-right-hand page is honored, a blank page left before it when needed. Thomson's heading
+The 1894 George Allen *Pride and Prejudice*, illustrated by Hugh Thomson, from Project
+Gutenberg. Chapter I begins on a right-hand page, as the edition prints it (`break-before:
+recto`); a book's request for a left- or right-hand page is honored, a blank page left
+before it when needed, and otherwise a chapter begins on the next page. Thomson's heading
 and the decorated initial float to the left of the opening sentence.
 
-### Rashōmon
+## Scripts and directions
+
+Scripts that are shaped have their letters joined and positioned by HarfBuzz, and text
+that runs right to left is ordered by the Unicode bidirectional algorithm, each character
+in a font of the card's found for its script and the text's language. The books are from
+Project Gutenberg, Wikisource, and Sefaria.
+
+### Japanese: Rashōmon
 
 <table>
-<tr><th>Before</th><th>After</th></tr>
-<tr><td width="50%"><a href="upstream/rashomon.png"><img src="upstream/rashomon.png" alt="Rashōmon, before" width="100%"></a></td><td width="50%"><a href="keithp/rashomon.png"><img src="keithp/rashomon.png" alt="Rashōmon, after" width="100%"></a></td></tr>
+<tr><td width="100%"><a href="keithp/rashomon.png"><img src="keithp/rashomon.png" alt="Japanese: Rashōmon" width="100%"></a></td></tr>
 </table>
 
-Gutenberg's transcription keeps the source's line breaks. A break between two Japanese
-characters is removed rather than set as a space (CSS Text 3's segment break rule), and
-lines break between any two characters except where kinsoku forbids: no closing bracket,
-comma, or full stop begins a line, and no opening bracket ends one. Readings stay in
-parentheses, as the transcription gives them. The face is Gothic (sans serif), as
-horizontal Japanese usually is, chosen in Book settings.
+Akutagawa's 羅生門, set in Noto Sans CJK JP, chosen in Book settings. Gutenberg's
+transcription keeps the source's line breaks; a break between two Japanese characters is
+removed rather than set as a space (CSS Text 3's segment break rule), and lines break
+between any two characters except where kinsoku forbids: no closing bracket, comma, or full
+stop begins a line, and no opening bracket ends one.
+
+### Arabic: Kalīla wa-Dimna
+
+<table>
+<tr><td width="100%"><a href="keithp/arabic.png"><img src="keithp/arabic.png" alt="Arabic: Kalīla wa-Dimna" width="100%"></a></td></tr>
+</table>
+
+Arabic letters join as they are written, each in the form its place in the word asks
+for, in a card face found for Arabic text; lines read right to left, justified to both
+edges, and the chapter's heading is centered.
+
+### Urdu in Nastaliq: Ghalib's ghazals
+
+<table>
+<tr><td width="100%"><a href="keithp/urdu.png"><img src="keithp/urdu.png" alt="Urdu in Nastaliq: Ghalib's ghazals" width="100%"></a></td></tr>
+</table>
+
+Urdu is set in Noto Nastaliq Urdu, chosen for Urdu text by its language: Nastaliq's
+words slope down toward the baseline, each letter's position set by the font. The couplets
+are centered, as the edition sets them, beside the list of the ghazals.
+
+### Hebrew with vowels and cantillation: the Book of Esther
+
+<table>
+<tr><td width="100%"><a href="keithp/hebrew.png"><img src="keithp/hebrew.png" alt="Hebrew with vowels and cantillation: the Book of Esther" width="100%"></a></td></tr>
+</table>
+
+The marks above and below the letters, vowel points and cantillation, are placed by
+the font over the letters they belong to; lines read right to left.
+
+### Hindi: Kāmāyanī
+
+<table>
+<tr><td width="100%"><a href="keithp/hindi.png"><img src="keithp/hindi.png" alt="Hindi: Kāmāyanī" width="100%"></a></td></tr>
+</table>
+
+Devanagari's conjuncts and vowel signs, some written before the consonant they follow
+in speech, are formed and reordered by HarfBuzz, in the poem's first canto, Chintā.
+
+### Thai: Nirat Phu Khao Thong
+
+<table>
+<tr><td width="100%"><a href="keithp/thai.png"><img src="keithp/thai.png" alt="Thai: Nirat Phu Khao Thong" width="100%"></a></td></tr>
+</table>
+
+Sunthorn Phu's poem, its vowels and tone marks stacked above and below their consonants,
+each verse's halves set as Wikisource lays them out. Thai is written without spaces between
+words, so a line too long for the page breaks at the zero-width spaces and clusters the text
+gives, never inside a syllable.
+
+### Mixed directions: Lane's Arabic-English Lexicon
+
+<table>
+<tr><td width="100%"><a href="keithp/lexicon.png"><img src="keithp/lexicon.png" alt="Mixed directions: Lane's Arabic-English Lexicon" width="100%"></a></td></tr>
+</table>
+
+English running left to right with Arabic headwords and quotations running right to
+left in the same lines, each run in its own direction and the line in the order the Unicode
+bidirectional algorithm gives them; each paragraph takes its direction from its block.
 
 ## The book's own fonts
 
-The same pages with "Use my font for" set to "None": everything in the
+The same page with "Use my font for" set to "None": everything in the
 book's own fonts, from the book or from `/sdcard/fonts`, then in fonts of their kinds. A
 book's `@font-face` fonts are read from the book, de-obfuscated when the book obscures
 them (the IDPF and Adobe schemes), and cached on the card, from which FreeType reads
@@ -141,8 +163,7 @@ the fonts page, so body text is in Georgia.
 ## Making these
 
 The firmware takes a few commands on its USB console for testing: `press NAME` presses a
-button, `chapter N` opens a chapter by its place in the book's spine, and a 38400 bps line
-coding change dumps the screens as they were last sent to the panels. Before is upstream's
-1.2.0 with the commit that added them, "tools: Drive and inspect the device over the USB
-console", and the metadata fixes and build pin beneath it; after is release
-`v1.2.0+keithp5`.
+button, `chapter N` opens a chapter by its place in the book's spine, `screen` describes
+what is shown, and a 38400 bps line coding change dumps the screens as they were last sent
+to the panels. `tools/ux-tour books-keithp` and `books-keithp-own-fonts` drive the device
+through these scenes and `tools/ux-doc --books` writes this page.
