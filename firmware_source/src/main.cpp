@@ -689,6 +689,10 @@ void main_task(void *param) {
     Translation::scan();
     Translation::use(Device::savedLanguage());
     notificationHandler->splashDueAt = esp_timer_get_time() + SPLASH_GRACE_US; // while the fonts and library load
+    // Tables kept as long as the firmware runs, made now, so they lie at the bottom of the
+    // heap rather than among the first book's memory, holding it apart once that is freed.
+    StyleSheet::prepareDefaults();
+    srgbTable();
     renderer->fontHandler.indexFonts(); //load the fonts
     memoryCheckpoint("fonts indexed");
     BookFontCache::emptyIfAsked();   // here, rather than in the opening a test then times

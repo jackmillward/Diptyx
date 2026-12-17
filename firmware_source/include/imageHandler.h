@@ -27,6 +27,10 @@ enum class ImageFormat {
     UNKNOWN
 };
 
+// Every linear value's sRGB value (32 KB, made at the first call, kept as long as the
+// firmware runs), or null when it cannot be allocated. Called at startup, so it lies at the
+// heap's bottom rather than wherever the heap had room when the first picture was resized.
+const uint8_t *srgbTable();
 
 class Image {
 

@@ -163,6 +163,11 @@ StyleSheet::StyleSheet()
     *this = defaults;
 }
 
+void StyleSheet::prepareDefaults()
+{
+    StyleSheet sheet;
+}
+
 void StyleSheet::parse(const std::string &css, const std::string &base)
 {
     parse(css, ORIGIN_BOOK, base);

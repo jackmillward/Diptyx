@@ -296,6 +296,8 @@ static void start()
     device.sd = new SDCard();
     Translation::scan();
     Translation::use(Device::savedLanguage());
+    StyleSheet::prepareDefaults();  // as app_main makes them, before the fonts
+    srgbTable();
     renderer->fontHandler.indexFonts();
     BookFontCache::emptyIfAsked();
     MenuHandler *menus = new MenuHandler(renderer);

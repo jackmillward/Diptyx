@@ -160,7 +160,7 @@ uint8_t searchSRGB(int linear)
 
 // Every linear value's sRGB value, 32 KB in PSRAM, made once: the search took eight steps
 // for each pixel a resize wrote. Null if it cannot be allocated, when each is searched.
-const uint8_t *srgbTable()
+const uint8_t *srgbValues()
 {
     static uint8_t *table;
     static bool tried;
@@ -185,7 +185,7 @@ uint8_t toSRGB(int linear)
 {
     if (linear <= 0) return 0;
     if (linear >= LINEAR_MAX) return 255;
-    const uint8_t *table = srgbTable();
+    const uint8_t *table = srgbValues();
     return table ? table[linear] : searchSRGB(linear);
 }
 
@@ -232,6 +232,11 @@ private:
 };
 
 } // namespace
+
+const uint8_t *srgbTable()
+{
+    return srgbValues();
+}
 
 // Resizes a gray picture as its rows arrive, in order, into target, targetW by targetH bytes
 // of sRGB gray, without holding the source: each row is filtered to the target's width, then
