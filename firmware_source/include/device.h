@@ -335,6 +335,11 @@ public:
             if (buttonLatchedStates[i]) return true;
         return false;
     }
+    // Set by the console task when it hands the main loop a request ("screen", "open PATH",
+    // "set", and the like), and cleared as the main loop serves them: work done between
+    // presses gives way to it as to a press. A chapter counted in the background once held
+    // "screen" unanswered for its whole 59 s on the device.
+    volatile bool consoleAsked = false;
     bool buttonDown[7] = {false};     // each button's level as the input task last took it
     int64_t buttonEdgeAt[7] = {0};    // when it last changed, to ignore contact bounce
 

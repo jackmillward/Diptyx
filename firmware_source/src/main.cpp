@@ -1067,6 +1067,8 @@ void main_task(void *param) {
             else if(!anyButtonDown && !device.inputPending() && !renderer->epd.updating()) listLibraryStep();
         }
 
+        // The console's requests are served below, so work given way to them may go on.
+        device.consoleAsked = false;
         if(debugDumpRequested)
         {
             debugDumpRequested = false;
@@ -2162,11 +2164,13 @@ static void cdcReceivedBody(int itf, cdcacm_event_t *event)
             {
                 strlcpy(openRequest, line + 5, sizeof openRequest);
                 openRequested = true;
+                Device::getInstance().consoleAsked = true;
                 continue;
             }
             if(strcmp(line, "library") == 0)
             {
                 libraryRequested = true;
+                Device::getInstance().consoleAsked = true;
                 continue;
             }
             if(strncmp(line, "chapter ", 8) == 0)
@@ -2183,7 +2187,10 @@ static void cdcReceivedBody(int itf, cdcacm_event_t *event)
             }
             if(strcmp(line, "screen") == 0)
             {
-                if(mainLoopRunning) screenRequested = true;
+                if(mainLoopRunning) {
+                    screenRequested = true;
+                    Device::getInstance().consoleAsked = true;
+                }
                 else xTaskCreate(printEarlyScreen, "printScreen", 3072, NULL, 5, NULL);
                 continue;
             }
@@ -2334,6 +2341,7 @@ static void cdcReceivedBody(int itf, cdcacm_event_t *event)
             {
                 strlcpy(forgetRequest, line + 13, sizeof forgetRequest);
                 forgetRequested = true;
+                Device::getInstance().consoleAsked = true;
                 continue;
             }
             if(strcmp(line, "refresh library") == 0)
@@ -2397,7 +2405,7 @@ static void cdcReceivedBody(int itf, cdcacm_event_t *event)
                 grayTestRequested = true;
                 continue;
             }
-            if(strcmp(line, "reopen") == 0) { reopenRequested = true; continue; }
+            if(strcmp(line, "reopen") == 0) { reopenRequested = true; Device::getInstance().consoleAsked = true; continue; }
             // "stripetest": the stripes and checks, white and black on the left page, the
             // grays on the right, with a full update.
             if(strcmp(line, "stripetest") == 0) { stripeTestRequested = true; continue; }
@@ -2431,6 +2439,7 @@ static void cdcReceivedBody(int itf, cdcacm_event_t *event)
             {
                 strlcpy(selectRequest, line + 7, sizeof selectRequest);
                 selectRequested = true;
+                Device::getInstance().consoleAsked = true;
                 continue;
             }
             if(strncmp(line, "card ", 5) == 0)
@@ -2508,12 +2517,14 @@ static void cdcReceivedBody(int itf, cdcacm_event_t *event)
             {
                 strlcpy(setRequest, line + 4, sizeof setRequest);
                 setRequested = true;
+                Device::getInstance().consoleAsked = true;
                 continue;
             }
             if(strncmp(line, "show ", 5) == 0)
             {
                 strlcpy(showRequest, line + 5, sizeof showRequest);
                 showRequested = true;
+                Device::getInstance().consoleAsked = true;
                 continue;
             }
             if(strncmp(line, "press ", 6) != 0) continue;

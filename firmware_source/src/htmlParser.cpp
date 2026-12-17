@@ -158,7 +158,8 @@ HtmlParser::~HtmlParser()
 // Whether the walk stops for a press waiting, which a spread laid out ahead gives way to.
 bool HtmlParser::givingWay()
 {
-  if (abandonOnInput && Device::getInstance().inputPending()) {
+  Device &device = Device::getInstance();
+  if (abandonOnInput && (device.inputPending() || device.consoleAsked)) {
     abandoned = doneParsing = true;
     return true;
   }
