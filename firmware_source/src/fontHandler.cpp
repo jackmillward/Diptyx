@@ -509,9 +509,10 @@ const OutlineFont::Glyph &FontHandler::fallbackGlyph(int index)
     if (fallbacks.empty()) openEmbeddedFallbacks();
     for (auto &fallback : fallbacks)
         if (fallback->hasGlyph(index)) return fallback->glyph(index);
-    if (!cardFallbacks.empty())
+    if (!cardFallbacksOpen && !cardFallbacks.empty())
     {
         // Unifont is read from the card as needed; the files are too large to keep in memory.
+        cardFallbacksOpen = true;
         for (const auto &path : cardFallbacks)
         {
             auto fallback = std::make_unique<OutlineFont>();
@@ -521,7 +522,6 @@ const OutlineFont::Glyph &FontHandler::fallbackGlyph(int index)
                 ESP_LOGI(TAG, "Fallback font: %s", path.c_str());
             }
         }
-        cardFallbacks.clear();
         for (auto &fallback : fallbacks)
             if (fallback->hasGlyph(index)) return fallback->glyph(index);
     }
@@ -762,6 +762,15 @@ bool FontHandler::familyHas(int family, int codepoint)
         if (!fam || fam->stylePaths[0].empty() || !openFontPath(probe, fam->stylePaths[0])) probe.close();
     }
     return probe.isOpen() && probe.isScalable() && probe.hasGlyph(codepoint);
+}
+
+// The card's fallback fonts close with the book that opened them, as its other faces do, and
+// open again when a later book needs them: few do, and their tables and caches, opened in the
+// middle of a book, stayed wherever free memory was then until the device restarted.
+void FontHandler::closeCardFallbacks()
+{
+    fallbacks.erase(fallbacks.begin(), fallbacks.end() - embeddedFallbacks);
+    cardFallbacksOpen = false;
 }
 
 void FontHandler::forgetProbe()
@@ -1082,6 +1091,7 @@ void FontHandler::useBook(const std::string &book)
     if (book == currentBook) return;
     familyFaces.clear();
     forgetProbe();
+    closeCardFallbacks();
     scaledFaces.clear();
     mono.scaled.clear();
     embeddedFamilies.clear();
@@ -1274,7 +1284,7 @@ void FontHandler::indexFonts() {
     familyByName.clear();
     // Indexing again, after fonts arrive while the device runs, replaces the card's fallbacks,
     // which come before the built-in ones in the chain.
-    fallbacks.erase(fallbacks.begin(), fallbacks.end() - embeddedFallbacks);
+    closeCardFallbacks();
     cardFallbacks.clear();
 
     fontFamily uniFont;

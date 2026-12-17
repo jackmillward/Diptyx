@@ -335,6 +335,8 @@ private:
     // The card's Unifont files, opened only when a character is in no font opened yet: they
     // took 0.3 s of every start, for characters few books have.
     std::vector<std::string> cardFallbacks;
+    bool cardFallbacksOpen = false;       // cardFallbacks are in fallbacks, before the built-in ones
+    void closeCardFallbacks();
 };
 
 
