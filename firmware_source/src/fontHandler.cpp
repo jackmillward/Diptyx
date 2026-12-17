@@ -652,12 +652,26 @@ OutlineFont &FontHandler::chooseTextFace(const TextStyle &text, bool &realBold, 
     if (!base) faces = nullptr;
     if (!base) base = &outlineFace(text.bold, text.italic, realBold, realItalic);
     drawScale = 1;
+    // Before any font is open, text is set in the interface's own built-in Vera Sans: the
+    // splash drawn while the card's fonts are indexed at startup asks for interface text
+    // before the families are listed, and found only the book's face, not yet loaded, which
+    // measured every line as nothing (the notices' white band too small for their text).
+    if (!base->isOpen()) {
+        int size = text.pixels > 0 ? text.pixels : currentFont.pixels;
+        if (OutlineFont *ui = size > 0 ? uiFont(uiFonts[text.bold ? 1 : 0], size) : nullptr) {
+            realBold = text.bold;
+            realItalic = false;
+            return *ui;
+        }
+    }
     int pixels = text.pixels > 0 ? text.pixels : currentFont.pixels;
     if (pixels == currentFont.pixels) return *base;
     OutlineFont *sized = sizedFace(*base, faces ? faces->scaled : scaledFaces, realBold + 2 * realItalic, pixels);
     if (sized) return *sized;
-    // A bitmap font without a strike near the size draws larger text scaled up.
-    drawScale = std::max(1, (pixels + currentFont.pixels / 2) / currentFont.pixels);
+    // A bitmap font without a strike near the size draws larger text scaled up. Before a book
+    // font is loaded there is no size to scale from: the splash drawn while the card's fonts
+    // are indexed at startup asks for interface text before the families are listed.
+    if (currentFont.pixels > 0) drawScale = std::max(1, (pixels + currentFont.pixels / 2) / currentFont.pixels);
     return *base;
 }
 
@@ -825,7 +839,7 @@ int FontHandler::findFamily(const std::string &name)
 
 int FontHandler::fallbackScale(int pixels) const
 {
-    if (pixels <= 0 || pixels <= currentFont.pixels) return 1;
+    if (pixels <= 0 || currentFont.pixels <= 0 || pixels <= currentFont.pixels) return 1;
     return std::max(1, (pixels + currentFont.pixels / 2) / currentFont.pixels);
 }
 
