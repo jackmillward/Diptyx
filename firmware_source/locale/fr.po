@@ -9,7 +9,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Diptyx v1.2.0+keithp5-13-gc5974f77\n"
 "Report-Msgid-Bugs-To: https://github.com/keith-packard/Diptyx/issues\n"
-"POT-Creation-Date: 2026-12-16 10:18-0800\n"
+"POT-Creation-Date: 2026-12-17 10:00-0800\n"
 "PO-Revision-Date: 2026-12-15 19:44-0800\n"
 "Last-Translator: Draft by Claude (AI), not yet reviewed\n"
 "Language-Team: Français\n"
@@ -20,7 +20,7 @@ msgstr ""
 "Plural-Forms: nplurals=2; plural=(n > 1);\n"
 "X-Language-Name: Français\n"
 
-#: include/UIElements.h:246 src/UIElements.cpp:578
+#: include/UIElements.h:275 src/UIElements.cpp:688
 #, fuzzy, c-format
 msgid "Books: %s"
 msgstr "Livres : %s"
@@ -37,36 +37,36 @@ msgstr "auteur inconnu"
 msgid "It is protected by DRM, which the reader cannot remove."
 msgstr "Il est protégé par des DRM, que la liseuse ne peut pas retirer."
 
-#: src/UIElements.cpp:166
+#: src/UIElements.cpp:193
 #, fuzzy, c-format
 msgid "%s item"
 msgid_plural "%s items"
 msgstr[0] "%s élément"
 msgstr[1] "%s éléments"
 
-#: src/UIElements.cpp:310
+#: src/UIElements.cpp:337
 #, fuzzy
 msgid "Recently opened"
 msgstr "Ouvert récemment"
 
-#: src/UIElements.cpp:316
+#: src/UIElements.cpp:343
 #, fuzzy
 msgid "No recently opened books"
 msgstr "Aucun livre ouvert récemment"
 
-#: src/UIElements.cpp:579
+#: src/UIElements.cpp:689
 #, fuzzy
 msgid "Favorite Books"
 msgstr "Livres favoris"
 
-#: src/bookHandler.cpp:1623
+#: src/bookHandler.cpp:1636
 #, fuzzy
 msgid "Error during parsing"
 msgstr "Erreur de lecture"
 
 #. TRANSLATORS: the group of books at the top of the card, in the library sorted by
 #. folder.
-#: src/bookHandler.cpp:1660 src/bookHandler.cpp:1672
+#: src/bookHandler.cpp:1673 src/bookHandler.cpp:1685
 #, fuzzy
 msgid "Root"
 msgstr "Racine"
@@ -183,22 +183,22 @@ msgstr "La connexion à Calibre n’a pas pu démarrer"
 msgid "Disconnected from Calibre"
 msgstr "Déconnecté de Calibre"
 
-#: src/main.cpp:201
+#: src/main.cpp:203
 #, fuzzy
 msgid "Installing firmware from a computer. Keep the Diptyx connected; it restarts when done."
 msgstr "Installation du micrologiciel depuis un ordinateur. Laissez le Diptyx branché ; il redémarrera à la fin."
 
-#: src/main.cpp:202
+#: src/main.cpp:204
 #, fuzzy
 msgid "Saving the settings to a computer. The Diptyx restarts when done."
 msgstr "Enregistrement des réglages sur un ordinateur. Le Diptyx redémarrera à la fin."
 
-#: src/main.cpp:203
+#: src/main.cpp:205
 #, fuzzy
 msgid "Restoring settings from a computer. The Diptyx restarts when done."
 msgstr "Restauration des réglages depuis un ordinateur. Le Diptyx redémarrera à la fin."
 
-#: src/main.cpp:1387 src/main.cpp:1573
+#: src/main.cpp:1403 src/main.cpp:1589
 #, fuzzy
 msgid "Standby"
 msgstr "En veille"
@@ -460,8 +460,9 @@ msgid "Chapters begin"
 msgstr ""
 
 #: src/menuHandler.cpp:130
-msgid "Where a chapter begins, unless its book says"
-msgstr ""
+#, fuzzy
+msgid "Unless the book chooses a side"
+msgstr "Selon le livre, ou mise à l’échelle"
 
 #: src/menuHandler.cpp:131
 msgid "New spread"
@@ -1614,117 +1615,117 @@ msgstr "Le mot de passe de %s n’a pas été accepté."
 msgid "%s is out of range."
 msgstr "%s est hors de portée."
 
-#: src/menuHandler.cpp:2501
+#: src/menuHandler.cpp:2569
 #, fuzzy
 msgid "Font"
 msgstr "Police"
 
-#: src/menuHandler.cpp:2501
+#: src/menuHandler.cpp:2569
 #, fuzzy
 msgid "Font used for text in books"
 msgstr "Police du texte des livres"
 
-#: src/notificationHandler.cpp:60
+#: src/notificationHandler.cpp:64
 #, fuzzy
 msgid "Loading book:"
 msgstr "Chargement du livre :"
 
-#: src/notificationHandler.cpp:109
+#: src/notificationHandler.cpp:113
 #, fuzzy
 msgid "Opening book:"
 msgstr "Ouverture du livre :"
 
-#: src/notificationHandler.cpp:123
+#: src/notificationHandler.cpp:127
 #, fuzzy
 msgid "Cannot open book:"
 msgstr "Impossible d’ouvrir le livre :"
 
-#: src/notificationHandler.cpp:126
+#: src/notificationHandler.cpp:130
 #, fuzzy
 msgid "Error rendering book:"
 msgstr "Erreur d’affichage du livre :"
 
-#: src/notificationHandler.cpp:126
+#: src/notificationHandler.cpp:130
 #, fuzzy
 msgid "Please inform the Diptyx development team"
 msgstr "Merci d’en informer l’équipe de développement de Diptyx"
 
-#: src/notificationHandler.cpp:151
+#: src/notificationHandler.cpp:155
 #, fuzzy
 msgid "Error mounting SD card, shutting down :("
 msgstr "Erreur de montage de la carte SD, extinction :("
 
-#: src/notificationHandler.cpp:151
+#: src/notificationHandler.cpp:155
 #, fuzzy
 msgid "Please refer to the Diptyx documentation"
 msgstr "Consultez la documentation de Diptyx"
 
-#: src/notificationHandler.cpp:160
+#: src/notificationHandler.cpp:164
 #, fuzzy
 msgid "Debug storage access"
 msgstr "Accès au stockage (débogage)"
 
-#: src/notificationHandler.cpp:160
+#: src/notificationHandler.cpp:164
 #, fuzzy
 msgid "Unplug USB cable to restart device"
 msgstr "Débranchez le câble USB pour redémarrer"
 
-#: src/notificationHandler.cpp:173
+#: src/notificationHandler.cpp:177
 #, fuzzy
 msgid "Powered off"
 msgstr "Éteint"
 
-#: src/notificationHandler.cpp:176
+#: src/notificationHandler.cpp:180
 #, fuzzy
 msgid "Power"
 msgstr "Marche"
 
-#: src/notificationHandler.cpp:207
+#: src/notificationHandler.cpp:211
 #, fuzzy
 msgid "Loading library…"
 msgstr "Chargement de la bibliothèque…"
 
-#: src/notificationHandler.cpp:330
+#: src/notificationHandler.cpp:334
 #, fuzzy
 msgid "Connected to computer"
 msgstr "Connecté à l’ordinateur"
 
-#: src/notificationHandler.cpp:331
+#: src/notificationHandler.cpp:335
 #, fuzzy
 msgid "Your Diptyx appears as the drive DIPTYX. Add or remove books there, then eject it to return to reading."
 msgstr "Votre Diptyx apparaît comme le lecteur DIPTYX. Ajoutez-y ou retirez-en des livres, puis éjectez-le pour reprendre la lecture."
 
-#: src/notificationHandler.cpp:341
+#: src/notificationHandler.cpp:345
 #, fuzzy
 msgid "Connect to your computer"
 msgstr "Branchez votre ordinateur"
 
-#: src/notificationHandler.cpp:342
+#: src/notificationHandler.cpp:346
 #, fuzzy
 msgid "Plug the USB cable into your computer, and your Diptyx will be the drive DIPTYX there."
 msgstr "Branchez le câble USB sur votre ordinateur : votre Diptyx y apparaîtra comme le lecteur DIPTYX."
 
-#: src/notificationHandler.cpp:345
+#: src/notificationHandler.cpp:349
 #, fuzzy
 msgid "Exit"
 msgstr "Quitter"
 
-#: src/notificationHandler.cpp:360
+#: src/notificationHandler.cpp:364
 #, fuzzy
 msgid "Not enough memory"
 msgstr "Mémoire insuffisante"
 
-#: src/notificationHandler.cpp:361
+#: src/notificationHandler.cpp:365
 #, fuzzy
 msgid "There was not enough memory, so the book was closed. Close returns to the library."
 msgstr "La mémoire était insuffisante, le livre a donc été fermé. Fermer ramène à la bibliothèque."
 
-#: src/notificationHandler.cpp:362
+#: src/notificationHandler.cpp:366
 #, fuzzy
 msgid "There was not enough memory to finish that. Close returns to the menu."
 msgstr "La mémoire était insuffisante pour terminer. Fermer ramène au menu."
 
-#: src/notificationHandler.cpp:366
+#: src/notificationHandler.cpp:370
 #, fuzzy
 msgid "Close"
 msgstr "Fermer"

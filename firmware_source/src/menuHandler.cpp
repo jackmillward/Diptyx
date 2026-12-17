@@ -127,7 +127,7 @@ MenuHandler::MenuHandler(Renderer *renderer)
 
     // Where a chapter begins when its book does not say (break-before: left or right, or its
     // spine's page-spread): on the next page, as CSS breaks a page, or on a new spread.
-    auto chapterStartBox = std::make_shared<ValueElement>(renderer, std::string(N_("Chapters begin")),std::string(N_("Where a chapter begins, unless its book says")),
+    auto chapterStartBox = std::make_shared<ValueElement>(renderer, std::string(N_("Chapters begin")),std::string(N_("Unless the book chooses a side")),
     std::vector<int> {CHAPTERS_NEXT_PAGE,CHAPTERS_NEW_SPREAD}, std::vector<std::string> {std::string(N_("Next page")),std::string(N_("New spread"))},&(Device::getInstance().renderSettings.chapterStart));
 
     auto showPagePercentageBox = std::make_shared<ValueElement>(renderer, std::string(N_("Page display")),std::string(N_("Page number or percentage")),

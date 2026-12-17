@@ -5,9 +5,9 @@
 #
 msgid ""
 msgstr ""
-"Project-Id-Version: Diptyx v1.2.0+keithp5-79-g9d656721\n"
+"Project-Id-Version: Diptyx v1.2.0+keithp5-77-g4f9a17e5\n"
 "Report-Msgid-Bugs-To: https://github.com/keith-packard/Diptyx/issues\n"
-"POT-Creation-Date: 2026-12-16 10:18-0800\n"
+"POT-Creation-Date: 2026-12-17 10:00-0800\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -18,7 +18,7 @@ msgstr ""
 "Plural-Forms: nplurals=2; plural=(n != 1);\n"
 "X-Language-Name: ‮Pseudo-RTL‬\n"
 
-#: include/UIElements.h:246 src/UIElements.cpp:578
+#: include/UIElements.h:275 src/UIElements.cpp:688
 #, c-format
 msgid "Books: %s"
 msgstr "‏‮Books: ‬%s"
@@ -33,32 +33,32 @@ msgstr "‏‮unknown author‬"
 msgid "It is protected by DRM, which the reader cannot remove."
 msgstr "‏‮It is protected by DRM, which the reader cannot remove.‬"
 
-#: src/UIElements.cpp:166
+#: src/UIElements.cpp:193
 #, c-format
 msgid "%s item"
 msgid_plural "%s items"
 msgstr[0] "‏%s‮ item‬"
 msgstr[1] "‏%s‮ items‬"
 
-#: src/UIElements.cpp:310
+#: src/UIElements.cpp:337
 msgid "Recently opened"
 msgstr "‏‮Recently opened‬"
 
-#: src/UIElements.cpp:316
+#: src/UIElements.cpp:343
 msgid "No recently opened books"
 msgstr "‏‮No recently opened books‬"
 
-#: src/UIElements.cpp:579
+#: src/UIElements.cpp:689
 msgid "Favorite Books"
 msgstr "‏‮Favorite Books‬"
 
-#: src/bookHandler.cpp:1623
+#: src/bookHandler.cpp:1636
 msgid "Error during parsing"
 msgstr "‏‮Error during parsing‬"
 
 #. TRANSLATORS: the group of books at the top of the card, in the library sorted by
 #. folder.
-#: src/bookHandler.cpp:1660 src/bookHandler.cpp:1672
+#: src/bookHandler.cpp:1673 src/bookHandler.cpp:1685
 msgid "Root"
 msgstr "‏‮Root‬"
 
@@ -160,19 +160,19 @@ msgstr "‏‮The Calibre connection could not be started‬"
 msgid "Disconnected from Calibre"
 msgstr "‏‮Disconnected from Calibre‬"
 
-#: src/main.cpp:201
+#: src/main.cpp:203
 msgid "Installing firmware from a computer. Keep the Diptyx connected; it restarts when done."
 msgstr "‏‮Installing firmware from a computer. Keep the Diptyx connected; it restarts when done.‬"
 
-#: src/main.cpp:202
+#: src/main.cpp:204
 msgid "Saving the settings to a computer. The Diptyx restarts when done."
 msgstr "‏‮Saving the settings to a computer. The Diptyx restarts when done.‬"
 
-#: src/main.cpp:203
+#: src/main.cpp:205
 msgid "Restoring settings from a computer. The Diptyx restarts when done."
 msgstr "‏‮Restoring settings from a computer. The Diptyx restarts when done.‬"
 
-#: src/main.cpp:1387 src/main.cpp:1573
+#: src/main.cpp:1403 src/main.cpp:1589
 msgid "Standby"
 msgstr "‏‮Standby‬"
 
@@ -384,8 +384,8 @@ msgid "Chapters begin"
 msgstr "‏‮Chapters begin‬"
 
 #: src/menuHandler.cpp:130
-msgid "Where a chapter begins, unless its book says"
-msgstr "‏‮Where a chapter begins, unless its book says‬"
+msgid "Unless the book chooses a side"
+msgstr "‏‮Unless the book chooses a side‬"
 
 #: src/menuHandler.cpp:131
 msgid "New spread"
@@ -1366,95 +1366,95 @@ msgstr "‏‮The password for ‬%s‮ was not accepted.‬"
 msgid "%s is out of range."
 msgstr "‏%s‮ is out of range.‬"
 
-#: src/menuHandler.cpp:2501
+#: src/menuHandler.cpp:2569
 msgid "Font"
 msgstr "‏‮Font‬"
 
-#: src/menuHandler.cpp:2501
+#: src/menuHandler.cpp:2569
 msgid "Font used for text in books"
 msgstr "‏‮Font used for text in books‬"
 
-#: src/notificationHandler.cpp:60
+#: src/notificationHandler.cpp:64
 msgid "Loading book:"
 msgstr "‏‮Loading book:‬"
 
-#: src/notificationHandler.cpp:109
+#: src/notificationHandler.cpp:113
 msgid "Opening book:"
 msgstr "‏‮Opening book:‬"
 
-#: src/notificationHandler.cpp:123
+#: src/notificationHandler.cpp:127
 msgid "Cannot open book:"
 msgstr "‏‮Cannot open book:‬"
 
-#: src/notificationHandler.cpp:126
+#: src/notificationHandler.cpp:130
 msgid "Error rendering book:"
 msgstr "‏‮Error rendering book:‬"
 
-#: src/notificationHandler.cpp:126
+#: src/notificationHandler.cpp:130
 msgid "Please inform the Diptyx development team"
 msgstr "‏‮Please inform the Diptyx development team‬"
 
-#: src/notificationHandler.cpp:151
+#: src/notificationHandler.cpp:155
 msgid "Error mounting SD card, shutting down :("
 msgstr "‏‮Error mounting SD card, shutting down :(‬"
 
-#: src/notificationHandler.cpp:151
+#: src/notificationHandler.cpp:155
 msgid "Please refer to the Diptyx documentation"
 msgstr "‏‮Please refer to the Diptyx documentation‬"
 
-#: src/notificationHandler.cpp:160
+#: src/notificationHandler.cpp:164
 msgid "Debug storage access"
 msgstr "‏‮Debug storage access‬"
 
-#: src/notificationHandler.cpp:160
+#: src/notificationHandler.cpp:164
 msgid "Unplug USB cable to restart device"
 msgstr "‏‮Unplug USB cable to restart device‬"
 
-#: src/notificationHandler.cpp:173
+#: src/notificationHandler.cpp:177
 msgid "Powered off"
 msgstr "‏‮Powered off‬"
 
-#: src/notificationHandler.cpp:176
+#: src/notificationHandler.cpp:180
 msgid "Power"
 msgstr "‏‮Power‬"
 
-#: src/notificationHandler.cpp:207
+#: src/notificationHandler.cpp:211
 msgid "Loading library…"
 msgstr "‏‮Loading library…‬"
 
-#: src/notificationHandler.cpp:330
+#: src/notificationHandler.cpp:334
 msgid "Connected to computer"
 msgstr "‏‮Connected to computer‬"
 
-#: src/notificationHandler.cpp:331
+#: src/notificationHandler.cpp:335
 msgid "Your Diptyx appears as the drive DIPTYX. Add or remove books there, then eject it to return to reading."
 msgstr "‏‮Your Diptyx appears as the drive DIPTYX. Add or remove books there, then eject it to return to reading.‬"
 
-#: src/notificationHandler.cpp:341
+#: src/notificationHandler.cpp:345
 msgid "Connect to your computer"
 msgstr "‏‮Connect to your computer‬"
 
-#: src/notificationHandler.cpp:342
+#: src/notificationHandler.cpp:346
 msgid "Plug the USB cable into your computer, and your Diptyx will be the drive DIPTYX there."
 msgstr "‏‮Plug the USB cable into your computer, and your Diptyx will be the drive DIPTYX there.‬"
 
-#: src/notificationHandler.cpp:345
+#: src/notificationHandler.cpp:349
 msgid "Exit"
 msgstr "‏‮Exit‬"
 
-#: src/notificationHandler.cpp:360
+#: src/notificationHandler.cpp:364
 msgid "Not enough memory"
 msgstr "‏‮Not enough memory‬"
 
-#: src/notificationHandler.cpp:361
+#: src/notificationHandler.cpp:365
 msgid "There was not enough memory, so the book was closed. Close returns to the library."
 msgstr "‏‮There was not enough memory, so the book was closed. Close returns to the library.‬"
 
-#: src/notificationHandler.cpp:362
+#: src/notificationHandler.cpp:366
 msgid "There was not enough memory to finish that. Close returns to the menu."
 msgstr "‏‮There was not enough memory to finish that. Close returns to the menu.‬"
 
-#: src/notificationHandler.cpp:366
+#: src/notificationHandler.cpp:370
 msgid "Close"
 msgstr "‏‮Close‬"
 

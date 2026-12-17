@@ -9,7 +9,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Diptyx v1.2.0+keithp5-13-gc5974f77\n"
 "Report-Msgid-Bugs-To: https://github.com/keith-packard/Diptyx/issues\n"
-"POT-Creation-Date: 2026-12-16 10:18-0800\n"
+"POT-Creation-Date: 2026-12-17 10:00-0800\n"
 "PO-Revision-Date: 2026-12-15 19:44-0800\n"
 "Last-Translator: Draft by Claude (AI), not yet reviewed\n"
 "Language-Team: 日本語\n"
@@ -20,7 +20,7 @@ msgstr ""
 "Plural-Forms: nplurals=1; plural=0;\n"
 "X-Language-Name: 日本語\n"
 
-#: include/UIElements.h:246 src/UIElements.cpp:578
+#: include/UIElements.h:275 src/UIElements.cpp:688
 #, fuzzy, c-format
 msgid "Books: %s"
 msgstr "本：%s 冊"
@@ -37,35 +37,35 @@ msgstr "著者不明"
 msgid "It is protected by DRM, which the reader cannot remove."
 msgstr "DRM で保護されており、このリーダーでは解除できません。"
 
-#: src/UIElements.cpp:166
+#: src/UIElements.cpp:193
 #, fuzzy, c-format
 msgid "%s item"
 msgid_plural "%s items"
 msgstr[0] "%s 項目"
 
-#: src/UIElements.cpp:310
+#: src/UIElements.cpp:337
 #, fuzzy
 msgid "Recently opened"
 msgstr "最近開いた本"
 
-#: src/UIElements.cpp:316
+#: src/UIElements.cpp:343
 #, fuzzy
 msgid "No recently opened books"
 msgstr "最近開いた本はありません"
 
-#: src/UIElements.cpp:579
+#: src/UIElements.cpp:689
 #, fuzzy
 msgid "Favorite Books"
 msgstr "お気に入りの本"
 
-#: src/bookHandler.cpp:1623
+#: src/bookHandler.cpp:1636
 #, fuzzy
 msgid "Error during parsing"
 msgstr "読み込みエラー"
 
 #. TRANSLATORS: the group of books at the top of the card, in the library sorted by
 #. folder.
-#: src/bookHandler.cpp:1660 src/bookHandler.cpp:1672
+#: src/bookHandler.cpp:1673 src/bookHandler.cpp:1685
 #, fuzzy
 msgid "Root"
 msgstr "ルート"
@@ -182,22 +182,22 @@ msgstr "Calibre との接続を開始できませんでした"
 msgid "Disconnected from Calibre"
 msgstr "Calibre から切断しました"
 
-#: src/main.cpp:201
+#: src/main.cpp:203
 #, fuzzy
 msgid "Installing firmware from a computer. Keep the Diptyx connected; it restarts when done."
 msgstr "コンピューターからファームウェアをインストールしています。Diptyx を接続したままにしてください。完了すると再起動します。"
 
-#: src/main.cpp:202
+#: src/main.cpp:204
 #, fuzzy
 msgid "Saving the settings to a computer. The Diptyx restarts when done."
 msgstr "設定をコンピューターに保存しています。完了すると Diptyx は再起動します。"
 
-#: src/main.cpp:203
+#: src/main.cpp:205
 #, fuzzy
 msgid "Restoring settings from a computer. The Diptyx restarts when done."
 msgstr "コンピューターから設定を復元しています。完了すると Diptyx は再起動します。"
 
-#: src/main.cpp:1387 src/main.cpp:1573
+#: src/main.cpp:1403 src/main.cpp:1589
 #, fuzzy
 msgid "Standby"
 msgstr "スタンバイ"
@@ -459,8 +459,9 @@ msgid "Chapters begin"
 msgstr ""
 
 #: src/menuHandler.cpp:130
-msgid "Where a chapter begins, unless its book says"
-msgstr ""
+#, fuzzy
+msgid "Unless the book chooses a side"
+msgstr "本の指定どおり、または拡大縮小"
 
 #: src/menuHandler.cpp:131
 msgid "New spread"
@@ -1611,117 +1612,117 @@ msgstr "%s のパスワードは受け付けられませんでした。"
 msgid "%s is out of range."
 msgstr "%s は圏外です。"
 
-#: src/menuHandler.cpp:2501
+#: src/menuHandler.cpp:2569
 #, fuzzy
 msgid "Font"
 msgstr "フォント"
 
-#: src/menuHandler.cpp:2501
+#: src/menuHandler.cpp:2569
 #, fuzzy
 msgid "Font used for text in books"
 msgstr "本文に使うフォント"
 
-#: src/notificationHandler.cpp:60
+#: src/notificationHandler.cpp:64
 #, fuzzy
 msgid "Loading book:"
 msgstr "本を読み込んでいます："
 
-#: src/notificationHandler.cpp:109
+#: src/notificationHandler.cpp:113
 #, fuzzy
 msgid "Opening book:"
 msgstr "本を開いています："
 
-#: src/notificationHandler.cpp:123
+#: src/notificationHandler.cpp:127
 #, fuzzy
 msgid "Cannot open book:"
 msgstr "本を開けません："
 
-#: src/notificationHandler.cpp:126
+#: src/notificationHandler.cpp:130
 #, fuzzy
 msgid "Error rendering book:"
 msgstr "本の表示エラー："
 
-#: src/notificationHandler.cpp:126
+#: src/notificationHandler.cpp:130
 #, fuzzy
 msgid "Please inform the Diptyx development team"
 msgstr "Diptyx の開発チームにお知らせください"
 
-#: src/notificationHandler.cpp:151
+#: src/notificationHandler.cpp:155
 #, fuzzy
 msgid "Error mounting SD card, shutting down :("
 msgstr "SD カードをマウントできません。電源を切ります :("
 
-#: src/notificationHandler.cpp:151
+#: src/notificationHandler.cpp:155
 #, fuzzy
 msgid "Please refer to the Diptyx documentation"
 msgstr "Diptyx の説明書を参照してください"
 
-#: src/notificationHandler.cpp:160
+#: src/notificationHandler.cpp:164
 #, fuzzy
 msgid "Debug storage access"
 msgstr "ストレージへのアクセス（デバッグ）"
 
-#: src/notificationHandler.cpp:160
+#: src/notificationHandler.cpp:164
 #, fuzzy
 msgid "Unplug USB cable to restart device"
 msgstr "USB ケーブルを抜くと再起動します"
 
-#: src/notificationHandler.cpp:173
+#: src/notificationHandler.cpp:177
 #, fuzzy
 msgid "Powered off"
 msgstr "電源オフ"
 
-#: src/notificationHandler.cpp:176
+#: src/notificationHandler.cpp:180
 #, fuzzy
 msgid "Power"
 msgstr "電源"
 
-#: src/notificationHandler.cpp:207
+#: src/notificationHandler.cpp:211
 #, fuzzy
 msgid "Loading library…"
 msgstr "ライブラリを読み込んでいます…"
 
-#: src/notificationHandler.cpp:330
+#: src/notificationHandler.cpp:334
 #, fuzzy
 msgid "Connected to computer"
 msgstr "コンピューターに接続中"
 
-#: src/notificationHandler.cpp:331
+#: src/notificationHandler.cpp:335
 #, fuzzy
 msgid "Your Diptyx appears as the drive DIPTYX. Add or remove books there, then eject it to return to reading."
 msgstr "Diptyx は DIPTYX ドライブとして表示されます。そこで本を追加・削除し、取り出すと読書に戻ります。"
 
-#: src/notificationHandler.cpp:341
+#: src/notificationHandler.cpp:345
 #, fuzzy
 msgid "Connect to your computer"
 msgstr "コンピューターに接続"
 
-#: src/notificationHandler.cpp:342
+#: src/notificationHandler.cpp:346
 #, fuzzy
 msgid "Plug the USB cable into your computer, and your Diptyx will be the drive DIPTYX there."
 msgstr "USB ケーブルをコンピューターにつなぐと、Diptyx が DIPTYX ドライブとして表示されます。"
 
-#: src/notificationHandler.cpp:345
+#: src/notificationHandler.cpp:349
 #, fuzzy
 msgid "Exit"
 msgstr "終了"
 
-#: src/notificationHandler.cpp:360
+#: src/notificationHandler.cpp:364
 #, fuzzy
 msgid "Not enough memory"
 msgstr "メモリーが足りません"
 
-#: src/notificationHandler.cpp:361
+#: src/notificationHandler.cpp:365
 #, fuzzy
 msgid "There was not enough memory, so the book was closed. Close returns to the library."
 msgstr "メモリーが足りないため本を閉じました。「閉じる」でライブラリに戻ります。"
 
-#: src/notificationHandler.cpp:362
+#: src/notificationHandler.cpp:366
 #, fuzzy
 msgid "There was not enough memory to finish that. Close returns to the menu."
 msgstr "メモリーが足りないため完了できませんでした。「閉じる」でメニューに戻ります。"
 
-#: src/notificationHandler.cpp:366
+#: src/notificationHandler.cpp:370
 #, fuzzy
 msgid "Close"
 msgstr "閉じる"
