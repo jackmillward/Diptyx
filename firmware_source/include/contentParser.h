@@ -312,21 +312,12 @@ public:
         std::shared_ptr<std::vector<unsigned char>> pixels{};
         int pixelsX = 0, pixelsY = 0;
     };
-    // The page being laid out is a left one (the left screen). Chapters begin on left pages,
-    // so it alternates from there. A page float with break-before: left (or verso) waits for
-    // a left page, and with right (or recto) for a right one.
-    bool leftPage = true;
-    mutable bool usedSide = false; // a page float for one side was placed (HtmlParser::usedSide)
     // The page being laid out, within its chapter, and the chapter's last page, -1 until it is
     // counted; and whether a page float was deferred from the last (float-defer: last).
     int pageIndex = 0, lastPage = -1;
     // The part of a pixel of letter-spacing carried to the next character, within a word.
     mutable int spacingCarry = 0;
     bool usedLast = false;
-    bool pageFloatSideFits(const Style &style) const {
-        if (style.breakSide) usedSide = true;
-        return !style.breakSide || (style.breakSide == 1) == leftPage;
-    }
     std::vector<PageFloat> pageFloats;
     // Set the page floats waiting, at the top of the page just begun.
     void placePageFloats(bool draw);

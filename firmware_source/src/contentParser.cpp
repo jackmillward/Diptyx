@@ -1197,10 +1197,6 @@ void ContentParser::placePageFloats(bool draw)
             pageFloats.push_back(pending);
             continue;
         }
-        if (!pageFloatSideFits(pending.style)) {
-            pageFloats.push_back(pending); // for a page of its side
-            continue;
-        }
         if (pending.box) {
             // A floated block drawn ahead: its box taken here, its pixels copied in.
             int x, y;
@@ -1899,9 +1895,11 @@ void ContentParser::parseFloatImage(Image &image, Style &style, bool draw)
         return;
     }
     if (style.floatPage) {
-        // At the top of its page, if nothing is set on it yet; else of the next.
+        // At the top of its page, if nothing is set on it yet; else of the next, whichever
+        // side that is: break-before applies to blocks in the flow (CSS Fragmentation), so a
+        // float's asks for no side.
         bool pageEmpty = currentLine == 0 && line.empty() && floats.empty() && pageSpacing <= verticalMargin();
-        if (!pageEmpty || !pageFloatSideFits(style)) {
+        if (!pageEmpty) {
             pageFloats.push_back({image.path(), image.base(), image.zip, style});
             image.imageWidth = image.imageHeight = 0; // nothing is placed here
             return;

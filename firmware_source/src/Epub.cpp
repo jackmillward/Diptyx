@@ -1190,7 +1190,7 @@ bool EpubParser::countChapter(int chapter, bool abandonOnInput)
         if(pages % 2 && Device::getInstance().renderSettings.chapterStart == CHAPTERS_NEW_SPREAD) pages++;
         words = parser->contentParser->wordCount;
         // The side it began on, where its layout depended on its pages' sides.
-        bool usedSide = parser->usedSide || parser->contentParser->usedSide;
+        bool usedSide = parser->usedSide;
         // A page float deferred from the last page needs the chapter's last page before it
         // ends: the count before this one's, or, when that was not known or has moved, this
         // one's, the chapter counted again with it (once: a float that moves the last page

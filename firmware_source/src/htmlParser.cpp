@@ -1678,7 +1678,6 @@ void HtmlParser::parse()
   // whose pages before it are not counted.
   int spread = epub ? epub->pageSpread(base_path) : 0;
   if (spread) usedSide = true;
-  contentParser->leftPage = leftSide();
   if (spread && (spread == 1) != (startSide == 0) && previewElement < 0)
   {
     contentParser->forcedBreak = true;
@@ -1718,7 +1717,6 @@ void HtmlParser::nextPage(int remaining)
   // Measuring only counts pages: what a figure would do is undone after.
   if (measuring)
   {
-    contentParser->leftPage = leftSide();
     return;
   }
   // Where the new page begins, as the right page's start is recorded below.
@@ -1742,7 +1740,6 @@ void HtmlParser::nextPage(int remaining)
   struct PlaceFloats {
     HtmlParser *parser;
     ~PlaceFloats() {
-      parser->contentParser->leftPage = parser->leftSide();
       if (!parser->doneParsing) parser->contentParser->placePageFloats(parser->drawingPage());
     }
   } placeFloats{this};
