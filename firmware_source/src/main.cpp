@@ -607,13 +607,21 @@ void main_task(void *param) {
     device.renderer = renderer;
     renderer->init();
 
-    sd = new SDCard("/sdcard", GPIO_NUM_41, GPIO_NUM_40, GPIO_NUM_39); //mount the sd card
-    sdDiagRecordMount(wakeupReason, sd->attempts, sd->firstError, sd->lastError);
-
     reader = new Reader();
     memoryCheckpoint("reader");
     device.reader = reader;
     renderer->framebuffer = reader->leftPageFrameBuffer; //set it to something, just to be sure
+    // Both pages cleared at once, by a full refresh, so a start shows itself as soon as it can
+    // however long the card and the fonts then take (indexing a card of new fonts showed
+    // nothing for a minute), and whatever ghost the last pages left goes with them.
+    renderer->clearScreenBuffer(reader->leftPageFrameBuffer);
+    renderer->clearScreenBuffer(reader->rightPageFrameBuffer);
+    renderer->epd.fullUpdateNext();
+    renderer->epd.DisplayPictureBoth(reader->leftPageFrameBuffer, reader->rightPageFrameBuffer);
+
+    sd = new SDCard("/sdcard", GPIO_NUM_41, GPIO_NUM_40, GPIO_NUM_39); //mount the sd card
+    sdDiagRecordMount(wakeupReason, sd->attempts, sd->firstError, sd->lastError);
+
     notificationHandler = new NotificationHandler(renderer);
     device.notificationHandler = notificationHandler;
     device.sd = sd;
