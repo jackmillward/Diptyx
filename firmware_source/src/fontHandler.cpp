@@ -809,10 +809,28 @@ static bool blank(int c)
     return c == ' ' || c == 0x00A0;
 }
 
-int FontHandler::scriptFamily(const std::vector<int> &text, int from, int to, int fontClass)
+// The Unicode range a run of one script is looked for in: that of its first character of its
+// own script, else of its first character in any range. A run's punctuation is given the
+// run's script (« in a Persian run), but its range is Latin-1's: taken from it, the run was
+// looked for among every Latin font, none of which covers the words, each word opening each
+// font's file in turn (5,800 opens in Five Selected Short Stories, 740 s on the device), and
+// set in a Latin font that happened to cover it before the script's own fonts.
+static int runRangeBit(const std::vector<int> &text, int from, int to)
 {
+    for (int i = from; i < to; i++) {
+        hb_script_t script = hb_unicode_script(hb_unicode_funcs_get_default(), text[i]);
+        if (script == HB_SCRIPT_COMMON || script == HB_SCRIPT_INHERITED || script == HB_SCRIPT_UNKNOWN) continue;
+        int bit = scriptRangeBit(text[i]);
+        if (bit >= 0) return bit;
+    }
     int bit = -1;
     for (int i = from; i < to && bit < 0; i++) bit = scriptRangeBit(text[i]);
+    return bit;
+}
+
+int FontHandler::scriptFamily(const std::vector<int> &text, int from, int to, int fontClass)
+{
+    int bit = runRangeBit(text, from, to);
     if (bit < 0) return -1;
     for (int i = from; i < to; i++)
         if (uncoverable.find(text[i])) return -1;
@@ -952,8 +970,7 @@ int FontHandler::characterFamily(int c, int fontClass)
 
 int FontHandler::partialFamily(const std::vector<int> &text, int from, int to, int fontClass)
 {
-    int bit = -1;
-    for (int i = from; i < to && bit < 0; i++) bit = scriptRangeBit(text[i]);
+    int bit = runRangeBit(text, from, to);
     if (bit < 0) return -1;
     int key = bit * 4 + fontClass;
     auto known = partialFamilies.find(key);
