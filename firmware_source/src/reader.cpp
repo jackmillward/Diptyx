@@ -545,7 +545,10 @@ bool Reader::paginateStep()
     if(!book->pagesEstimated())
     {
         // Every chapter counted: the pages' starts of the chapter being read and the next,
-        // when this session has not laid them out, so turning through them is quick.
+        // when this session has not laid them out, so turning through them is quick. A text
+        // or comic book records none, and its "count" did nothing and found more to do, for
+        // as long as the book was open: the main loop never rested.
+        if(!fileParser->recordsPageStarts()) return false;
         int from = fileParser->getCurrentChapter(book->currentPage);
         for(int chapter = from; chapter <= from + 1 && chapter < (int)book->chapterPageCounts.size(); chapter++)
         {
