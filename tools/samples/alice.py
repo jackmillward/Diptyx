@@ -35,11 +35,11 @@ import sys
 import uuid
 import zipfile
 
-INPUT_SHA256 = "43fc0fc3d5bf36665817cebae44c9101c20a83bfc43f21e66a63ff6c0eeddec4"
+INPUT_SHA256 = "926be13e5f393f21a4fc39dbd2e0072a43e947de1101f931eeadb03e34f3f832"
 SE_URL = "https://standardebooks.org/ebooks/lewis-carroll/alices-adventures-in-wonderland/john-tenniel"
 IDENTIFIER = "urn:uuid:" + str(uuid.uuid5(uuid.NAMESPACE_URL, SE_URL + "#diptyx-first-edition-layout"))
 PROJECT = "https://github.com/keith-packard/Diptyx"
-MODIFIED = "2026-12-16T20:30:00Z"   # when the layout was last changed
+MODIFIED = "2026-12-18T00:42:00Z"   # when the layout was last changed
 FIXED_DATE = (2026, 12, 7, 19, 5, 42)
 
 
