@@ -3,11 +3,20 @@
 # firmware images as assets. The images are committed with the release (RELEASING.md), so
 # nothing is built for them. Then build the simulator's Windows installer from the tag and
 # the font-collections branch and attach it; the release stands without it if that fails.
+# Run by hand (gh workflow run release.yml -f tag=TAG) to publish a tag already pushed.
 name: Release
 
 on:
   push:
-    tags: ['v*+keithp*']
+    tags: ['v*\+keithp*']         # + is special in GitHub's patterns
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'The release tag to publish, such as v1.2.0+keithp6'
+        required: true
+
+env:
+  TAG: ${{ inputs.tag || github.ref_name }}
 
 permissions:
   contents: write
@@ -18,19 +27,21 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
+          ref: refs/tags/${{ env.TAG }}
           fetch-depth: 0
       - name: Check that the tag is on keithp
         run: |
+          case "$TAG" in v*+keithp*) ;; *) echo "$TAG is not a release tag"; exit 1;; esac
           git fetch --no-tags origin keithp
-          git merge-base --is-ancestor "$GITHUB_SHA" FETCH_HEAD || {
-              echo "$GITHUB_REF_NAME is not on keithp: push keithp with the tag (git push --atomic)"
+          git merge-base --is-ancestor HEAD FETCH_HEAD || {
+              echo "$TAG is not on keithp: push keithp with the tag (git push --atomic)"
               exit 1
           }
       - name: Publish the release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          tag="$GITHUB_REF_NAME"
+          tag="$TAG"
           version="${tag#v}"
           full="firmware_release/diptyx_firmware_${version}.bin"
           patch="firmware_release/diptyx_firmware_${version}_patch.bin"
@@ -62,6 +73,7 @@ jobs:
               python3 nsis g++-mingw-w64-x86-64-posix gcc-mingw-w64-x86-64-posix binutils-mingw-w64-x86-64
       - uses: actions/checkout@v4
         with:
+          ref: refs/tags/${{ env.TAG }}
           fetch-depth: 0              # the installer's version comes from git describe
           path: diptyx
       - uses: actions/checkout@v4
@@ -89,6 +101,6 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          installer="build/diptyx-simulator-${GITHUB_REF_NAME#v}-setup.exe"
+          installer="build/diptyx-simulator-${TAG#v}-setup.exe"
           [ -f "$installer" ] || { echo "missing $installer"; ls build/*.exe; exit 1; }
-          gh release upload "$GITHUB_REF_NAME" "$installer" --repo "$GITHUB_REPOSITORY"
+          gh release upload "$TAG" "$installer" --repo "$GITHUB_REPOSITORY"
