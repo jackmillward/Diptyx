@@ -212,7 +212,10 @@ endif()
 if(CJSON_FOUND)
     target_link_libraries(diptyx-simulator PRIVATE PkgConfig::CJSON)
 else()
-    set(IDF_JSON "$ENV{HOME}/.platformio/packages/framework-espidf@4.50505.0/components/json/cJSON")
+    # ESP-IDF 5.5.5's cJSON (DaveGamble/cJSON b2890c8d), the firmware's own; a release build
+    # names a checkout of that commit.
+    set(IDF_JSON "$ENV{HOME}/.platformio/packages/framework-espidf@4.50505.0/components/json/cJSON"
+        CACHE PATH "cJSON's sources, when the system has no libcjson")
     target_sources(diptyx-simulator PRIVATE "${IDF_JSON}/cJSON.c")
     target_include_directories(diptyx-simulator PRIVATE "${IDF_JSON}")
 endif()
