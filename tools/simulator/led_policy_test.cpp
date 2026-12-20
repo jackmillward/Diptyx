@@ -37,6 +37,16 @@ void check(LedBehaviour behaviour, int64_t nowUs, int64_t activityUntilUs, bool 
     expect(pinLevel() == (expected ? 1 : 0), what);
 }
 
+void checkActivity(LedActivityState &activity, int64_t nowUs, bool inputHeld, bool forced,
+                   bool expected, const char *what)
+{
+    activity.update(nowUs, inputHeld);
+    const bool on = ledShouldBeOn(LedBehaviour::OnActivity, nowUs, activity.untilUs,
+                                  inputHeld, forced, false);
+    writeLed(on);
+    expect(pinLevel() == (expected ? 1 : 0), what);
+}
+
 int tracePins(gpio_num_t pin)
 {
     int count = 0;
@@ -111,6 +121,34 @@ int main()
     expect(ledBehaviourFromInt(1) == LedBehaviour::OnActivity, "validation accepts OnActivity");
     expect(ledBehaviourFromInt(2) == kLedDefaultBehaviour, "validation rejects unknown with default");
     expect(ledBehaviourFromInt(-1) == kLedDefaultBehaviour, "validation rejects negative with default");
+
+    // The same state machine used by Device records an event, extends while held, and
+    // starts a fresh tail on release. This catches the failure mode where the LED is only
+    // ever given an idle/off policy and never receives user activity.
+    LedActivityState activity;
+    expect(!activity.update(0, false), "activity state starts idle/off");
+    activity.noteInput(10000);
+    expect(activity.update(10000, false), "activity event turns LED on");
+    expect(activity.update(100000, false), "activity event keeps LED on during tail");
+    expect(!activity.update(210000, false), "activity state turns off at tail deadline");
+
+    activity.noteInput(300000);
+    expect(activity.update(400000, true), "held input keeps LED on");
+    expect(activity.update(600000, true), "long hold extends activity deadline");
+    expect(activity.update(650000, false), "release starts a fresh tail");
+    expect(activity.update(849999, false), "release tail remains on until deadline");
+    expect(!activity.update(850000, false), "release tail expires");
+
+    // Apply the shared activity state through the same policy decision and GPIO trace used
+    // by the simulator, including the reported on-press/off-after-release behavior.
+    setupLed();
+    LedActivityState drivenActivity;
+    checkActivity(drivenActivity, 0, false, false, false, "GPIO activity starts off");
+    drivenActivity.noteInput(10000);
+    checkActivity(drivenActivity, 10000, false, false, true, "GPIO turns on for button input");
+    checkActivity(drivenActivity, 209999, false, false, true, "GPIO stays on through tail");
+    checkActivity(drivenActivity, 210000, false, false, false, "GPIO turns off at tail expiry");
+    checkActivity(drivenActivity, 220000, false, true, true, "forced indication overrides idle");
 
     expect(tracePins(GPIO_NUM_48) > 0, "GPIO stub traces LED changes");
 

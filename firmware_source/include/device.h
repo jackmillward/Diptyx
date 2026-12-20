@@ -1,5 +1,6 @@
 // Device stores global information and variables
 #pragma once
+#include <atomic>
 #include <string>
 #include "reader.h"
 #include "bookHandler.h"
@@ -125,6 +126,9 @@ public:
     // Global settings instance
     RenderSettings renderSettings;
     DeviceSettings deviceSettings;
+    LedActivityState ledActivity;
+    std::atomic<bool> ledForced{false};
+    std::atomic<bool> ledOutputOn{true};
     Reader *reader = nullptr;
     MenuHandler *menuHandler = nullptr;
     BookHandler *bookHandler = nullptr;
@@ -240,12 +244,14 @@ public:
         Device::buzz();
     }
 
-    // The blue LED's pin. The full activity/forced/sleep policy will use this primitive; the
-    // settings-menu application below uses it with no activity state yet.
-    void ledWrite(bool on) { gpio_set_level(GPIO_NUM_48, on ? 1 : 0); }
-    // Apply the chosen LED behaviour immediately when the setting changes. The full policy,
-    // activity deadline, forced states, and sleep/shutdown wiring are added with the
-    // behaviour implementation; this writes the mode with no activity yet.
+    // The blue LED's pin and its input-driven policy.
+    void ledWrite(bool on);
+    void noteLedActivity();
+    void updateLedActivity();
+    int64_t ledActivityDue() const;
+    void prepareLedForSleep();
+    void setLedOverride(bool forced) { ledForced.store(forced, std::memory_order_relaxed); }
+    // Apply the chosen LED behaviour immediately when the setting changes.
     void applyLedBehaviourSetting();
 
     static void waitForDisplays(); // let a refresh in flight finish before cutting power
@@ -253,7 +259,7 @@ public:
         waitForDisplays();
         gpio_hold_dis(GPIO_NUM_38); //disable the hold on the power pin
         gpio_set_level(GPIO_NUM_38, 0); //set the led and power to low
-        gpio_set_level(GPIO_NUM_48, 0);
+        Device::getInstance().ledWrite(false);
         while(gpio_get_level(GPIO_NUM_42)) //this loops if the button is still being pressed
         {
             vTaskDelay(1);

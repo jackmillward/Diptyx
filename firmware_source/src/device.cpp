@@ -121,18 +121,63 @@ void Device::saveLanguage(const std::string &tag)
     nvs_close(nvs);
 }
 
+void Device::ledWrite(bool on)
+{
+    gpio_hold_dis(GPIO_NUM_48);
+    gpio_set_level(GPIO_NUM_48, on ? 1 : 0);
+    if (deviceSettings.ledBehaviour == static_cast<int>(LedBehaviour::OnActivity))
+        gpio_hold_en(GPIO_NUM_48);
+    ledOutputOn.store(on, std::memory_order_relaxed);
+}
+
+void Device::noteLedActivity()
+{
+    ledActivity.noteInput(esp_timer_get_time());
+    updateLedActivity();
+}
+
+void Device::updateLedActivity()
+{
+    if (deviceSettings.ledBehaviour != static_cast<int>(LedBehaviour::OnActivity)) return;
+    const int64_t now = esp_timer_get_time();
+    const bool inputHeld = buttonHeld() || NoteEditor::instance().keyHeld();
+    ledActivity.update(now, inputHeld);
+
+    const bool forced = ledForced.load(std::memory_order_relaxed);
+    if (forced) return;
+
+    const bool on = ledShouldBeOn(LedBehaviour::OnActivity, now, ledActivity.untilUs,
+                                  inputHeld, false, false);
+    if (ledOutputOn.load(std::memory_order_relaxed) != on) ledWrite(on);
+}
+
+int64_t Device::ledActivityDue() const
+{
+    if (deviceSettings.ledBehaviour != static_cast<int>(LedBehaviour::OnActivity) ||
+        ledForced.load(std::memory_order_relaxed)) return 0;
+    return ledActivity.untilUs;
+}
+
+void Device::prepareLedForSleep()
+{
+    if (deviceSettings.ledBehaviour != static_cast<int>(LedBehaviour::OnActivity)) return;
+    ledActivity.clear();
+    if (!ledForced.load(std::memory_order_relaxed)) ledWrite(false);
+}
+
 void Device::applyLedBehaviourSetting()
 {
-    // The full policy (activity deadline, held input, forced diagnostics, sleep/shutdown)
-    // is added with the behaviour implementation. This applies the chosen mode with no
-    // activity yet: Constant restores its legacy on state, OnActivity turns the pin off.
-    const bool on = ledShouldBeOn(
-        static_cast<LedBehaviour>(deviceSettings.ledBehaviour),
-        esp_timer_get_time(),
-        0,
-        false,
-        false,
-        deviceSettings.ledBehaviour == static_cast<int>(LedBehaviour::Constant));
+    if (ledForced.load(std::memory_order_relaxed)) return;
+    if (deviceSettings.ledBehaviour == static_cast<int>(LedBehaviour::Constant)) {
+        ledWrite(true);
+        return;
+    }
+    // Re-apply even if already low: this enables GPIO hold for On activity across sleep.
+    const int64_t now = esp_timer_get_time();
+    const bool inputHeld = buttonHeld() || NoteEditor::instance().keyHeld();
+    ledActivity.update(now, inputHeld);
+    const bool on = ledShouldBeOn(LedBehaviour::OnActivity, now, ledActivity.untilUs,
+                                  inputHeld, false, false);
     ledWrite(on);
 }
 
@@ -825,6 +870,9 @@ void Device::latchQueued()
         }
         taskEXIT_CRITICAL(&buttonEventLock);
         if (!got) return;
+        // A release matters too: it starts a fresh tail after a long hold. Text, Bluetooth,
+        // and console keys share this queue with physical button edges.
+        noteLedActivity();
         if (e.key) {
             if (keyDispatcher && keyDispatcher(e)) return;
             continue;
@@ -842,6 +890,7 @@ int Device::DeviceSettings::doubleTapWindow(int pin) const
 
 void Device::latchPress(gpio_num_t pin, bool jump, uint32_t number, int64_t time)
 {
+    noteLedActivity();
     if (jump) {
         doubleTapDetected = true;
         pageKey = true;
@@ -1024,13 +1073,16 @@ void Device::displayOffScreen(std::string message)
 
 void Device::errorBlinkLED(int count)
 {
+    setLedOverride(true);
+    ledWrite(true);
     for(int i=0;i<count;i++)
     {
         vTaskDelay(pdMS_TO_TICKS(300));
-        gpio_set_level(GPIO_NUM_48, 0);
+        ledWrite(false);
         vTaskDelay(pdMS_TO_TICKS(30));
-        gpio_set_level(GPIO_NUM_48, 1);
+        ledWrite(true);
     }
+    setLedOverride(false);
 }
 
 

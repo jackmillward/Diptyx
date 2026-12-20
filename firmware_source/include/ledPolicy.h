@@ -44,6 +44,33 @@ inline constexpr int64_t ledActivityExtend(int64_t nowUs, int64_t activityUntilU
     return deadline > activityUntilUs ? deadline : activityUntilUs;
 }
 
+// Main-loop state for input-driven LED activity. Input events extend the tail; the main loop
+// keeps it lit while a button/key is held and starts a fresh tail when the last held input is
+// released. Keeping this independent of GPIO makes timing testable on the host.
+struct LedActivityState {
+    int64_t untilUs = 0;
+    bool wasHeld = false;
+
+    void noteInput(int64_t nowUs)
+    {
+        untilUs = ledActivityExtend(nowUs, untilUs);
+    }
+
+    bool update(int64_t nowUs, bool inputHeld)
+    {
+        if (inputHeld || (wasHeld && !inputHeld)) noteInput(nowUs);
+        wasHeld = inputHeld;
+        if (!inputHeld && untilUs && nowUs >= untilUs) untilUs = 0;
+        return inputHeld || nowUs < untilUs;
+    }
+
+    void clear()
+    {
+        untilUs = 0;
+        wasHeld = false;
+    }
+};
+
 // Decide whether the blue LED should be on at nowUs.
 //  - Constant: return the caller's legacy state (forced || legacyOn) unchanged; the new
 //    activity logic must not alter the current flicker/boot/hold/error behaviour.
