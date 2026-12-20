@@ -20,7 +20,7 @@ jobs:
       - uses: actions/setup-python@v7
         with:
           python-version: '3.13'      # ESP-IDF 5.5's Python requirements have no 3.14 builds
-      - uses: actions/cache@v7
+      - uses: actions/cache@v6
         with:
           path: ~/.platformio
           key: platformio-${{ hashFiles('firmware_source/platformio.ini') }}
