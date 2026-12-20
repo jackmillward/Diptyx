@@ -7,6 +7,7 @@
 #include "notificationHandler.h"
 #include "menuHandler.h"
 #include "SDCard.h"
+#include "ledPolicy.h"
 
 #define PAGE_LEFT_BUTTON GPIO_NUM_5
 #define ARROW_LEFT_BUTTON GPIO_NUM_1
@@ -62,6 +63,7 @@ public:
         int displayRefresh = 5;
         int buzzerEnabled = 1;
         int buzzerIntensity = 5;
+        int ledBehaviour = static_cast<int>(kLedDefaultBehaviour); // Constant or OnActivity
         int nightMode = 0;
         int displayBattery = 1;
         int standbyTimeout = 10;
@@ -237,6 +239,14 @@ public:
         vTaskDelay(20);
         Device::buzz();
     }
+
+    // The blue LED's pin. The full activity/forced/sleep policy will use this primitive; the
+    // settings-menu application below uses it with no activity state yet.
+    void ledWrite(bool on) { gpio_set_level(GPIO_NUM_48, on ? 1 : 0); }
+    // Apply the chosen LED behaviour immediately when the setting changes. The full policy,
+    // activity deadline, forced states, and sleep/shutdown wiring are added with the
+    // behaviour implementation; this writes the mode with no activity yet.
+    void applyLedBehaviourSetting();
 
     static void waitForDisplays(); // let a refresh in flight finish before cutting power
     static void shutdown() {

@@ -74,7 +74,7 @@ std::string Device::clockText()
 static const char *TAG = "DEVICE_SETTINGS";
 
 
-#define NO_OF_SAMPLES   32         
+#define NO_OF_SAMPLES   32
 
 gpio_num_t button_pins[] = {
     PAGE_LEFT_BUTTON, ARROW_LEFT_BUTTON, MIDDLE_BUTTON, ARROW_UP_BUTTON, ARROW_DOWN_BUTTON, ARROW_RIGHT_BUTTON, PAGE_RIGHT_BUTTON
@@ -119,6 +119,21 @@ void Device::saveLanguage(const std::string &tag)
     nvs_set_str(nvs, "language", tag.substr(0, 35).c_str());
     nvs_commit(nvs);
     nvs_close(nvs);
+}
+
+void Device::applyLedBehaviourSetting()
+{
+    // The full policy (activity deadline, held input, forced diagnostics, sleep/shutdown)
+    // is added with the behaviour implementation. This applies the chosen mode with no
+    // activity yet: Constant restores its legacy on state, OnActivity turns the pin off.
+    const bool on = ledShouldBeOn(
+        static_cast<LedBehaviour>(deviceSettings.ledBehaviour),
+        esp_timer_get_time(),
+        0,
+        false,
+        false,
+        deviceSettings.ledBehaviour == static_cast<int>(LedBehaviour::Constant));
+    ledWrite(on);
 }
 
 void Device::saveSettings() {
@@ -173,6 +188,7 @@ void Device::saveSettings() {
     cJSON_AddNumberToObject(device, "repeatInterval", deviceSettings.repeatInterval);
     cJSON_AddNumberToObject(device, "bluetooth", deviceSettings.bluetooth);
     cJSON_AddNumberToObject(device, "bluetoothIdle", deviceSettings.bluetoothIdle);
+    cJSON_AddNumberToObject(device, "ledBehaviour", deviceSettings.ledBehaviour);
     cJSON_AddNumberToObject(device, "vcomLeft", deviceSettings.vcomLeft);
     cJSON_AddNumberToObject(device, "vcomRight", deviceSettings.vcomRight);
     cJSON_AddNumberToObject(device, "doubleTapPageMs", deviceSettings.doubleTapMs);
@@ -325,6 +341,9 @@ void Device::loadSettings() {
                     deviceSettings.bluetooth = j->valueint;
                 if ((j = cJSON_GetObjectItem(device, "bluetoothIdle")) && cJSON_IsNumber(j))
                     deviceSettings.bluetoothIdle = j->valueint;
+                if ((j = cJSON_GetObjectItem(device, "ledBehaviour")) && cJSON_IsNumber(j))
+                    // Old settings without the key keep the DeviceSettings default
+                    deviceSettings.ledBehaviour = static_cast<int>(ledBehaviourFromInt(j->valueint));
                 if ((j = cJSON_GetObjectItem(device, "vcomLeft")) && cJSON_IsNumber(j))
                     deviceSettings.vcomLeft = j->valueint;
                 if ((j = cJSON_GetObjectItem(device, "vcomRight")) && cJSON_IsNumber(j))
